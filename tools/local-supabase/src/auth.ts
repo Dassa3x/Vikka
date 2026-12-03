@@ -5,6 +5,8 @@ import { signJwt, verifyJwt } from "./jwt.ts";
 export type Mail = {
   to: string;
   type: "confirmation" | "recovery" | "email_change";
+  /** email_change only: the link sent to the current or to the new address. */
+  arm?: "current" | "new";
   link: string;
   token: string;
   createdAt: string;
@@ -28,6 +30,13 @@ export type LocalAuthOptions = {
   jwtSecret: string;
   /** true: signup returns a session; false: the user must confirm the email first. */
   autoConfirm: boolean;
+  /**
+   * true (default, like `double_confirm_changes` in supabase/config.toml): an
+   * email change is confirmed by a link sent to the current address and a
+   * link sent to the new address, and both must be opened. false: only the
+   * new address receives a link.
+   */
+  doubleConfirmChanges?: boolean;
   /** Emails allowed before the next one is refused with 429 (default: unlimited). */
   emailRateLimit?: number;
   mail: Mail[];
@@ -56,7 +65,10 @@ const userJson = (user: UserRow) => ({
   role: "authenticated",
   email: user.email,
   email_confirmed_at: user.email_confirmed_at,
+  // The requested address. Current Auth versions call it new_email; the
+  // column name is kept as well for older clients.
   email_change: user.email_change ?? "",
+  new_email: user.email_change || undefined,
   email_change_sent_at: user.email_change_sent_at,
   phone: "",
   confirmed_at: user.email_confirmed_at,
@@ -85,7 +97,12 @@ export class LocalAuth {
   private sessions = new Map<string, { userId: string; expiresAt: number }>();
   private pendingTokens = new Map<
     string,
-    { userId: string; type: "confirmation" | "recovery" | "email_change"; newEmail?: string }
+    { userId: string; type: "confirmation" | "recovery" | "email_change"; arm?: "current" | "new" }
+  >();
+  /** The requested address change of a user, until its links are confirmed. */
+  private pendingEmailChanges = new Map<
+    string,
+    { newEmail: string; confirmed: Set<"current" | "new"> }
   >();
   private emailsSent = 0;
 
@@ -147,7 +164,14 @@ export class LocalAuth {
    * Records the email in the local outbox. The link carries a real session,
    * like a Supabase implicit-flow email; `token` is what /verify accepts.
    */
-  private sendMail(to: string, type: Mail["type"], token: string, redirectTo: string, user: UserRow) {
+  private sendMail(
+    to: string,
+    type: Mail["type"],
+    token: string,
+    redirectTo: string,
+    user: UserRow,
+    arm?: "current" | "new",
+  ) {
     if (this.options.emailRateLimit !== undefined && this.emailsSent >= this.options.emailRateLimit) {
       throw new ApiError(429, {
         code: "over_email_send_rate_limit",
@@ -169,10 +193,21 @@ export class LocalAuth {
     this.options.mail.push({
       to,
       type,
+      arm,
       link: `${redirectTo}#${hash}`,
       token,
       createdAt: new Date().toISOString(),
     });
+  }
+
+  /** A new request replaces an earlier one: its links stop working. */
+  private clearPendingEmailChange(userId: string) {
+    this.pendingEmailChanges.delete(userId);
+    for (const [token, pending] of this.pendingTokens) {
+      if (pending.userId === userId && pending.type === "email_change") {
+        this.pendingTokens.delete(token);
+      }
+    }
   }
 
   private async requireUser(headers: Headers): Promise<UserRow> {
@@ -355,8 +390,7 @@ export class LocalAuth {
       }
 
       // Like the project: the address is only requested. The account email
-      // (which the eligibility rule reads) changes when the link sent to the
-      // new address is opened.
+      // (which the eligibility rule reads) changes when the links are opened.
       pendingEmail = email;
       params.push(email);
       updates.push(`email_change = $${params.length}`);
@@ -378,15 +412,25 @@ export class LocalAuth {
     const updated = rows[0];
 
     if (pendingEmail) {
-      const token = randomBytes(24).toString("hex");
-      this.pendingTokens.set(token, { userId: user.id, type: "email_change", newEmail: pendingEmail });
-      this.sendMail(
-        pendingEmail,
-        "email_change",
-        token,
-        String(body.emailRedirectTo ?? body.redirect_to ?? redirectParam ?? "http://localhost/"),
-        updated,
+      // The account email (which the eligibility rule reads) changes only
+      // when the links are opened. A new request replaces an earlier one.
+      this.clearPendingEmailChange(user.id);
+
+      const doubleConfirm = (this.options.doubleConfirmChanges ?? true) && Boolean(user.email);
+      const newToken = randomBytes(24).toString("hex");
+      const currentToken = doubleConfirm ? randomBytes(24).toString("hex") : null;
+      const redirectTo = String(
+        body.emailRedirectTo ?? body.redirect_to ?? redirectParam ?? "http://localhost/",
       );
+
+      this.pendingTokens.set(newToken, { userId: user.id, type: "email_change", arm: "new" });
+      this.pendingEmailChanges.set(user.id, { newEmail: pendingEmail, confirmed: new Set() });
+      this.sendMail(pendingEmail, "email_change", newToken, redirectTo, updated, "new");
+
+      if (currentToken) {
+        this.pendingTokens.set(currentToken, { userId: user.id, type: "email_change", arm: "current" });
+        this.sendMail(user.email, "email_change", currentToken, redirectTo, updated, "current");
+      }
     }
 
     return Response.json(userJson(updated));
@@ -427,13 +471,13 @@ export class LocalAuth {
       throw new ApiError(403, { error: "invalid_token", error_description: "Token type does not match" });
     }
 
-    this.pendingTokens.delete(token);
     const user = await this.findById(pending.userId);
     if (!user) {
       throw new ApiError(403, { error: "invalid_token", error_description: "User not found" });
     }
 
     if (pending.type === "confirmation") {
+      this.pendingTokens.delete(token);
       const { rows } = await this.query<UserRow>(
         "update auth.users set email_confirmed_at = coalesce(email_confirmed_at, now()) where id = $1 returning *",
         [user.id],
@@ -442,7 +486,24 @@ export class LocalAuth {
     }
 
     if (pending.type === "email_change") {
-      const newEmail = pending.newEmail ?? "";
+      const change = this.pendingEmailChanges.get(pending.userId);
+      if (!change || !pending.arm) {
+        throw new ApiError(403, { error: "invalid_token", error_description: "Token has expired or is invalid" });
+      }
+
+      const doubleConfirm = (this.options.doubleConfirmChanges ?? true) && Boolean(user.email);
+      if (doubleConfirm && change.confirmed.size === 0) {
+        // The first of the two links: nothing changes yet and the other
+        // link stays valid. Same answer as the GoTrue API.
+        change.confirmed.add(pending.arm);
+        this.pendingTokens.delete(token);
+        return Response.json({
+          msg: "Confirmation link accepted. Please proceed to confirm link sent to the other email",
+          code: "200",
+        });
+      }
+
+      const newEmail = change.newEmail;
       const holder = await this.findByEmail(newEmail);
       if (holder && holder.id !== user.id) {
         throw new ApiError(422, { code: "email_exists", error_description: "A user with this email address has already been registered" });
@@ -458,10 +519,12 @@ export class LocalAuth {
           returning *`,
         [user.id, newEmail],
       );
+      this.clearPendingEmailChange(user.id);
       return Response.json(this.issueSession(rows[0]));
     }
 
     // Recovery: the caller receives a session and can set a new password.
+    this.pendingTokens.delete(token);
     return Response.json(this.issueSession(user));
   }
 

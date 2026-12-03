@@ -33,6 +33,7 @@ const local = await startLocalSupabase({
   dataDir,
   basePath: value("base-path"),
   autoConfirm: flag("auto-confirm"),
+  doubleConfirmChanges: !flag("single-confirm-changes"),
 });
 
 console.log(`Local Supabase listening on ${local.url}`);

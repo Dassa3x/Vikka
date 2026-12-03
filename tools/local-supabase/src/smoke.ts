@@ -711,28 +711,58 @@ try {
 
   // ---------------------------------------------- email change is confirmed
   group = "Email change";
+  const lastChangeMail = (address: string, arm: "current" | "new") =>
+    [...local.mail]
+      .reverse()
+      .find((item) => item.type === "email_change" && item.to === address && item.arm === arm);
+
+  // Seller B, a student, changes to a personal address. With "Secure email
+  // change" on, one link goes to each address and both are needed.
+  const sellerBAddress = byLabel("Seller B").email;
   const personalAddress = `smoke.changed.${stamp}@gmail.com`;
   const { data: changedUser, error: changeError } = await sellerC.auth.updateUser({ email: personalAddress });
   record(
     "a requested email change does not change the account yet",
-    !changeError && changedUser.user?.email === byLabel("Seller B").email,
-    changeError?.message ?? String(changedUser.user?.email),
+    !changeError && changedUser.user?.email === sellerBAddress && changedUser.user?.new_email === personalAddress,
+    changeError?.message ?? `${changedUser.user?.email} -> ${changedUser.user?.new_email}`,
   );
 
-  const changeMail = [...local.mail].reverse().find((item) => item.to === personalAddress);
+  const toNew = lastChangeMail(personalAddress, "new");
+  const toCurrent = lastChangeMail(sellerBAddress, "current");
+  record(
+    "one link goes to the new address and one to the current address",
+    Boolean(toNew) && Boolean(toCurrent),
+    `${toNew?.to ?? "none"} / ${toCurrent?.to ?? "none"}`,
+  );
+
   const stillEligible = await eligibility(sellerC);
   record(
     "the account stays eligible until the new address is confirmed",
-    Boolean(changeMail) && stillEligible.eligible,
+    stillEligible.eligible && stillEligible.email === sellerBAddress,
     JSON.stringify(stillEligible),
   );
 
-  if (changeMail) {
-    const { error: confirmError } = await sellerC.auth.verifyOtp({
-      token_hash: changeMail.token,
-      type: "email_change",
-    });
-    record("the email change link confirms the new address", !confirmError, confirmError?.message ?? "");
+  if (toNew && toCurrent) {
+    const first = await sellerC.auth.verifyOtp({ token_hash: toCurrent.token, type: "email_change" });
+    record(
+      "the first link is accepted but changes nothing",
+      !first.error && first.data.user === null && first.data.session === null,
+      first.error?.message ?? JSON.stringify(first.data),
+    );
+
+    const between = await eligibility(sellerC);
+    record(
+      "the address is unchanged after the first link",
+      between.email === sellerBAddress && between.eligible,
+      JSON.stringify(between),
+    );
+
+    const second = await sellerC.auth.verifyOtp({ token_hash: toNew.token, type: "email_change" });
+    record(
+      "the second link confirms the new address",
+      !second.error && second.data.user?.email === personalAddress,
+      second.error?.message ?? String(second.data.user?.email),
+    );
 
     const afterChange = await eligibility(sellerC);
     record(
@@ -748,20 +778,345 @@ try {
     record("existing listings are left untouched", (keptListings?.length ?? 0) >= 1, `${keptListings?.length ?? 0} rows`);
 
     // Change back so the account can be used again in later runs.
-    const { error: backError } = await sellerC.auth.updateUser({ email: byLabel("Seller B").email });
-    const backMail = [...local.mail].reverse().find((item) => item.to === byLabel("Seller B").email);
-    if (!backError && backMail) {
-      await sellerC.auth.verifyOtp({ token_hash: backMail.token, type: "email_change" });
+    const { error: backError } = await sellerC.auth.updateUser({ email: sellerBAddress });
+    const backCurrent = lastChangeMail(personalAddress, "current");
+    const backNew = lastChangeMail(sellerBAddress, "new");
+    if (!backError && backCurrent && backNew) {
+      await sellerC.auth.verifyOtp({ token_hash: backCurrent.token, type: "email_change" });
+      await sellerC.auth.verifyOtp({ token_hash: backNew.token, type: "email_change" });
     }
     const restored = await eligibility(sellerC);
     record("changing back to the student address restores eligibility", restored.eligible, JSON.stringify(restored));
   } else {
-    record("the email change link confirms the new address", false, "no email change mail");
+    record("the first link is accepted but changes nothing", false, "no email change mail");
+    record("the address is unchanged after the first link", false, "no email change mail");
+    record("the second link confirms the new address", false, "no email change mail");
     record("after the change to a personal address the account is not eligible", false, "no email change mail");
     record("new writes are refused after the change", false, "no email change mail");
     record("existing listings are left untouched", false, "no email change mail");
     record("changing back to the student address restores eligibility", false, "no email change mail");
   }
+
+  // The documented way in: a personal address becomes a student address.
+  const personalLogin = (await personal.auth.getUser()).data.user!.email!;
+  const typoAddress = `smoke.typo.${stamp}@student.cinec.edu`;
+  const studentAddress = `smoke.student.${stamp}@student.cinec.edu`;
+
+  const { data: pendingUser, error: pendingError } = await personal.auth.updateUser({ email: typoAddress });
+  record(
+    "a personal account can request a student address",
+    !pendingError && pendingUser.user?.email === personalLogin && pendingUser.user?.new_email === typoAddress,
+    pendingError?.message ?? `${pendingUser.user?.email} -> ${pendingUser.user?.new_email}`,
+  );
+
+  // A second request replaces the first one.
+  const typoNew = lastChangeMail(typoAddress, "new");
+  const { error: secondRequestError } = await personal.auth.updateUser({ email: studentAddress });
+  const replaced = await personal.auth.verifyOtp({ token_hash: typoNew?.token ?? "", type: "email_change" });
+  record(
+    "a second request makes the earlier links stop working",
+    !secondRequestError && Boolean(typoNew) && Boolean(replaced.error),
+    replaced.error?.message ?? "the earlier link was accepted",
+  );
+
+  const wrongState = await eligibility(personal);
+  record(
+    "the personal account is not eligible while the change is pending",
+    !wrongState.eligible && wrongState.email === personalLogin && !wrongState.student_email,
+    JSON.stringify(wrongState),
+  );
+
+  const inCurrent = lastChangeMail(personalLogin, "current");
+  const inNew = lastChangeMail(studentAddress, "new");
+  if (inCurrent && inNew) {
+    const firstIn = await personal.auth.verifyOtp({ token_hash: inCurrent.token, type: "email_change" });
+    const afterFirst = await eligibility(personal);
+    record(
+      "the link sent to the personal address changes nothing on its own",
+      !firstIn.error && firstIn.data.session === null && afterFirst.email === personalLogin,
+      firstIn.error?.message ?? JSON.stringify(afterFirst),
+    );
+
+    const secondIn = await personal.auth.verifyOtp({ token_hash: inNew.token, type: "email_change" });
+    record(
+      "the link sent to the student address completes the change",
+      !secondIn.error && secondIn.data.user?.email === studentAddress,
+      secondIn.error?.message ?? String(secondIn.data.user?.email),
+    );
+
+    const confirmedState = await eligibility(personal);
+    record(
+      "the student address is confirmed but the number is still missing",
+      !confirmedState.eligible &&
+        confirmedState.student_email &&
+        confirmedState.email_confirmed &&
+        !confirmedState.registration_no_set,
+      JSON.stringify(confirmedState),
+    );
+
+    const { data: savedIn, error: savedInError } = await personal.rpc("set_my_registration_no", {
+      p_registration_no: "SMOKE/CHANGED/001",
+    });
+    record(
+      "the registration number can be saved after the change",
+      !savedInError && savedIn === "SMOKE/CHANGED/001",
+      savedInError?.message ?? String(savedIn),
+    );
+
+    const finalState = await eligibility(personal);
+    record(
+      "the account is eligible after the change and the number",
+      finalState.eligible && finalState.student_eligible,
+      JSON.stringify(finalState),
+    );
+
+    const { error: afterInDraft } = await draftListing(personal, personalId);
+    record("the account can create a listing again", !afterInDraft, afterInDraft?.message ?? "");
+
+    const relogin = clientFor();
+    const { data: reloginData, error: reloginError } = await relogin.auth.signInWithPassword({
+      email: studentAddress,
+      password: "smoke-password-2",
+    });
+    record(
+      "the account signs in with the student address",
+      !reloginError && reloginData.user?.id === personalId,
+      reloginError?.message ?? String(reloginData.user?.id),
+    );
+  } else {
+    record("the link sent to the personal address changes nothing on its own", false, "no email change mail");
+    record("the link sent to the student address completes the change", false, "no email change mail");
+    record("the student address is confirmed but the number is still missing", false, "no email change mail");
+    record("the registration number can be saved after the change", false, "no email change mail");
+    record("the account is eligible after the change and the number", false, "no email change mail");
+    record("the account can create a listing again", false, "no email change mail");
+    record("the account signs in with the student address", false, "no email change mail");
+  }
+
+  // ------------------------- email change through the Auth API, no library
+  group = "Email change through the Auth API";
+  // The two requests of docs/day1/email-change-to-student.md as plain fetch
+  // calls: what the browser console sends, without the client library.
+  const apiOldAddress = `smoke.api.${stamp}@gmail.com`;
+  const apiNewAddress = `smoke.api.${stamp}@student.cinec.edu`;
+  const apiPassword = "smoke-password-5";
+  await registerConfirmed(apiOldAddress, apiPassword, "API Owner");
+
+  type AuthApiBody = {
+    access_token?: string;
+    error?: unknown;
+    msg?: string;
+    email?: string;
+    new_email?: string;
+    user?: { id?: string; email?: string };
+  };
+  const apiCall = async (method: "POST" | "PUT", path: string, body: unknown, token?: string) => {
+    const headers: Record<string, string> = { apikey: local.keys.publishable, "Content-Type": "application/json" };
+    if (token) headers.Authorization = `Bearer ${token}`;
+    const response = await fetch(`${local.url}/auth/v1${path}`, { method, headers, body: JSON.stringify(body) });
+    return { status: response.status, body: (await response.json()) as AuthApiBody };
+  };
+  const apiRedirect = encodeURIComponent(`${local.url}/`);
+
+  const apiAnonymous = await apiCall("PUT", `/user?redirect_to=${apiRedirect}`, { email: apiNewAddress });
+  record(
+    "a request without a session is refused",
+    apiAnonymous.status === 401 && !apiAnonymous.body.new_email,
+    `${apiAnonymous.status} ${JSON.stringify(apiAnonymous.body)}`,
+  );
+
+  const apiSignIn = await apiCall("POST", "/token?grant_type=password", {
+    email: apiOldAddress,
+    password: apiPassword,
+  });
+  const apiToken = apiSignIn.body.access_token ?? "";
+  record(
+    "the password grant returns a session for the personal address",
+    apiSignIn.status === 200 && Boolean(apiToken) && apiSignIn.body.user?.email === apiOldAddress,
+    `${apiSignIn.status} ${JSON.stringify(apiSignIn.body.error ?? apiSignIn.body.user?.email)}`,
+  );
+
+  const apiRequest = await apiCall("PUT", `/user?redirect_to=${apiRedirect}`, { email: apiNewAddress }, apiToken);
+  record(
+    "the request keeps the account address and reports the pending one",
+    apiRequest.status === 200 && apiRequest.body.email === apiOldAddress && apiRequest.body.new_email === apiNewAddress,
+    `${apiRequest.status} ${apiRequest.body.email ?? ""} -> ${apiRequest.body.new_email ?? ""}`,
+  );
+
+  const apiMailNew = lastChangeMail(apiNewAddress, "new");
+  const apiMailCurrent = lastChangeMail(apiOldAddress, "current");
+  record(
+    "one link goes to each address",
+    Boolean(apiMailNew) && Boolean(apiMailCurrent),
+    `${apiMailNew?.to ?? "none"} / ${apiMailCurrent?.to ?? "none"}`,
+  );
+
+  const apiFirst = await apiCall("POST", "/verify", {
+    type: "email_change",
+    token_hash: apiMailCurrent?.token ?? "",
+  });
+  record(
+    "the first link answers with the GoTrue message and no session",
+    apiFirst.status === 200 &&
+      apiFirst.body.msg === "Confirmation link accepted. Please proceed to confirm link sent to the other email" &&
+      !apiFirst.body.access_token,
+    `${apiFirst.status} ${apiFirst.body.msg ?? JSON.stringify(apiFirst.body)}`,
+  );
+
+  const apiSecond = await apiCall("POST", "/verify", { type: "email_change", token_hash: apiMailNew?.token ?? "" });
+  record(
+    "the second link changes the address and returns a session",
+    apiSecond.status === 200 && apiSecond.body.user?.email === apiNewAddress && Boolean(apiSecond.body.access_token),
+    `${apiSecond.status} ${apiSecond.body.user?.email ?? JSON.stringify(apiSecond.body)}`,
+  );
+
+  const apiRelogin = await apiCall("POST", "/token?grant_type=password", {
+    email: apiNewAddress,
+    password: apiPassword,
+  });
+  record(
+    "the same password signs in with the student address",
+    apiRelogin.status === 200 && Boolean(apiRelogin.body.user?.id) && apiRelogin.body.user?.id === apiSignIn.body.user?.id,
+    `${apiRelogin.status} ${JSON.stringify(apiRelogin.body.error ?? apiRelogin.body.user?.id)}`,
+  );
+
+  const apiTaken = await apiCall(
+    "PUT",
+    `/user?redirect_to=${apiRedirect}`,
+    { email: byLabel("Seller A").email },
+    apiRelogin.body.access_token ?? apiToken,
+  );
+  record(
+    "an address that already has an account is refused with 422",
+    apiTaken.status === 422 && !apiTaken.body.new_email,
+    `${apiTaken.status} ${JSON.stringify(apiTaken.body)}`,
+  );
+
+  // ------------------------------------------------- legacy photo cleanup
+  group = "Legacy photo cleanup";
+  // An account that is not eligible owns a listing from before the path rule,
+  // with one row that names another seller's folder and one row with a nested
+  // key in the listing's own folder. Both objects exist.
+  const legacyOwner = await registerConfirmed(`smoke.legacy.${stamp}@gmail.com`, "smoke-password-4", "Legacy Owner");
+  const legacyOwnerId = (await legacyOwner.auth.getUser()).data.user!.id;
+  const legacyListing = "c9000000-0000-4000-8000-000000000001";
+  const legacyForeignRow = "c9000000-0000-4000-8000-000000000002";
+  const legacyOwnRow = "c9000000-0000-4000-8000-000000000003";
+  const legacyForeignPath = `${sellerBId}/${listingC}/orphan.jpg`;
+  const legacyOwnPath = `${legacyOwnerId}/${legacyListing}/sub/front.jpg`;
+
+  await local.runner.superuser(async (tx) => {
+    await tx.query(
+      `insert into public.listings (id, seller_id, title, category_id, listing_type, price, location, condition, status)
+       values ($1, $2, 'Legacy listing', $3, 'sell', 100, 'Malabe', 'Good', 'approved')`,
+      [legacyListing, legacyOwnerId, categoryId],
+    );
+    await tx.exec("alter table public.listing_images disable trigger listing_images_validate_path");
+    await tx.query(
+      `insert into public.listing_images (id, listing_id, storage_path, sort_order)
+       values ($1, $3, $4, 0), ($2, $3, $5, 1)`,
+      [legacyForeignRow, legacyOwnRow, legacyListing, legacyForeignPath, legacyOwnPath],
+    );
+    await tx.exec("alter table public.listing_images enable trigger listing_images_validate_path");
+    await tx.query("update public.listings set status = 'approved' where id = $1", [legacyListing]);
+    await tx.query(
+      "insert into storage.objects (bucket_id, name, owner) values ('listing-review', $1, $2), ('listing-review', $3, $4)",
+      [legacyForeignPath, sellerBId, legacyOwnPath, legacyOwnerId],
+    );
+  });
+
+  const { error: ownerDelete } = await legacyOwner.from("listing_images").delete().eq("id", legacyForeignRow);
+  expectError("the ineligible owner cannot delete the invalid row", ownerDelete, "42501");
+
+  const ownerRemove = await legacyOwner.storage.from("listing-review").remove([legacyOwnPath]);
+  record(
+    "the ineligible owner cannot delete the object",
+    !ownerRemove.error && ownerRemove.data?.length === 0,
+    JSON.stringify(ownerRemove),
+  );
+
+  const { error: adminCleanup } = await admin.rpc("admin_remove_invalid_listing_image", {
+    p_image_id: legacyForeignRow,
+  });
+  expectError("an app admin cannot run the cleanup", adminCleanup, "42501");
+
+  const candidates = await local.runner.superuser((tx) =>
+    tx.query<{ image_id: string; object_scope: string }>(
+      "select image_id::text, object_scope from public.admin_listing_image_cleanup_candidates() order by image_id",
+    ),
+  );
+  record(
+    "the operator sees both rows with the scope of their keys",
+    candidates.rows.length === 2 &&
+      candidates.rows[0].image_id === legacyForeignRow &&
+      candidates.rows[0].object_scope === "other_seller" &&
+      candidates.rows[1].image_id === legacyOwnRow &&
+      candidates.rows[1].object_scope === "own_listing",
+    JSON.stringify(candidates.rows),
+  );
+
+  const removedForeign = await local.runner.superuser((tx) =>
+    tx.query<{ result: Record<string, unknown> }>(
+      "select public.admin_remove_invalid_listing_image($1) as result",
+      [legacyForeignRow],
+    ),
+  );
+  record(
+    "the operator removes the row and keeps the object",
+    removedForeign.rows[0]?.result.object_scope === "other_seller" &&
+      removedForeign.rows[0]?.result.storage_object_deleted === false &&
+      removedForeign.rows[0]?.result.listing_status_before === "approved" &&
+      removedForeign.rows[0]?.result.listing_status_after === "pending",
+    JSON.stringify(removedForeign.rows[0]?.result),
+  );
+
+  const removedOwn = await local.runner.superuser((tx) =>
+    tx.query<{ result: Record<string, unknown> }>(
+      "select public.admin_remove_invalid_listing_image($1) as result",
+      [legacyOwnRow],
+    ),
+  );
+  record(
+    "the row with the nested key is removed the same way",
+    removedOwn.rows[0]?.result.object_scope === "own_listing" &&
+      removedOwn.rows[0]?.result.storage_object_deleted === false,
+    JSON.stringify(removedOwn.rows[0]?.result),
+  );
+
+  const afterCleanup = await local.runner.superuser((tx) =>
+    tx.query<{ rows: number; objects: number; status: string }>(
+      `select (select count(*)::int from public.listing_images where listing_id = $1) as rows,
+              (select count(*)::int from storage.objects where name in ($2, $3)) as objects,
+              (select status from public.listings where id = $1) as status`,
+      [legacyListing, legacyForeignPath, legacyOwnPath],
+    ),
+  );
+  record(
+    "both rows are gone, both objects are still there and the listing is pending",
+    afterCleanup.rows[0]?.rows === 0 && afterCleanup.rows[0]?.objects === 2 && afterCleanup.rows[0]?.status === "pending",
+    JSON.stringify(afterCleanup.rows[0]),
+  );
+
+  // The seller asks for the file in their own listing folder to be removed:
+  // the Storage API with the service role, never SQL.
+  const service = createClient(local.url, local.keys.serviceRole, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+  const serviceRemove = await service.storage.from("listing-review").remove([legacyOwnPath]);
+  record(
+    "the service role removes the object of the own listing folder through the Storage API",
+    !serviceRemove.error && serviceRemove.data?.length === 1,
+    JSON.stringify(serviceRemove),
+  );
+
+  const keptForeign = await local.runner.superuser((tx) =>
+    tx.query<{ n: number }>("select count(*)::int as n from storage.objects where name = $1", [legacyForeignPath]),
+  );
+  record(
+    "the object in the other seller's folder is left alone",
+    keptForeign.rows[0]?.n === 1,
+    JSON.stringify(keptForeign.rows[0]),
+  );
 } catch (error) {
   record("smoke run completed without an unexpected exception", false, (error as Error).stack ?? String(error));
 } finally {

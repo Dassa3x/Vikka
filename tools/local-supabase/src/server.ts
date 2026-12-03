@@ -17,6 +17,11 @@ export type LocalSupabaseOptions = {
   dataDir?: string;
   /** false (default): signup requires email confirmation, like the project. */
   autoConfirm?: boolean;
+  /**
+   * true (default, like supabase/config.toml): an email change needs the link
+   * sent to the current address and the link sent to the new one.
+   */
+  doubleConfirmChanges?: boolean;
   /** Emails allowed before the next one is refused with 429. */
   emailRateLimit?: number;
   /** Path prefix when the server is mounted behind a proxy, for example "/sb". */
@@ -58,6 +63,7 @@ export async function startLocalSupabase(
   const auth = new LocalAuth(runner, {
     jwtSecret,
     autoConfirm: options.autoConfirm ?? false,
+    doubleConfirmChanges: options.doubleConfirmChanges ?? true,
     emailRateLimit: options.emailRateLimit,
     mail,
   });

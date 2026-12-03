@@ -29,6 +29,7 @@ Options for `npm start`:
 | `--base-path` | none | Prefix for every route, for example `/sb` behind the Vite proxy |
 | `--data-dir` | memory | Directory for a persistent database and its photos |
 | `--auto-confirm` | off | Treat new sign-ups as confirmed |
+| `--single-confirm-changes` | off | Confirm an email change with the link sent to the new address only, like a project with "Secure email change" off |
 | `--seed` | off | Create the four test identities |
 | `--demo` | off | Add sample listings: 2 approved, 1 pending, 1 rejected |
 
@@ -63,6 +64,11 @@ browser only talks to the frontend's own origin.
 - Tokens are signed with a local key. The publishable key is
   `local-publishable-key` and the service key is `local-service-role-key`;
   neither is a real credential.
+- `storage.foldername(name)` returns the folders of a key without the file
+  name and `storage.filename(name)` the last element, like the hosted Storage
+  schema. A policy that counts the file name as a folder matches nothing on a
+  hosted project; `supabase/tests/storage_policy_folder_depth.test.sql` pins
+  this.
 - The photo-link function runs the same handler as
   `supabase/functions/_shared/listing-photo-urls.ts`, but through Node. The Deno
   entry point `supabase/functions/listing-photo-urls/index.ts` was not executed
@@ -70,6 +76,14 @@ browser only talks to the frontend's own origin.
 - Email is captured in memory and returned by `startLocalSupabase`; nothing is
   sent.
 - A requested email change (`PUT /auth/v1/user` with a new address) is recorded
-  as pending and only applied when the link in the captured mail is opened,
-  like the hosted project with "Secure email change" on. Until then the account
-  keeps its old address, which is what the eligibility rule reads.
+  as pending and only applied when the links in the captured mail are opened,
+  like the hosted project with "Secure email change" on. One link goes to the
+  current address and one to the new address. The first link opened is answered
+  with "Confirmation link accepted. Please proceed to confirm link sent to the
+  other email" and changes nothing; the second one applies the change. A new
+  request makes the earlier links stop working. Until the change is confirmed
+  the account keeps its old address, which is what the eligibility rule reads.
+  `--single-confirm-changes` switches to a single link.
+- The links do not expire, the rate limits of the hosted project are not
+  applied (unless `emailRateLimit` is set in code) and the redirect allow list
+  is not checked.

@@ -7,18 +7,22 @@ on the branch `arena/7e77686a-vikka` (base `5e066fb`).
 
 | Layer | Command | Result |
 | --- | --- | --- |
-| Migrations and SQL tests | `cd tools/local-supabase && npm run test:sql` | 18 migrations applied; 247 passed, 0 failed, 13 files |
-| Server smoke test | `cd tools/local-supabase && npx tsx src/smoke.ts` | 98 passed, 0 failed, 98 checks |
+| Migrations and SQL tests | `cd tools/local-supabase && npm run test:sql` | 20 migrations applied; 326 passed, 0 failed, 15 files |
+| Server smoke test | `cd tools/local-supabase && npx tsx src/smoke.ts` | 128 passed, 0 failed, 128 checks |
 | Frontend unit and component tests | `cd frontend && npm test` | 11 files, 96 tests passed (71 unit and component, 19 integration, 6 auth) |
 | Frontend integration tests | included in `npm test` | 19 listing-flow tests and 6 auth tests passed against the local server |
 | Frontend types | `cd frontend && npm run typecheck` | no errors |
-| Frontend build | `cd frontend && npm run build` | succeeded; app 119.60 kB, CSS 66.15 kB, Supabase 214.38 kB, React 218.74 kB (gzip 32.92 / 14.99 / 55.16 / 68.27 kB) |
+| Frontend build | `cd frontend && npm run build` | succeeded; app 119.57 kB, CSS 66.15 kB, Supabase 214.38 kB, React 218.74 kB (gzip 32.92 / 14.99 / 55.16 / 68.27 kB) |
 | Browser run | `cd frontend && npm run test:e2e` | 45 passed, 0 failed, 45 checks (dev server and production build) |
 
-The two new migrations are `20261203090000_listing_image_path_validation.sql`
-and `20261203091000_student_eligibility.sql`. The SQL files added with them are
-`supabase/tests/listing_image_paths.test.sql` (34) and
-`supabase/tests/day1_student_eligibility.test.sql` (77).
+The four new migrations are `20261203090000_listing_image_path_validation.sql`,
+`20261203091000_student_eligibility.sql`,
+`20261203092000_admin_invalid_listing_image_cleanup.sql` and
+`20261203093000_storage_policy_folder_depth.sql`. The SQL files added with
+them are `supabase/tests/listing_image_paths.test.sql` (34),
+`supabase/tests/day1_student_eligibility.test.sql` (77),
+`supabase/tests/legacy_listing_image_cleanup.test.sql` (62) and
+`supabase/tests/storage_policy_folder_depth.test.sql` (17).
 
 ## What the browser run covers
 
@@ -65,8 +69,23 @@ the local server. Screenshots are in `docs/day1/screenshots/`.
 - Photo path contract (`docs/day1/photo-path-contract.md`): the path must name
   the seller and the listing the row belongs to; malformed paths, another
   seller's folder and another listing's folder are refused by the database
-  trigger; a row that breaks the rule is never signed by the Edge Function and
-  can still be deleted by its owner.
+  trigger; a row that breaks the rule is never signed by the Edge Function.
+  An eligible owner can still delete such a row; an owner who no longer meets
+  the eligibility rule can delete neither the row nor its object.
+- Storage policies: `storage.foldername(name)` returns the folders of a key
+  without the file name and `storage.filename(name)` the last element, as on
+  the hosted project. An eligible seller can upload and delete a
+  `sellerId/listingId/fileName` key in their own listing folder; a nested key,
+  a key ending in `..` and a key that names another seller's listing are
+  refused; a seller without a registration number can do neither.
+- Legacy photo rows (`docs/day1/photo-path-contract.md`, "Who can remove a
+  legacy row" and "Operator cleanup"): the cleanup functions are not executable
+  by guests, students or app admins, and refuse client roles inside the
+  function; the candidates list shows exactly the invalid rows with the scope
+  of their keys; the removal function refuses a valid or unknown id, deletes
+  only the row, keeps every Storage object and returns an approved listing to
+  `pending`. The service role removes an object of the seller's own listing
+  folder through the Storage API; the object in another seller's folder stays.
 - Photo links are requested in batches of at most 50 listing ids, the answers
   are merged, and a failed batch is reported with the listings it covers
   without hiding the listings themselves.
@@ -81,9 +100,17 @@ the local server. Screenshots are in `docs/day1/screenshots/`.
   and a missing registration number are each refused with `42501` and the hint
   `student_eligibility`. An admin is allowed through the role. Reading is
   unchanged.
-- A requested email change does not change the account until the new address
-  is confirmed; after a confirmed change to a personal address new writes are
-  refused and existing listings are left untouched.
+- A requested email change does not change the account until it is confirmed.
+  With "Secure email change" on, one link goes to the current address and one
+  to the new address: the first link opened changes nothing and is answered
+  with "Confirmation link accepted. Please proceed to confirm link sent to the
+  other email", the second one applies the change. A second request makes the
+  earlier links stop working. A pending change does not change eligibility.
+  After a confirmed change to a personal address new writes are refused and
+  existing listings and photos are left untouched; a personal account that
+  changes to a student address can save its registration number afterwards and
+  sign in with the new address. The same flow was run as the two plain HTTP
+  requests of `docs/day1/email-change-to-student.md`.
 - Requests: no self-request, no request on an unapproved listing, one pending
   request per requester and listing, only the owner responds, only the
   requester cancels, rent dates must be present, increasing, not in the past
@@ -110,9 +137,15 @@ the local server. Screenshots are in `docs/day1/screenshots/`.
   handler runs inside the local server and is covered by the smoke,
   integration and browser runs.
 - **Email change on the hosted project.** The local server was changed so that
-  a requested address change only takes effect after confirmation, which is
-  the hosted default when "Secure email change" is on. The hosted setting was
-  not read.
+  a requested address change only takes effect after both links are opened,
+  which is the hosted behaviour when "Secure email change" and "Confirm email"
+  are on. The hosted settings were not read, and the local server does not
+  send mail, expire links, apply the rate limits or check the redirect allow
+  list.
+- **Storage object deletion on the hosted project.** The smoke test deletes an
+  object through the Storage API with the service role against the local
+  server. On the hosted project that call was not made, and a direct SQL
+  `DELETE` on `storage.objects` was not attempted.
 - **Home page artwork.** The five Git LFS images in `frontend/src/assets`
   could not be downloaded in the sandbox, so the hero and the "Choose your
   way" cards show their alternative text there. Listing photos are unaffected.
