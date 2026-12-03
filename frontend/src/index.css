@@ -611,10 +611,18 @@ legend { margin-bottom: 10px; font-weight: 700; }
 @media (max-width: 720px) { .manage-row { flex-wrap: wrap; } .manage-row .manage-actions { max-width: none; width: 100%; justify-content: flex-start; } }
 .profile-preview { display: grid; justify-items: center; gap: 7px; padding: 20px; text-align: center; }
 .profile-preview h3,.profile-preview p { margin: 0; }
+.request-card { flex-wrap: wrap; }
 .request-card>div { flex: 1; }
 .request-card h3 { margin: 8px 0 3px; }
 .request-card p { margin: 0; color: var(--muted); }
+.request-card p.request-detail { margin-top: 6px; font-size: .9rem; }
+.request-card p.request-detail strong { color: var(--ink); }
+.request-card>.request-cancel { flex: 1 0 100%; display: grid; gap: 8px; padding-top: 10px; }
+.request-card>.request-cancel textarea { min-height: 70px; }
+.request-card>.request-cancel .request-actions { justify-content: flex-start; }
 .request-actions { flex: none!important; display: flex; gap: 5px; }
+.link-button { padding: 0; border: 0; background: none; color: var(--blue); font: inherit; text-decoration: underline; cursor: pointer; }
+.link-button:disabled { color: var(--muted); cursor: default; text-decoration: none; }
 .status-strip { display: flex; justify-content: space-between; margin-top: 35px; }
 .status-strip span { position: relative; flex: 1; display: grid; justify-items: center; gap: 5px; color: var(--muted); font-size: .72rem; }
 .status-strip span:before { content:""; position: absolute; top: 13px; right: 50%; left: -50%; height: 2px; background: var(--line); }

@@ -1,21 +1,29 @@
 /**
- * Send a request for a listing (Minura's service, wired by Dasun).
+ * Send a request for a listing.
  *
  * The owner and the request type are not sent: the database derives them from
  * the listing. Rental dates are validated here for quick feedback and again
- * on the server.
+ * on the server, which also refuses dates that are already booked.
  */
 
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { formatPrice, type ListingSummary } from "../services/marketplace";
 import {
   MAX_REQUEST_MESSAGE,
+  overlapsBookedRange,
   validateRentalDates,
+  type BookedRange,
   type RequestActionResult,
   type RequestsService,
 } from "../services/requests";
 
 const today = (): string => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Colombo" }).format(new Date());
+
+function shortDate(value: string): string {
+  return new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric" }).format(
+    new Date(`${value}T00:00:00`),
+  );
+}
 
 export function RequestDialog({
   listing,
@@ -34,8 +42,26 @@ export function RequestDialog({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [result, setResult] = useState<RequestActionResult | null>(null);
+  const [booked, setBooked] = useState<BookedRange[]>([]);
+  const [bookedNote, setBookedNote] = useState("");
 
   const isRent = listing.type === "rent";
+
+  useEffect(() => {
+    if (!isRent) return;
+    let active = true;
+    void service.fetchBookedRanges(listing.id).then((response) => {
+      if (!active) return;
+      if (response.error) {
+        setBookedNote("The booked dates could not be loaded. The server still checks your dates.");
+      } else {
+        setBooked(response.data);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [isRent, listing.id, service]);
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -45,6 +71,13 @@ export function RequestDialog({
       const dateProblem = validateRentalDates(startDate, endDate);
       if (dateProblem) {
         setError(dateProblem);
+        return;
+      }
+      const clash = overlapsBookedRange(startDate, endDate, booked);
+      if (clash) {
+        setError(
+          `Those dates are already booked (${shortDate(clash.startDate)} – ${shortDate(clash.endDate)}). Choose other dates.`,
+        );
         return;
       }
     }
@@ -87,7 +120,7 @@ export function RequestDialog({
             </p>
             {isRent && (
               <p className="helper">
-                These dates are requested, not reserved. Confirmed bookings arrive with the next release.
+                These dates are requested, not reserved. They are reserved for you when the owner accepts.
               </p>
             )}
             <button type="button" className="btn btn-primary" onClick={onClose}>
@@ -126,6 +159,14 @@ export function RequestDialog({
                 </label>
               </div>
             )}
+
+            {isRent && booked.length > 0 && (
+              <p className="helper">
+                Already booked:{" "}
+                {booked.map((range) => `${shortDate(range.startDate)} – ${shortDate(range.endDate)}`).join(", ")}
+              </p>
+            )}
+            {isRent && bookedNote && <p className="helper">{bookedNote}</p>}
 
             <label>
               Message to the owner (optional)

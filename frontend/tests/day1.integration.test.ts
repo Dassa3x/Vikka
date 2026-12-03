@@ -357,7 +357,7 @@ describe("Day 1: seller saves an item with photos, admin approves, guest sees it
     const sent = await userB.requests.submitRequest(listingA, { message: "Can I collect it tomorrow?" });
     expect(sent.error).toBeNull();
     expect(sent.data!.status).toBe("pending");
-    expect(sent.data!.overlapProtected).toBe(false);
+    expect(sent.data!.overlapProtected).toBe(true);
 
     const sentList = await userB.requests.fetchSentRequests();
     expect(sentList.data!.map((item) => item.id)).toContain(sent.data!.id);
@@ -430,8 +430,10 @@ describe("Day 1: seller saves an item with photos, admin approves, guest sees it
     });
     expect(duplicate.error?.code).toBe("duplicate");
 
+    // The owner answers a pending request with accept or decline, not cancel.
     const ownerCancels = await sellerA.requests.cancelRequest(valid.data!.id);
-    expect(ownerCancels.error?.code).toBe("permission_denied");
+    expect(ownerCancels.error?.code).toBe("invalid");
+    expect(ownerCancels.error?.message).toMatch(/Use reject for a pending request/i);
 
     const cancelled = await userB.requests.cancelRequest(valid.data!.id);
     expect(cancelled.error).toBeNull();

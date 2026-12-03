@@ -35,7 +35,7 @@ import {
 import { BROWSE_PAGE_SIZE, BROWSE_SORTS, formatPrice, type BrowseSort, type CategoryRecord, type ListingSummary } from "./services/marketplace";
 import type { ListingPhoto } from "./services/photos";
 import type { MarketplaceEligibility } from "./services/profile";
-import type { RequestRecord } from "./services/requests";
+import type { BookedRange, RequestRecord } from "./services/requests";
 
 // Created once. null means the backend environment variables are not set.
 const supabase = getSupabase();
@@ -136,10 +136,6 @@ function useReload() {
   return [key, () => setKey((current) => current + 1)] as const;
 }
 
-function demoFeedback(message: string) {
-  window.dispatchEvent(new CustomEvent("vikka:feedback", { detail: message }));
-}
-
 const photos = {
   desk: "https://images.unsplash.com/photo-1542317854-f9596ae570f7?auto=format&fit=crop&w=1200&q=85",
   camera: "https://images.unsplash.com/photo-1630583206477-f232a811f672?auto=format&fit=crop&w=1200&q=85",
@@ -190,8 +186,7 @@ const Icon = ({ name, size = 20 }: { name: string; size?: number }) => {
 function Button({ children, variant = "primary", onClick, type = "button", disabled = false, className = "" }: {
   children: ReactNode; variant?: "primary" | "secondary" | "ghost" | "danger"; onClick?: () => void; type?: "button" | "submit"; disabled?: boolean; className?: string;
 }) {
-  const fallback = type === "button" ? () => demoFeedback("This prototype action is ready for backend integration.") : undefined;
-  return <button className={`btn btn-${variant} ${className}`} onClick={onClick ?? fallback} type={type} disabled={disabled}>{children}</button>;
+  return <button className={`btn btn-${variant} ${className}`} onClick={onClick} type={type} disabled={disabled}>{children}</button>;
 }
 
 function Badge({ children, tone = "neutral" }: { children: ReactNode; tone?: string }) {
@@ -476,8 +471,8 @@ function Home({ navigate, openBrowse, openItem }: { navigate: (p: Page, state?: 
           <p>
             Anyone can browse. Only accounts with a confirmed
             student.cinec.edu email and a saved registration number can post
-            listings or send requests. Your phone number is shared after you
-            accept a request.
+            listings or send requests. The other person’s name and account
+            email are shared after a request is accepted.
           </p>
           <Button
             variant="secondary"
@@ -503,13 +498,13 @@ function Home({ navigate, openBrowse, openItem }: { navigate: (p: Page, state?: 
             ],
             [
               "star",
-              "Reviews after exchange",
-              "Feedback comes after a completed transaction.",
+              "Ratings after a completed exchange",
+              "Ratings are not available yet; they are planned for completed exchanges only.",
             ],
             [
               "user",
               "Contact stays private",
-              "Phone numbers stay hidden until a request is accepted.",
+              "Names and account emails stay hidden until a request is accepted.",
             ],
           ].map(([icon, title, copy]) => (
             <div className="trust-point" key={title}>
@@ -525,7 +520,7 @@ function Home({ navigate, openBrowse, openItem }: { navigate: (p: Page, state?: 
     </section>
 
     <section className="section how-section" id="how"><div className="section-heading"><div><span className="eyebrow">Simple from start to finish</span><h2>How Vikka works</h2></div></div>
-      <div className="steps">{["Find or post an item", "Send or review a request", "Connect after acceptance", "Complete and leave a rating"].map((s, i) => <div key={s}><span>{i + 1}</span><strong>{s}</strong><p>{["Browse approved listings or create one of your own.", "Choose dates, guarantees, or send a short message.", "Contact details stay hidden until both sides agree.", "Confirm the handover and help the community build trust."][i]}</p></div>)}</div>
+      <div className="steps">{["Find or post an item", "Send or review a request", "Connect after acceptance", "Confirm the handover"].map((s, i) => <div key={s}><span>{i + 1}</span><strong>{s}</strong><p>{["Browse approved listings or create one of your own.", "Choose dates, guarantees, or send a short message.", "Contact details stay hidden until the owner accepts.", "Both sides confirm the handover; a rental is confirmed again on return."][i]}</p></div>)}</div>
     </section>
   </main>;
 }
@@ -634,6 +629,11 @@ function Browse({ openItem, state, setState, categories }: { openItem: (item: Li
   </main>;
 }
 
+const shortDate = (value: string): string =>
+  new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric" }).format(
+    new Date(`${value}T00:00:00`),
+  );
+
 function Detail({ listingId, onRequest, goBack, navigate }: { listingId: string | undefined; onRequest: (listing: ListingSummary) => void; goBack: () => void; navigate: (p: Page, state?: Partial<RouteState>) => void }) {
   const services = useServices();
   const [item, setItem] = useState<ListingSummary | null>(null);
@@ -641,6 +641,7 @@ function Detail({ listingId, onRequest, goBack, navigate }: { listingId: string 
   const [error, setError] = useState("");
   const [photoError, setPhotoError] = useState("");
   const [sellerConfirmed, setSellerConfirmed] = useState<boolean | null>(null);
+  const [booked, setBooked] = useState<BookedRange[] | null>(null);
   const [photo, setPhoto] = useState(0);
   const [reloadKey, reload] = useReload();
 
@@ -662,10 +663,18 @@ function Detail({ listingId, onRequest, goBack, navigate }: { listingId: string 
         setPhotoError("");
         setSellerConfirmed(null);
       } else {
-        setItem(result.data.listing);
+        const listing = result.data.listing;
+        setItem(listing);
         setPhotoError(result.data.photoError?.message ?? "");
         setSellerConfirmed(result.data.sellerConfirmedStudent);
         setPhoto(0);
+        setBooked(null);
+        // Booked dates are public (dates only) and matter only for rentals.
+        if (listing.type === "rent") {
+          void services.requests.fetchBookedRanges(listing.id).then((ranges) => {
+            if (active && !ranges.error) setBooked(ranges.data);
+          });
+        }
       }
       setLoading(false);
     });
@@ -698,10 +707,10 @@ function Detail({ listingId, onRequest, goBack, navigate }: { listingId: string 
         <h1>{item.title}</h1><p className="detail-price">{formatPrice(item)}</p>
         <div className="detail-meta"><span><small>Condition</small><strong>{item.condition || "Not stated"}</strong></span><span><small>Category</small><strong>{item.categoryName}</strong></span><span><small>Location</small><strong>{item.location}</strong></span></div>
         <div className="description"><h2>About this item</h2><p>{item.description || "The seller did not add a description."}</p></div>
-        {item.type === "rent" && <div className="availability"><Icon name="calendar" /><div><strong>Rental terms</strong><p>1 to 14 days. Dates are requested, not reserved, until the owner accepts.</p></div></div>}
+        {item.type === "rent" && <div className="availability"><Icon name="calendar" /><div><strong>Rental terms</strong><p>1 to 14 days. Dates are reserved once the owner accepts.</p>{booked && (booked.length > 0 ? <p>Already booked: {booked.map((range) => `${shortDate(range.startDate)} – ${shortDate(range.endDate)}`).join(", ")}</p> : <p>No dates are booked at the moment.</p>)}</div></div>}
         {item.guaranteeOptions.length > 0 && <div className="description"><h2>Guarantee options</h2>{item.guaranteeOptions.map((option) => <div className="safe-option" key={option}><Icon name="check" /><span>{option}</span></div>)}</div>}
         <div className="owner-card"><span className="avatar avatar-lg"><Icon name="user" /></span><div><strong>{sellerConfirmed ? "Confirmed CINEC student" : "Campus member"}</strong><span><Badge tone="verified"><Icon name="check" size={12} /> Approved listing</Badge></span><p>The seller’s name and contact details are shared only after they accept a request.</p></div></div>
-        <div className="privacy-note"><Icon name="shield" /><p><strong>Contact details stay private.</strong> Phone numbers are shown to both people only after the owner accepts a request.</p></div>
+        <div className="privacy-note"><Icon name="shield" /><p><strong>Contact details stay private.</strong> The other person’s name and account email are shared only after the owner accepts a request.</p></div>
         <div className="detail-actions"><Button onClick={() => onRequest(item)}>{requestLabel} <Icon name="arrow" /></Button></div>
         <button className="report-link" onClick={() => navigate("info", { infoTitle: "Report this listing" })}>Report this listing</button>
       </section>
@@ -2193,13 +2202,12 @@ function InfoPage({ title, goBack, navigate }: { title: string; goBack: () => vo
     "Privacy": ["Your student registration number, phone number, recovery email, and sensitive details are never shown publicly.", ["We use general areas, not permanent addresses.", "Vikka.lk does not request live GPS locations.", "Identity-document images are not accepted."]],
     "Terms": ["Use Vikka.lk respectfully and only for genuine campus transactions.", ["Listings require admin approval.", "Users arrange payment and collection directly.", "Prohibited or misleading listings may be removed."]],
     "Prohibited items": ["Some items cannot be listed in the campus marketplace.", ["Weapons, illegal drugs, and stolen goods", "Student IDs, bank cards, and fake documents", "Prescription medicine, alcohol, tobacco, and counterfeit products"]],
-    "Help centre": ["Find help with listings, requests, returns, and account access.", ["Requests and contact privacy", "Listing approval and edits", "Returns, reports, and reviews"]],
-    "Contact": ["Need help with this prototype?", ["Use the in-app report path for transaction issues.", "Account and listing notifications are sent in-app and by email.", "No SMS or push notifications are used."]],
+    "Help centre": ["Help with listings, requests, handovers and account access.", ["Sending a request and what is shared after acceptance", "Listing approval, edits and deactivation", "Handover and return confirmations"]],
+    "Contact": ["There is no support channel in the app yet.", ["A report sent from a listing page is not stored yet.", "Notifications are not available yet.", "No SMS or push notifications are used."]],
     "Report this listing": ["Tell the moderation team what is wrong with this listing.", ["Misleading description", "Prohibited or unsafe item", "Duplicate, unavailable, or suspicious listing"]],
-    "Kasun’s student profile": ["A privacy-safe summary of this marketplace member.", ["★ 4.9 from 12 reviews", "8 completed campus exchanges", "Member since September 2025"]],
   };
-  const [intro, bullets] = content[title] ?? ["This Vikka.lk information page is connected and ready for production content.", ["Clear campus guidance", "Privacy-first behavior", "Support for verified students"]];
-  return <main className="info-page section"><button className="back-link" onClick={goBack}>← Back</button><Badge tone="verified">Vikka.lk guide</Badge><h1>{title}</h1><p className="info-lead">{intro}</p><section className="panel info-panel">{bullets.map((item) => <div key={item}><Icon name="check" /><span>{item}</span></div>)}</section>{title === "Report this listing" && <div className="form-card form-stack"><label>Reason<select><option>Select a reason</option>{bullets.map(x => <option key={x}>{x}</option>)}</select></label><label>Short description<textarea placeholder="Add helpful context for the admin team" /></label><p className="helper">Reporting is not part of this release. Contact the admin team through the help centre for now.</p></div>}<Button variant="secondary" onClick={() => navigate("home")}>Return home</Button></main>;
+  const [intro, bullets] = content[title] ?? ["This information page has not been written yet.", []];
+  return <main className="info-page section"><button className="back-link" onClick={goBack}>← Back</button><Badge tone="verified">Vikka.lk guide</Badge><h1>{title}</h1><p className="info-lead">{intro}</p>{bullets.length > 0 && <section className="panel info-panel">{bullets.map((item) => <div key={item}><Icon name="check" /><span>{item}</span></div>)}</section>}{title === "Report this listing" && <div className="form-card form-stack"><label>Reason<select><option>Select a reason</option>{bullets.map(x => <option key={x}>{x}</option>)}</select></label><label>Short description<textarea placeholder="Add helpful context for the admin team" /></label><p className="helper">Reporting is not part of this release. Contact the admin team through the help centre for now.</p></div>}<Button variant="secondary" onClick={() => navigate("home")}>Return home</Button></main>;
 }
 
 function Footer({ navigate, openBrowse }: { navigate: (p: Page, state?: Partial<RouteState>) => void; openBrowse: (tab?: string) => void }) {
@@ -2263,7 +2271,7 @@ export default function App() {
     return client ? createServices(client) : null;
   }, []);
   const initialRoute: RouteState = window.history.state?.vikka ? window.history.state : routeFromHash() ?? { vikka: true, index: 0, page: "home", browse: defaultBrowse };
-  const [route, setRoute] = useState<RouteState>(initialRoute); const [browseState, setBrowseState] = useState<BrowseState>(initialRoute.browse ?? defaultBrowse); const [requestTarget, setRequestTarget] = useState<ListingSummary | null>(null); const [loggedIn, setLoggedIn] = useState(false); const [signIn, setSignIn] = useState(false); const [feedback, setFeedback] = useState("");
+  const [route, setRoute] = useState<RouteState>(initialRoute); const [browseState, setBrowseState] = useState<BrowseState>(initialRoute.browse ?? defaultBrowse); const [feedback, setFeedback] = useState(""); const [requestTarget, setRequestTarget] = useState<ListingSummary | null>(null); const [loggedIn, setLoggedIn] = useState(false); const [signIn, setSignIn] = useState(false); 
   const [categories, setCategories] = useState<CategoryRecord[]>([]);
   const [accountId, setAccountId] = useState<string | null>(null);
   const [accountEmail, setAccountEmail] = useState("");
@@ -2407,9 +2415,8 @@ export default function App() {
   }, [authReady, route, browseState]);
   useEffect(() => {
     const onPop = (event: PopStateEvent) => { const next: RouteState = event.state?.vikka ? event.state : routeFromHash() ?? { vikka: true, index: 0, page: "home", browse: defaultBrowse }; setRoute(next); setBrowseState(next.browse ?? defaultBrowse); setRequestTarget(null); setSignIn(false); };
-    const onFeedback = (event: Event) => { setFeedback((event as CustomEvent<string>).detail); window.setTimeout(() => setFeedback(""), 2600); };
-    window.addEventListener("popstate", onPop); window.addEventListener("vikka:feedback", onFeedback);
-    return () => { window.removeEventListener("popstate", onPop); window.removeEventListener("vikka:feedback", onFeedback); };
+    window.addEventListener("popstate", onPop);
+    return () => { window.removeEventListener("popstate", onPop); };
   }, []);
   useEffect(() => {
     let cancelled = false;

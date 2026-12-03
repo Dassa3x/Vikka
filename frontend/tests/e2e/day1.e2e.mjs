@@ -583,8 +583,19 @@ try {
   await page.getByRole("button", { name: "Requests Received" }).click();
   await page.waitForSelector(".request-card");
   await page.locator(".request-card", { hasText: TITLE }).getByRole("button", { name: "Accept" }).click();
-  await page.locator(".request-card", { hasText: TITLE }).getByText("Accepted").waitFor({ timeout: 20_000 });
+  await page.locator(".request-card", { hasText: TITLE }).getByText("Accepted", { exact: true }).waitFor({ timeout: 20_000 });
   check("seller A accepts the request", (await page.locator(".request-card", { hasText: TITLE }).innerText()).includes("Accepted"));
+
+  // Contact details appear only after acceptance, and both sides confirm the handover.
+  const acceptedCard = page.locator(".request-card", { hasText: TITLE });
+  await acceptedCard.getByRole("button", { name: "Show contact details" }).click();
+  await acceptedCard.getByRole("link", { name: USER_B }).waitFor({ timeout: 20_000 });
+  check("seller A sees user B's account email after acceptance", true);
+  const agreedText = await acceptedCard.innerText();
+  check("the accepted request shows the agreed amount", /Agreed: Rs\. [\d,]+/.test(agreedText), agreedText);
+  await acceptedCard.getByRole("button", { name: "Confirm handover" }).click();
+  await acceptedCard.getByText(/Waiting for the other participant/).waitFor({ timeout: 20_000 });
+  check("seller A confirms the handover and waits for user B", true);
   await shot(page, "11-requests-received");
 
   await page.getByRole("button", { name: "My Listings" }).click();
@@ -592,6 +603,20 @@ try {
   const rejected = await page.locator(".manage-row", { hasText: REJECT_TITLE }).innerText();
   check("seller sees the rejection reason", rejected.includes(REJECT_REASON), rejected);
   await shot(page, "12-my-listings-rejected");
+
+  // ------------------------------------------------- user B completes the handover
+  await logout(page);
+  await login(page, USER_B);
+  await page.getByRole("button", { name: "Requests Sent" }).click();
+  await page.waitForSelector(".request-card");
+  const sentCard = page.locator(".request-card", { hasText: TITLE });
+  await sentCard.getByRole("button", { name: "Confirm handover" }).click();
+  await sentCard.getByText("Completed", { exact: true }).waitFor({ timeout: 20_000 });
+  check(
+    "the sale is completed when user B confirms the handover",
+    (await sentCard.innerText()).includes("Completed"),
+  );
+  await shot(page, "13-requests-sent-completed");
 
   await sellerContext.close();
   await guestContext.close();
