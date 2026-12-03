@@ -72,7 +72,7 @@ const PAGES: Page[] = ["home", "browse", "detail", "auth", "dashboard", "post", 
 
 /** URL hash for a route, so a page or a listing can be opened and refreshed directly. */
 function hashFor(route: RouteState): string {
-  if (route.page === "detail" && route.listingId) return `#/detail/${route.listingId}`;
+  if ((route.page === "detail" || route.page === "post") && route.listingId) return `#/${route.page}/${route.listingId}`;
   return `#/${route.page}`;
 }
 
@@ -80,7 +80,7 @@ function routeFromHash(): RouteState | null {
   const [page, param] = window.location.hash.replace(/^#\/?/, "").split("/");
   if (!PAGES.includes(page as Page)) return null;
   const route: RouteState = { vikka: true, index: 0, page: page as Page, browse: defaultBrowse };
-  if (page === "detail" && param) route.listingId = param;
+  if ((page === "detail" || page === "post") && param) route.listingId = param;
   return route;
 }
 
@@ -1256,6 +1256,7 @@ function Dashboard({
   navigate,
   onSection,
   onPost,
+  onEditListing,
   accountEmail,
   accountName,
   onLogout,
@@ -1267,6 +1268,7 @@ function Dashboard({
   navigate: (p: Page, state?: Partial<RouteState>) => void;
   onSection: (section: string) => void;
   onPost: () => void;
+  onEditListing: (listingId: string) => void;
   accountEmail: string;
   accountName: string;
   onLogout: () => void;
@@ -1371,7 +1373,7 @@ function Dashboard({
         {section === "Overview" ? (
           <Overview setSection={onSection} eligibility={eligibility} />
         ) : section === "My Listings" ? (
-          <MyListings />
+          <MyListings onEdit={onEditListing} />
         ) : section === "Account Settings" ? (
           <AccountSettings accountName={accountName} accountEmail={accountEmail} onNameSaved={onNameSaved} eligibility={eligibility} onEligibilityChanged={onEligibilityChanged} />
         ) : section === "Requests Sent" || section === "Requests Received" ? (
@@ -1504,7 +1506,7 @@ function Overview({ setSection, eligibility }: { setSection: (v: string) => void
   );
 }
 
-function MyListings() {
+function MyListings({ onEdit }: { onEdit: (listingId: string) => void }) {
   const services = useServices();
   const [rows, setRows] = useState<ListingRecord[]>([]);
   const [photos, setPhotos] = useState<Record<string, ListingPhoto[]>>({});
@@ -1513,6 +1515,10 @@ function MyListings() {
   const [filter, setFilter] = useState("All");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [actionError, setActionError] = useState("");
+  const [actionNote, setActionNote] = useState("");
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [confirm, setConfirm] = useState<{ id: string; action: "delete" | "deactivate" } | null>(null);
   const [reloadKey, reload] = useReload();
 
   useEffect(() => {
@@ -1540,19 +1546,58 @@ function MyListings() {
     };
   }, [services, reloadKey]);
 
+  /** Every action here is a database write; nothing is reported as done unless it was. */
+  const run = async (listing: ListingRecord, action: "submit" | "deactivate" | "reactivate" | "delete") => {
+    if (!services || busyId) return;
+    setBusyId(listing.id);
+    setActionError("");
+    setActionNote("");
+    setConfirm(null);
+
+    const result = action === "delete"
+      ? await services.listings.deleteListing(listing.id)
+      : await services.listings.setListingStatus(listing.id, action === "deactivate" ? "deactivated" : "pending");
+
+    setBusyId(null);
+
+    if (result.error) {
+      setActionError(result.error.message);
+      return;
+    }
+
+    if (action === "delete") {
+      setRows((current) => current.filter((row) => row.id !== listing.id));
+      setActionNote(`“${listing.title}” was deleted.`);
+      return;
+    }
+
+    const updated = result.data as ListingRecord;
+    setRows((current) => current.map((row) => (row.id === listing.id ? updated : row)));
+    setActionNote(
+      action === "deactivate"
+        ? `“${listing.title}” is deactivated. It is no longer visible in the marketplace; its requests keep their history.`
+        : `“${listing.title}” was sent for admin review. It is not public until an admin approves it.`,
+    );
+  };
+
   if (!services) return <NotConfigured />;
   if (loading) return <LoadingBlock label="Loading your listings…" />;
   if (error) return <ErrorBlock message={error} onRetry={reload} />;
 
-  const filters = ["All", "Published", "Pending", "Draft", "Changes requested"];
-  const statusFor = (status: ListingRecord["status"]) => status === "approved" ? "Published" : status === "pending" ? "Pending" : status === "draft" ? "Draft" : "Changes requested";
+  const filters = ["All", "Published", "Pending", "Draft", "Changes requested", "Deactivated"];
+  const statusFor = (status: ListingRecord["status"]) => status === "approved" ? "Published" : status === "pending" ? "Pending" : status === "draft" ? "Draft" : status === "deactivated" ? "Deactivated" : "Changes requested";
   const visible = rows.filter((row) => filter === "All" || statusFor(row.status) === filter);
   const toneFor = (status: ListingRecord["status"]) => status === "approved" ? "success" : status === "pending" ? "warning" : status === "rejected" ? "danger" : "neutral";
 
   return <section className="panel"><div className="panel-title"><h2>Your listings</h2><div className="tabs compact">{filters.map(item => <button className={filter === item ? "active" : ""} onClick={() => setFilter(item)} key={item}>{item}</button>)}</div></div>
     {photoError && <PhotoLoadNotice message={`${photoError} Listings whose photos are missing are marked “Photo unavailable”.`} onRetry={reload} />}
+    {actionError && <p className="error-text" role="alert">{actionError}</p>}
+    {actionNote && <p role="status">{actionNote}</p>}
     {visible.length === 0 ? <p className="request-filter-empty">{rows.length === 0 ? "You have not posted a listing yet." : `No listing with the status “${filter}”.`}</p> : visible.map((listing) => {
       const photo = photos[listing.id]?.[0]?.url;
+      const busy = busyId === listing.id;
+      const askingDelete = confirm?.id === listing.id && confirm.action === "delete";
+      const askingDeactivate = confirm?.id === listing.id && confirm.action === "deactivate";
       return <div className="manage-row" key={listing.id}>
         {photo ? <img src={photo} alt="" /> : <span className="manage-thumb-empty" aria-hidden="true">{photosFailed.includes(listing.id) ? "Photo unavailable" : "No photo"}</span>}
         <div>
@@ -1561,9 +1606,20 @@ function MyListings() {
           {listing.status === "rejected" && listing.rejection_reason && <span className="error-text">Reason: {listing.rejection_reason}</span>}
         </div>
         <Badge tone={toneFor(listing.status)}>{statusFor(listing.status)}</Badge>
+        <div className="manage-actions">
+          <button type="button" className="btn btn-secondary" onClick={() => onEdit(listing.id)} disabled={busy}>Edit</button>
+          {(listing.status === "draft" || listing.status === "rejected") && <button type="button" className="btn btn-primary" onClick={() => void run(listing, "submit")} disabled={busy}>Submit for review</button>}
+          {listing.status === "approved" && (askingDeactivate
+            ? <><button type="button" className="btn btn-danger" onClick={() => void run(listing, "deactivate")} disabled={busy}>Confirm deactivate</button><button type="button" className="btn btn-ghost" onClick={() => setConfirm(null)} disabled={busy}>Keep published</button></>
+            : <button type="button" className="btn btn-ghost" onClick={() => setConfirm({ id: listing.id, action: "deactivate" })} disabled={busy}>Deactivate</button>)}
+          {listing.status === "deactivated" && <button type="button" className="btn btn-primary" onClick={() => void run(listing, "reactivate")} disabled={busy}>Reactivate</button>}
+          {listing.status !== "approved" && (askingDelete
+            ? <><button type="button" className="btn btn-danger" onClick={() => void run(listing, "delete")} disabled={busy}>Confirm delete</button><button type="button" className="btn btn-ghost" onClick={() => setConfirm(null)} disabled={busy}>Keep listing</button></>
+            : <button type="button" className="btn btn-ghost" onClick={() => setConfirm({ id: listing.id, action: "delete" })} disabled={busy}>Delete</button>)}
+        </div>
       </div>;
     })}
-    <p className="helper">Editing and deactivating listings arrives in the next release.</p>
+    <p className="helper">Editing a published listing sends it back for admin review. Deactivating hides a listing from the marketplace without removing its requests. A listing that has requests or moderation history cannot be deleted.</p>
   </section>;
 }
 
@@ -1677,7 +1733,7 @@ const TYPE_CARDS: Array<{ type: DbListingType; icon: string; copy: string }> = [
   { type: "donate", icon: "heart", copy: "Give it to someone who needs it" },
 ];
 
-function ListingWizard({ close, eligibility, eligibilityLoading, onOpenSettings, onEligibilityChanged }: { close: () => void; eligibility: MarketplaceEligibility | null; eligibilityLoading: boolean; onOpenSettings: () => void; onEligibilityChanged: () => void }) {
+function ListingWizard({ listingId, close, eligibility, eligibilityLoading, onOpenSettings, onEligibilityChanged }: { listingId?: string; close: () => void; eligibility: MarketplaceEligibility | null; eligibilityLoading: boolean; onOpenSettings: () => void; onEligibilityChanged: () => void }) {
   const services = useServices();
   const [step, setStep] = useState(1);
   const [type, setType] = useState<DbListingType>("rent");
@@ -1698,6 +1754,88 @@ function ListingWizard({ close, eligibility, eligibilityLoading, onOpenSettings,
   const [draftId, setDraftId] = useState<string | null>(null);
   const [confirmed, setConfirmed] = useState(false);
   const [submittedTitle, setSubmittedTitle] = useState<string | null>(null);
+  // Edit mode: the listing being corrected and the photos already saved on it.
+  const [editLoading, setEditLoading] = useState(Boolean(listingId));
+  const [editError, setEditError] = useState("");
+  const [listingStatus, setListingStatus] = useState<ListingRecord["status"] | null>(null);
+  const [rejectionReason, setRejectionReason] = useState<string | null>(null);
+  const [existingPhotos, setExistingPhotos] = useState<Array<{ id: string; storagePath: string; url: string | null }>>([]);
+  const [photoBusy, setPhotoBusy] = useState<string | null>(null);
+  const [notice, setNotice] = useState("");
+
+  useEffect(() => {
+    if (!services || !listingId) return;
+    let active = true;
+    setEditLoading(true);
+    setEditError("");
+    void (async () => {
+      const loaded = await services.listings.fetchOwnListing(listingId);
+      if (!active) return;
+      if (loaded.error) {
+        setEditError(loaded.error.message);
+        setEditLoading(false);
+        return;
+      }
+
+      const listing = loaded.data.listing;
+      setDraftId(listing.id);
+      setType(listing.listing_type);
+      setTitle(listing.title);
+      setDescription(listing.description ?? "");
+      setCategoryId(listing.category_id ? String(listing.category_id) : "");
+      setCondition(listing.condition ?? "");
+      setLocation(listing.location);
+      setPriceText(listing.price === null || listing.listing_type === "donate" ? "" : String(listing.price));
+      setGuarantees(listing.guarantee_options ?? []);
+      setListingStatus(listing.status);
+      setRejectionReason(listing.rejection_reason);
+
+      const signed = await services.listings.fetchOwnListingPhotos([listing.id]);
+      if (!active) return;
+      const urls = signed.data.photos[listing.id] ?? [];
+      setExistingPhotos(
+        loaded.data.images.map((image) => ({
+          id: image.id,
+          storagePath: image.storage_path,
+          url: urls.find((photo) => photo.id === image.id)?.url ?? null,
+        })),
+      );
+      setUploadedCount(loaded.data.images.length);
+      if (signed.error) {
+        setFormError(`${signed.error.message} The saved photos are listed without a preview.`);
+      }
+      setEditLoading(false);
+    })();
+    return () => {
+      active = false;
+    };
+  }, [services, listingId]);
+
+  /** Removes one saved photo. The database returns a published listing to review. */
+  const removeExistingPhoto = async (photo: { id: string; storagePath: string }) => {
+    if (!services || !draftId || photoBusy) return;
+    setPhotoBusy(photo.id);
+    setFormError("");
+    setNotice("");
+
+    const result = await services.listings.removeListingPhoto(draftId, photo.id, photo.storagePath);
+    setPhotoBusy(null);
+
+    if (result.error) {
+      setFormError(result.error.message);
+      return;
+    }
+
+    setExistingPhotos((current) => current.filter((item) => item.id !== photo.id));
+    setUploadedCount((current) => Math.max(0, current - 1));
+    if (listingStatus === "approved") {
+      setListingStatus("pending");
+      setNotice("The photo was removed. Because this listing was published, it is back in admin review.");
+    }
+    if (!result.data.storageRemoved) {
+      setFormError("The photo was removed from the listing, but the stored file could not be deleted. It is not shown to anyone.");
+    }
+  };
 
   useEffect(() => {
     if (!services) return;
@@ -1775,7 +1913,7 @@ function ListingWizard({ close, eligibility, eligibilityLoading, onOpenSettings,
     setBusy(mode);
 
     const saved = draftId
-      ? await services.listings.updateDraftListing(draftId, input)
+      ? await services.listings.updateOwnListing(draftId, input)
       : await services.listings.createDraftListing(input);
 
     if (saved.error) {
@@ -1787,6 +1925,10 @@ function ListingWizard({ close, eligibility, eligibilityLoading, onOpenSettings,
     }
 
     setDraftId(saved.data.id);
+    if (listingStatus === "approved" && saved.data.status === "pending") {
+      setNotice("Saved. Because this listing was published, the change is back in admin review before it is public again.");
+    }
+    setListingStatus(saved.data.status);
 
     if (photos.length > 0) {
       const uploaded = await services.listings.uploadListingPhotos(saved.data.id, photos);
@@ -1835,6 +1977,10 @@ function ListingWizard({ close, eligibility, eligibilityLoading, onOpenSettings,
 
   if (!services) return <main className="wizard-page"><div className="wizard-shell"><NotConfigured /></div></main>;
 
+  if (editLoading) return <main className="wizard-page"><div className="wizard-shell"><LoadingBlock label="Loading this listing…" /></div></main>;
+
+  if (editError) return <main className="wizard-page"><div className="wizard-shell"><ErrorBlock message={editError} /><div className="wizard-actions"><Button variant="secondary" onClick={close}>Back to dashboard</Button></div></div></main>;
+
   if (eligibilityLoading) return <main className="wizard-page"><div className="wizard-shell"><LoadingBlock label="Checking your student verification…" /></div></main>;
 
   if (eligibility && !eligibility.eligible) {
@@ -1855,7 +2001,11 @@ function ListingWizard({ close, eligibility, eligibilityLoading, onOpenSettings,
       ? (type === "exchange" ? "Open to offers" : "Not set")
       : `Rs. ${parsedPrice.price.toLocaleString("en-LK", { maximumFractionDigits: 2 })}${type === "rent" ? " / day" : ""}`;
 
-  return <main className="wizard-page"><div className="wizard-top"><Brand onClick={close} /><button className="back-link" onClick={close}>← Back to dashboard</button><button onClick={() => void persist("draft")} disabled={busy !== null}>{busy === "draft" ? "Saving draft…" : "Save draft & exit"}</button></div><div className="wizard-shell"><div className="wizard-head"><span className="step-label">New listing · Step {step} of 5</span><h1>{WIZARD_TITLES[step - 1]}</h1><div className="wizard-progress">{[1, 2, 3, 4, 5].map(n => <span className={step >= n ? "active" : ""} key={n}><i>{step > n ? <Icon name="check" size={14} /> : n}</i><b>{WIZARD_STEPS[n - 1]}</b></span>)}</div></div>
+  return <main className="wizard-page"><div className="wizard-top"><Brand onClick={close} /><button className="back-link" onClick={close}>← Back to dashboard</button><button onClick={() => void persist("draft")} disabled={busy !== null}>{busy === "draft" ? "Saving…" : listingId ? "Save changes & exit" : "Save draft & exit"}</button></div><div className="wizard-shell">
+    {listingStatus === "rejected" && rejectionReason && <p className="error-text" role="alert">The admin team asked for changes: {rejectionReason}</p>}
+    {listingStatus === "approved" && <p className="helper">This listing is published. Saving a change or changing a photo sends it back for admin review.</p>}
+    {notice && <p role="status">{notice}</p>}
+    <div className="wizard-head"><span className="step-label">{listingId ? "Edit listing" : "New listing"} · Step {step} of 5</span><h1>{WIZARD_TITLES[step - 1]}</h1><div className="wizard-progress">{[1, 2, 3, 4, 5].map(n => <span className={step >= n ? "active" : ""} key={n}><i>{step > n ? <Icon name="check" size={14} /> : n}</i><b>{WIZARD_STEPS[n - 1]}</b></span>)}</div></div>
     {step === 1 && <div className="type-grid">{TYPE_CARDS.map((card) => <button className={type === card.type ? "active" : ""} onClick={() => setType(card.type)} aria-pressed={type === card.type} key={card.type}><span><Icon name={card.icon} /></span><strong>{LISTING_TYPE_LABELS[card.type]}</strong><small>{card.copy}</small></button>)}</div>}
     {step === 2 && <div className="form-card form-stack"><label>
       Listing title
@@ -1919,7 +2069,8 @@ function ListingWizard({ close, eligibility, eligibilityLoading, onOpenSettings,
         {errors.description && <small className="error-text" role="alert">{errors.description}</small>}
       </label></div>}
     {step === 3 && <div className="form-card">
-      <PhotoPicker files={photos} onChange={setPhotos} disabled={busy !== null} />
+      {existingPhotos.length > 0 && <div className="image-previews">{existingPhotos.map((photo) => <div className="cover" key={photo.id}>{photo.url ? <img src={photo.url} alt="Saved photo of this listing" /> : <span className="card-image-empty">Preview unavailable</span>}<button type="button" onClick={() => void removeExistingPhoto(photo)} disabled={busy !== null || photoBusy !== null}>{photoBusy === photo.id ? "Removing…" : "Remove"}</button></div>)}</div>}
+      <PhotoPicker files={photos} onChange={setPhotos} disabled={busy !== null || photoBusy !== null} existingCount={existingPhotos.length} />
       {uploadedCount > 0 && <p className="helper">{uploadedCount} photo{uploadedCount === 1 ? "" : "s"} already saved with this listing.</p>}
       <p className="helper">Tip: photograph the actual item in good light. The first photo is the cover.</p>
     </div>}
@@ -2298,6 +2449,7 @@ export default function App() {
       navigate={navigate}
       onSection={(dashboardSection) => navigate("dashboard", { dashboardSection })}
       onPost={() => navigate("post")}
+      onEditListing={(listingId) => navigate("post", { listingId })}
       accountEmail={accountEmail}
       accountName={accountName}
       onLogout={() => void handleLogout()}
@@ -2306,7 +2458,7 @@ export default function App() {
       onEligibilityChanged={reloadEligibility}
     />
   );
-  else if (page === "post") pageContent = <ListingWizard close={() => navigate("dashboard", { dashboardSection: "My Listings" })} eligibility={eligibility} eligibilityLoading={eligibilityLoading} onOpenSettings={() => navigate("dashboard", { dashboardSection: "Account Settings" })} onEligibilityChanged={reloadEligibility} />;
+  else if (page === "post") pageContent = <ListingWizard key={route.listingId ?? "new"} listingId={route.listingId} close={() => navigate("dashboard", { dashboardSection: "My Listings" })} eligibility={eligibility} eligibilityLoading={eligibilityLoading} onOpenSettings={() => navigate("dashboard", { dashboardSection: "Account Settings" })} onEligibilityChanged={reloadEligibility} />;
   else if (page === "admin") pageContent = <Admin navigate={navigate} section={route.adminSection ?? "Listing Approval"} onSection={(adminSection) => navigate("admin", { adminSection })} currentUserId={accountId} onLogout={() => void handleLogout()} />;
   else pageContent = <InfoPage title={route.infoTitle ?? "About Vikka.lk"} goBack={() => goBack("home")} navigate={navigate} />;
   const standalone = page === "auth" || page === "dashboard" || page === "post" || page === "admin";

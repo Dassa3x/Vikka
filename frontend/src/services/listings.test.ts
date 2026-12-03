@@ -261,3 +261,158 @@ describe("uploadListingPhotos", () => {
     expect(fake.uploads).toEqual([]);
   });
 });
+
+/** A query builder whose every step returns itself and which resolves to `result`. */
+function chain(result: unknown) {
+  const builder: Record<string, unknown> = {};
+  for (const method of ["eq", "select", "order"]) {
+    builder[method] = () => builder;
+  }
+  builder.single = async () => result;
+  builder.maybeSingle = async () => result;
+  builder.then = (resolve: (value: unknown) => unknown, reject: (reason: unknown) => unknown) =>
+    Promise.resolve(result).then(resolve, reject);
+  return builder;
+}
+
+function managementClient(handlers: {
+  listings?: (action: "update" | "delete" | "select") => unknown;
+  images?: (action: "delete") => unknown;
+  storageRemove?: () => { error: unknown };
+}) {
+  const calls: string[] = [];
+  const client = {
+    auth: { getUser: async () => ({ data: { user: { id: "user-1" } }, error: null }) },
+    from: (table: string) => {
+      if (table === "listings") {
+        return {
+          update: (values: Record<string, unknown>) => {
+            calls.push(`update:${JSON.stringify(values)}`);
+            return chain(handlers.listings?.("update"));
+          },
+          delete: () => {
+            calls.push("delete:listings");
+            return chain(handlers.listings?.("delete"));
+          },
+          select: () => {
+            calls.push("select:listings");
+            return chain(handlers.listings?.("select"));
+          },
+        };
+      }
+      if (table === "listing_images") {
+        return {
+          delete: () => {
+            calls.push("delete:listing_images");
+            return chain(handlers.images?.("delete"));
+          },
+        };
+      }
+      throw new Error(`unexpected table ${table}`);
+    },
+    storage: {
+      from: () => ({
+        remove: async (paths: string[]) => {
+          calls.push(`storage.remove:${paths.join(",")}`);
+          return handlers.storageRemove?.() ?? { error: null };
+        },
+      }),
+    },
+  };
+  return { client: client as unknown as SupabaseClient, calls };
+}
+
+describe("listing management", () => {
+  it("sends a status change for an own listing and returns the saved row", async () => {
+    const fake = managementClient({
+      listings: () => ({ data: { id: "listing-1", status: "deactivated" }, error: null }),
+    });
+    const result = await createListingsService(fake.client).setListingStatus("listing-1", "deactivated");
+
+    expect(result.error).toBeNull();
+    expect(result.data!.status).toBe("deactivated");
+    expect(fake.calls).toEqual(['update:{"status":"deactivated"}']);
+  });
+
+  it("shows the database's own rule when a status change is refused", async () => {
+    const fake = managementClient({
+      listings: () => ({
+        data: null,
+        error: { code: "42501", message: "A listing cannot move from approved to draft" },
+      }),
+    });
+    const result = await createListingsService(fake.client).setListingStatus("listing-1", "pending");
+
+    expect(result.data).toBeNull();
+    expect(result.error!.code).toBe("permission_denied");
+    expect(result.error!.message).toBe("A listing cannot move from approved to draft");
+  });
+
+  it("never shows a raw row-level security message", async () => {
+    const fake = managementClient({
+      listings: () => ({
+        data: null,
+        error: { code: "42501", message: 'new row violates row-level security policy for table "listings"' },
+      }),
+    });
+    const result = await createListingsService(fake.client).setListingStatus("listing-1", "pending");
+
+    expect(result.error!.message).not.toMatch(/row-level security/i);
+  });
+
+  it("reports the database reason when a listing with history cannot be deleted", async () => {
+    const fake = managementClient({
+      listings: () => ({
+        data: null,
+        error: { code: "23503", message: "A listing with requests cannot be deleted. Deactivate it instead." },
+      }),
+    });
+    const result = await createListingsService(fake.client).deleteListing("listing-1");
+
+    expect(result.data).toBeNull();
+    expect(result.error!.message).toMatch(/cannot be deleted/);
+  });
+
+  it("reports a delete that reached no row", async () => {
+    const fake = managementClient({ listings: () => ({ data: [], error: null }) });
+    const result = await createListingsService(fake.client).deleteListing("listing-1");
+
+    expect(result.data).toBeNull();
+    expect(result.error!.code).toBe("permission_denied");
+  });
+
+  it("removes the image row first and then the stored object", async () => {
+    const fake = managementClient({ images: () => ({ data: [{ id: "image-1" }], error: null }) });
+    const result = await createListingsService(fake.client).removeListingPhoto("listing-1", "image-1", "user-1/listing-1/a.png");
+
+    expect(result.error).toBeNull();
+    expect(result.data!.storageRemoved).toBe(true);
+    expect(fake.calls).toEqual(["delete:listing_images", "storage.remove:user-1/listing-1/a.png"]);
+  });
+
+  it("says so when the row is gone but the stored file could not be deleted", async () => {
+    const fake = managementClient({
+      images: () => ({ data: [{ id: "image-1" }], error: null }),
+      storageRemove: () => ({ error: { message: "Storage request failed" } }),
+    });
+    const result = await createListingsService(fake.client).removeListingPhoto("listing-1", "image-1", "user-1/listing-1/a.png");
+
+    expect(result.error).toBeNull();
+    expect(result.data!.storageRemoved).toBe(false);
+  });
+
+  it("does not touch storage when the image row was not the caller's", async () => {
+    const fake = managementClient({ images: () => ({ data: [], error: null }) });
+    const result = await createListingsService(fake.client).removeListingPhoto("listing-1", "image-1", "user-1/listing-1/a.png");
+
+    expect(result.error!.code).toBe("not_found");
+    expect(fake.calls).toEqual(["delete:listing_images"]);
+  });
+
+  it("does not offer a listing that is not the caller's for editing", async () => {
+    const fake = managementClient({ listings: () => ({ data: null, error: null }) });
+    const result = await createListingsService(fake.client).fetchOwnListing("listing-1");
+
+    expect(result.error!.code).toBe("not_found");
+  });
+});

@@ -17,12 +17,12 @@
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { fetchSignedPhotos, type SignedPhotos } from "./photos";
-import { fail, ok, toServiceError, type PartialResult, type ServiceResult } from "./types";
+import { fail, ok, toServiceError, type PartialResult, type ServiceError, type ServiceResult } from "./types";
 
 export const LISTING_TYPES = ["rent", "sell", "exchange", "donate"] as const;
 export type ListingType = (typeof LISTING_TYPES)[number];
 
-export const LISTING_STATUSES = ["draft", "pending", "approved", "rejected"] as const;
+export const LISTING_STATUSES = ["draft", "pending", "approved", "rejected", "deactivated"] as const;
 export type ListingStatus = (typeof LISTING_STATUSES)[number];
 
 export const LISTING_TYPE_LABELS: Record<ListingType, string> = {
@@ -37,6 +37,7 @@ export const LISTING_STATUS_LABELS: Record<ListingStatus, string> = {
   pending: "Pending review",
   approved: "Published",
   rejected: "Changes requested",
+  deactivated: "Deactivated",
 };
 
 export const MAX_PHOTOS = 3;
@@ -72,6 +73,7 @@ export type ListingRecord = {
   condition: string | null;
   status: ListingStatus;
   rejection_reason: string | null;
+  deactivated_at: string | null;
   guarantee_options: string[];
   created_at: string;
   updated_at: string;
@@ -179,6 +181,23 @@ export function validateListingDraft(input: ListingDraftInput): ListingValidatio
 
 export function hasValidationErrors(errors: ListingValidationErrors): boolean {
   return Object.keys(errors).length > 0;
+}
+
+/**
+ * Converts a database error from a listing write. Messages written by the
+ * listing triggers are safe to show; a raw row-level security message is
+ * replaced, because it only says that a policy refused the row.
+ */
+export function toListingError(error: unknown, fallback: string, denied: string): ServiceError {
+  const raw = error as { code?: string; message?: string } | null;
+  const message = raw?.message ?? "";
+  const ownRule = ["42501", "22023", "23503", "23514", "23505", "P0002"].includes(raw?.code ?? "")
+    && !/row-level security/i.test(message);
+
+  if (ownRule && message) {
+    return { code: raw?.code === "42501" ? "permission_denied" : "invalid", message, cause: error };
+  }
+  return toServiceError(error, fallback, denied);
 }
 
 /** Returns a message for one file, or null when the file is acceptable. */
@@ -303,8 +322,12 @@ export function createListingsService(client: SupabaseClient) {
     }
   }
 
-  /** Updates one of the seller's own listings that is not approved yet. */
-  async function updateDraftListing(
+  /**
+   * Updates one of the seller's own listings. The database decides which
+   * status changes are allowed: an edit of a published listing returns it to
+   * review, and the owner can never publish or reject a listing.
+   */
+  async function updateOwnListing(
     listingId: string,
     input: ListingDraftInput,
   ): Promise<ServiceResult<ListingRecord>> {
@@ -327,10 +350,10 @@ export function createListingsService(client: SupabaseClient) {
 
       if (error) {
         return fail(
-          toServiceError(
+          toListingError(
             error,
             "The listing could not be updated.",
-            "You can only edit your own listing, and only before it is approved.",
+            "You can only edit your own listing.",
           ),
         );
       }
@@ -474,6 +497,155 @@ export function createListingsService(client: SupabaseClient) {
     }
   }
 
+  /**
+   * Moves an own listing between the statuses the owner controls. The
+   * database refuses every other change.
+   */
+  async function setListingStatus(
+    listingId: string,
+    status: "pending" | "deactivated",
+  ): Promise<ServiceResult<ListingRecord>> {
+    try {
+      const user = await currentUser();
+      if (!user) return fail({ code: "not_authenticated", message: "Please log in to change a listing." });
+
+      const { data, error } = await client
+        .from("listings")
+        .update({ status })
+        .eq("id", listingId)
+        .eq("seller_id", user.id)
+        .select("*")
+        .single();
+
+      if (error) {
+        return fail(
+          toListingError(
+            error,
+            "The listing could not be updated.",
+            "You can only change your own listing.",
+          ),
+        );
+      }
+
+      return ok(data as ListingRecord);
+    } catch (error) {
+      return fail(toServiceError(error, "The listing could not be updated. Please try again."));
+    }
+  }
+
+  /**
+   * Deletes an own listing. The database refuses when the listing has any
+   * request or moderation history; the caller shows that reason.
+   */
+  async function deleteListing(listingId: string): Promise<ServiceResult<null>> {
+    try {
+      const user = await currentUser();
+      if (!user) return fail({ code: "not_authenticated", message: "Please log in to delete a listing." });
+
+      const { data, error } = await client
+        .from("listings")
+        .delete()
+        .eq("id", listingId)
+        .eq("seller_id", user.id)
+        .select("id");
+
+      if (error) {
+        return fail(
+          toListingError(
+            error,
+            "The listing could not be deleted.",
+            "You can only delete your own listing.",
+          ),
+        );
+      }
+      if (!data || data.length === 0) {
+        return fail({
+          code: "permission_denied",
+          message: "This listing cannot be deleted. It may already be published or belong to someone else.",
+        });
+      }
+
+      return ok(null);
+    } catch (error) {
+      return fail(toServiceError(error, "The listing could not be deleted. Please try again."));
+    }
+  }
+
+  /**
+   * Removes one photo from an own listing: the image row first, then the
+   * stored object. `storageRemoved` is false when the row is gone but the
+   * stored file could not be deleted; the file is then not shown to anyone.
+   */
+  async function removeListingPhoto(
+    listingId: string,
+    imageId: string,
+    storagePath: string,
+  ): Promise<ServiceResult<{ storageRemoved: boolean }>> {
+    try {
+      const user = await currentUser();
+      if (!user) return fail({ code: "not_authenticated", message: "Please log in to remove a photo." });
+
+      const { data, error } = await client
+        .from("listing_images")
+        .delete()
+        .eq("id", imageId)
+        .eq("listing_id", listingId)
+        .select("id");
+
+      if (error) {
+        return fail(
+          toListingError(
+            error,
+            "The photo could not be removed.",
+            "You can only remove photos from your own listing.",
+          ),
+        );
+      }
+      if (!data || data.length === 0) {
+        return fail({ code: "not_found", message: "This photo is no longer on the listing." });
+      }
+
+      const { error: storageError } = await client.storage.from(PHOTO_BUCKET).remove([storagePath]);
+      return ok({ storageRemoved: !storageError });
+    } catch (error) {
+      return fail(toServiceError(error, "The photo could not be removed. Please try again."));
+    }
+  }
+
+  /** One of the seller's own listings with its image rows. */
+  async function fetchOwnListing(
+    listingId: string,
+  ): Promise<ServiceResult<{ listing: ListingRecord; images: ListingImageRecord[] }>> {
+    try {
+      const user = await currentUser();
+      if (!user) return fail({ code: "not_authenticated", message: "Please log in to edit a listing." });
+
+      const { data, error } = await client
+        .from("listings")
+        .select("*")
+        .eq("id", listingId)
+        .eq("seller_id", user.id)
+        .maybeSingle();
+
+      if (error) return fail(toServiceError(error, "This listing could not be loaded."));
+      if (!data) {
+        return fail({ code: "not_found", message: "This listing is not available for editing." });
+      }
+
+      const { data: images, error: imageError } = await client
+        .from("listing_images")
+        .select("*")
+        .eq("listing_id", listingId)
+        .order("sort_order", { ascending: true });
+
+      if (imageError) return fail(toServiceError(imageError, "The photos of this listing could not be loaded."));
+
+      return ok({ listing: data as ListingRecord, images: (images ?? []) as ListingImageRecord[] });
+    } catch (error) {
+      return fail(toServiceError(error, "This listing could not be loaded. Please try again."));
+    }
+  }
+
   /** The seller's own listings with their image rows, newest first. */
   async function fetchOwnListings(): Promise<
     ServiceResult<{ listings: ListingRecord[]; images: ListingImageRecord[] }>
@@ -538,9 +710,15 @@ export function createListingsService(client: SupabaseClient) {
 
   return {
     createDraftListing,
-    updateDraftListing,
+    updateOwnListing,
+    // Kept for the existing callers and tests; same function, clearer name.
+    updateDraftListing: updateOwnListing,
+    setListingStatus,
+    deleteListing,
+    removeListingPhoto,
     uploadListingPhotos,
     submitListingForReview,
+    fetchOwnListing,
     fetchOwnListings,
     fetchOwnListingPhotos,
   };

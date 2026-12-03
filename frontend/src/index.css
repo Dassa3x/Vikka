@@ -605,6 +605,10 @@ legend { margin-bottom: 10px; font-weight: 700; }
 .manage-row img,.request-card img { width: 80px; height: 64px; object-fit: cover; border-radius: 10px; }
 .manage-row>div { flex: 1; display: grid; }
 .manage-row span { color: var(--muted); font-size: .82rem; }
+.manage-row .manage-actions { flex: none; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; max-width: 340px; }
+.manage-row .manage-actions .btn { padding: 7px 12px; font-size: .82rem; }
+.manage-row .error-text { color: var(--danger, #b42318); }
+@media (max-width: 720px) { .manage-row { flex-wrap: wrap; } .manage-row .manage-actions { max-width: none; width: 100%; justify-content: flex-start; } }
 .profile-preview { display: grid; justify-items: center; gap: 7px; padding: 20px; text-align: center; }
 .profile-preview h3,.profile-preview p { margin: 0; }
 .request-card>div { flex: 1; }
