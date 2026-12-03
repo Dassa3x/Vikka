@@ -81,7 +81,18 @@ export async function startLocalSupabase(
     const forwardedProto = headers.get("x-forwarded-proto")?.split(",")[0].trim();
     const forwardedHost = headers.get("x-forwarded-host")?.split(",")[0].trim();
     const host = forwardedHost || headers.get("host") || "localhost";
-    return `${forwardedProto || "http"}://${host}${basePath}`;
+    // Behind a proxy that does not send X-Forwarded-Proto, the browser's
+    // Origin still says which scheme the page was loaded with. Returning an
+    // http link on an https page would be blocked as mixed content.
+    let proto = forwardedProto;
+    if (!proto) {
+      try {
+        proto = new URL(headers.get("origin") ?? "").protocol.replace(":", "");
+      } catch {
+        // No usable Origin header; fall back to http.
+      }
+    }
+    return `${proto || "http"}://${host}${basePath}`;
   };
 
   const resolveContext = (headers: Headers): RequestContext => {
