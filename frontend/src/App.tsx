@@ -1735,8 +1735,8 @@ function MyListings({ onEdit }: { onEdit: (listingId: string) => void }) {
   if (loading) return <LoadingBlock label="Loading your listings…" />;
   if (error) return <ErrorBlock message={error} onRetry={reload} />;
 
-  const filters = ["All", "Published", "Pending", "Draft", "Changes requested", "Deactivated"];
-  const statusFor = (status: ListingRecord["status"]) => status === "approved" ? "Published" : status === "pending" ? "Pending" : status === "draft" ? "Draft" : status === "deactivated" ? "Deactivated" : "Changes requested";
+  const filters = ["All", "Published", "Pending", "Draft", "Changes requested", "Deactivated", "Transferred"];
+  const statusFor = (status: ListingRecord["status"]) => status === "approved" ? "Published" : status === "pending" ? "Pending" : status === "draft" ? "Draft" : status === "deactivated" ? "Deactivated" : status === "transferred" ? "Transferred" : "Changes requested";
   const visible = rows.filter((row) => filter === "All" || statusFor(row.status) === filter);
   const toneFor = (status: ListingRecord["status"]) => status === "approved" ? "success" : status === "pending" ? "warning" : status === "rejected" ? "danger" : "neutral";
 
@@ -1755,22 +1755,23 @@ function MyListings({ onEdit }: { onEdit: (listingId: string) => void }) {
           <strong>{listing.title}</strong>
           <span>{formatPrice({ type: listing.listing_type, price: Number(listing.price ?? 0), pricePeriod: listing.price_period })} · {listing.location}</span>
           {listing.status === "rejected" && listing.rejection_reason && <span className="error-text">Reason: {listing.rejection_reason}</span>}
+          {listing.status === "transferred" && <span className="helper">Completed through the marketplace. The item can no longer be offered, edited or deleted.</span>}
         </div>
         <Badge tone={toneFor(listing.status)}>{statusFor(listing.status)}</Badge>
         <div className="manage-actions">
-          <button type="button" className="btn btn-secondary" onClick={() => onEdit(listing.id)} disabled={busy}>Edit</button>
+          {listing.status !== "transferred" && <button type="button" className="btn btn-secondary" onClick={() => onEdit(listing.id)} disabled={busy}>Edit</button>}
           {(listing.status === "draft" || listing.status === "rejected") && <button type="button" className="btn btn-primary" onClick={() => void run(listing, "submit")} disabled={busy}>Submit for review</button>}
           {listing.status === "approved" && (askingDeactivate
             ? <><button type="button" className="btn btn-danger" onClick={() => void run(listing, "deactivate")} disabled={busy}>Confirm deactivate</button><button type="button" className="btn btn-ghost" onClick={() => setConfirm(null)} disabled={busy}>Keep published</button></>
             : <button type="button" className="btn btn-ghost" onClick={() => setConfirm({ id: listing.id, action: "deactivate" })} disabled={busy}>Deactivate</button>)}
           {listing.status === "deactivated" && <button type="button" className="btn btn-primary" onClick={() => void run(listing, "reactivate")} disabled={busy}>Reactivate</button>}
-          {listing.status !== "approved" && (askingDelete
+          {listing.status !== "approved" && listing.status !== "transferred" && (askingDelete
             ? <><button type="button" className="btn btn-danger" onClick={() => void run(listing, "delete")} disabled={busy}>Confirm delete</button><button type="button" className="btn btn-ghost" onClick={() => setConfirm(null)} disabled={busy}>Keep listing</button></>
             : <button type="button" className="btn btn-ghost" onClick={() => setConfirm({ id: listing.id, action: "delete" })} disabled={busy}>Delete</button>)}
         </div>
       </div>;
     })}
-    <p className="helper">Editing a published listing sends it back for admin review. Deactivating hides a listing from the marketplace without removing its requests. A listing that has requests or moderation history cannot be deleted.</p>
+    <p className="helper">Editing a published listing sends it back for admin review. Deactivating hides a listing from the marketplace without removing its requests. An item completed through a sale, exchange or donation is marked Transferred and can no longer be changed; a returned rental stays published. A listing that has requests or moderation history cannot be deleted.</p>
   </section>;
 }
 
@@ -2052,6 +2053,13 @@ function ListingWizard({ listingId, close, eligibility, eligibilityLoading, onOp
       return;
     }
 
+    // A transferred item is terminal; the database refuses every change to
+    // its listing, so the wizard never starts the write.
+    if (listingStatus === "transferred") {
+      setFormError("This item was completed through the marketplace and can no longer be edited.");
+      return;
+    }
+
     const found = allErrors();
     if (hasValidationErrors(found)) {
       setErrors(found);
@@ -2155,6 +2163,7 @@ function ListingWizard({ listingId, close, eligibility, eligibilityLoading, onOp
   return <main className="wizard-page"><div className="wizard-top"><Brand onClick={close} /><button className="back-link" onClick={close}>← Back to dashboard</button><button onClick={() => void persist("draft")} disabled={busy !== null}>{busy === "draft" ? "Saving…" : listingId ? "Save changes & exit" : "Save draft & exit"}</button></div><div className="wizard-shell">
     {listingStatus === "rejected" && rejectionReason && <p className="error-text" role="alert">The admin team asked for changes: {rejectionReason}</p>}
     {listingStatus === "approved" && <p className="helper">This listing is published. Saving a change or changing a photo sends it back for admin review.</p>}
+    {listingStatus === "transferred" && <p className="error-text" role="alert">This item was transferred after a completed request. It is no longer offered and cannot be edited, resubmitted or deleted. Its requests and ratings keep their history.</p>}
     {notice && <p role="status">{notice}</p>}
     <div className="wizard-head"><span className="step-label">{listingId ? "Edit listing" : "New listing"} · Step {step} of 5</span><h1>{WIZARD_TITLES[step - 1]}</h1><div className="wizard-progress">{[1, 2, 3, 4, 5].map(n => <span className={step >= n ? "active" : ""} key={n}><i>{step > n ? <Icon name="check" size={14} /> : n}</i><b>{WIZARD_STEPS[n - 1]}</b></span>)}</div></div>
     {step === 1 && <div className="type-grid">{TYPE_CARDS.map((card) => <button className={type === card.type ? "active" : ""} onClick={() => setType(card.type)} aria-pressed={type === card.type} key={card.type}><span><Icon name={card.icon} /></span><strong>{LISTING_TYPE_LABELS[card.type]}</strong><small>{card.copy}</small></button>)}</div>}

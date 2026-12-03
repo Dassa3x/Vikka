@@ -118,7 +118,16 @@ describe("ratings", () => {
     expect(given.data![0].score).toBe(4);
 
     // The public summary is an average with a count, and holds no names.
-    const summary = await guest.ratings.fetchListingRating(listing);
+    // The sold listing itself is now "transferred" (migration
+    // 20261203111000_completed_item_availability.sql) and the summary only
+    // answers for published listings, so it is read through another
+    // published listing of the same seller; it is the seller's average.
+    const transferredSummary = await guest.ratings.fetchListingRating(listing);
+    expect(transferredSummary.error).toBeNull();
+    expect(transferredSummary.data).toBeNull();
+
+    const anchor = await publish({ title: "Summary anchor lamp" });
+    const summary = await guest.ratings.fetchListingRating(anchor);
     expect(summary.error).toBeNull();
     expect(summary.data).toEqual({ sellerId: expect.any(String), averageScore: 5, ratingCount: 1 });
     expect(JSON.stringify(summary.data)).not.toMatch(/User B|Seller A/);

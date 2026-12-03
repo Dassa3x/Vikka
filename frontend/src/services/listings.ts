@@ -22,7 +22,7 @@ import { fail, ok, toServiceError, type PartialResult, type ServiceError, type S
 export const LISTING_TYPES = ["rent", "sell", "exchange", "donate"] as const;
 export type ListingType = (typeof LISTING_TYPES)[number];
 
-export const LISTING_STATUSES = ["draft", "pending", "approved", "rejected", "deactivated"] as const;
+export const LISTING_STATUSES = ["draft", "pending", "approved", "rejected", "deactivated", "transferred"] as const;
 export type ListingStatus = (typeof LISTING_STATUSES)[number];
 
 export const LISTING_TYPE_LABELS: Record<ListingType, string> = {
@@ -38,6 +38,8 @@ export const LISTING_STATUS_LABELS: Record<ListingStatus, string> = {
   approved: "Published",
   rejected: "Changes requested",
   deactivated: "Deactivated",
+  /** Terminal: the item was sold, exchanged or donated through a completed request. */
+  transferred: "Transferred",
 };
 
 export const MAX_PHOTOS = 3;
