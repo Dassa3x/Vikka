@@ -9,11 +9,11 @@ on the branch `arena/7e77686a-vikka` (base `5e066fb`).
 | --- | --- | --- |
 | Migrations and SQL tests | `cd tools/local-supabase && npm run test:sql` | 16 migrations applied; 134 passed, 0 failed, 11 files |
 | Server smoke test | `cd tools/local-supabase && npx tsx src/smoke.ts` | 62 passed, 0 failed, 62 checks |
-| Frontend unit and component tests | `cd frontend && npm test` | 8 files, 64 tests passed |
-| Frontend integration test | included in `npm test` (`tests/day1.integration.test.ts`) | 12 tests passed against the local server |
+| Frontend unit and component tests | `cd frontend && npm test` | 9 files, 70 tests passed |
+| Frontend integration tests | included in `npm test` | 12 listing-flow tests and 6 auth tests passed against the local server |
 | Frontend types | `cd frontend && npm run typecheck` | no errors |
 | Frontend build | `cd frontend && npm run build` | succeeded; app 111.63 kB, Supabase 214.38 kB, React 218.74 kB (gzip 30.91 / 55.16 / 68.27 kB) |
-| Browser run | `cd frontend && npm run test:e2e` | 32 passed, 0 failed, 32 checks (dev server and production build) |
+| Browser run | `cd frontend && npm run test:e2e` | 34 passed, 0 failed, 34 checks (dev server and production build) |
 
 ## What the browser run covers
 
@@ -37,6 +37,8 @@ the local server. Screenshots are in `docs/day1/screenshots/`.
 - A third session opens the listing by its link.
 - The mobile browse view shows the listing with no sideways scroll
   (`04-browse-mobile.png`).
+- A new student registers, lands in the dashboard with their own name and can
+  log in again.
 - A second user sends a request, cannot open the admin portal, and the seller
   accepts the request (`11-requests-received.png`).
 - The seller sees the rejection reason (`12-my-listings-rejected.png`).
@@ -57,6 +59,14 @@ the local server. Screenshots are in `docs/day1/screenshots/`.
   requester cancels, rent dates must be present, increasing, not in the past
   and at most 14 days.
 - Registration number is stored once, normalised and hidden from other users.
+- Sign-up waits for the confirmation link when the project requires it, creates
+  the profile with the trimmed name and the buyer role, and returns a session
+  directly when it does not. A short password and a second sign-up for the
+  same address are refused.
+- Session: sign in, read the user, sign out, sign in again.
+- Password reset: the recovery link gives a session, the new password works,
+  the old one does not, the link cannot be reused, and asking for an unknown
+  address neither fails nor sends mail.
 
 ## Not verified here
 
@@ -70,5 +80,9 @@ the local server. Screenshots are in `docs/day1/screenshots/`.
 - **Home page artwork.** The five Git LFS images in `frontend/src/assets`
   could not be downloaded in the sandbox, so the hero and the "Choose your
   way" cards show their alternative text there. Listing photos are unaffected.
+- **Password length on the hosted project.** `supabase/config.toml` sets
+  `minimum_password_length = 6`, while the app and the local server require 8.
+  The app's own check is the stricter one; raising the hosted setting to 8 is
+  a team decision.
 - **Day 2 items.** Editing and deactivating a listing, completing or returning
   a request, and overlap protection for rentals are not part of Day 1.

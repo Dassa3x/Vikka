@@ -4,7 +4,7 @@
  * a guest in a different browser session sees the item and its photos.
  *
  * Needs the local Supabase-compatible server and the dev server:
- *   cd tools/local-supabase && npm start -- --seed --demo
+ *   cd tools/local-supabase && npm start -- --seed --demo --auto-confirm
  *   cd frontend && VITE_SUPABASE_URL=http://127.0.0.1:54321 \
  *     VITE_SUPABASE_PUBLISHABLE_KEY=local-publishable-key npm run dev
  *   cd frontend && npx playwright install chromium && npm run test:e2e
@@ -124,11 +124,11 @@ const imagesLoaded = async (page, selector) => {
   }
 };
 
-const login = async (page, email) => {
+const login = async (page, email, password = PASSWORDS[email]) => {
   await ready(page);
   await page.getByRole("button", { name: "Log in", exact: true }).click();
   await page.getByLabel("Student email").fill(email);
-  await page.getByLabel("Password", { exact: true }).fill(PASSWORDS[email]);
+  await page.getByLabel("Password", { exact: true }).fill(password);
   await page.locator('form button[type="submit"]').click();
   await page.waitForSelector(".portal", { timeout: 20_000 });
 };
@@ -402,6 +402,33 @@ try {
 
   await ready(guestPage, "/#/dashboard");
   check("guest cannot open the dashboard", await guestPage.getByLabel("Student email").isVisible());
+
+  // A new student registers. With email confirmation switched off the account
+  // is signed in straight away.
+  const signupContext = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const signupPage = await signupContext.newPage();
+  watch(signupPage);
+  const signupEmail = `e2e.student.${STAMP}@local.test`;
+  const signupPassword = `E2e-${STAMP}-pass`;
+  await ready(signupPage);
+  await signupPage.getByRole("button", { name: "Log in", exact: true }).click();
+  await signupPage.getByRole("button", { name: "Create an account" }).click();
+  await signupPage.getByLabel("Full name").fill("E2E Student");
+  await signupPage.getByLabel("Email address").fill(signupEmail);
+  await signupPage.getByLabel("Password", { exact: true }).fill(signupPassword);
+  await signupPage.getByLabel("Confirm password").fill(signupPassword);
+  await signupPage.getByRole("checkbox").check();
+  await signupPage.getByRole("button", { name: "Create account" }).click();
+  await signupPage.waitForSelector(".portal", { timeout: 20_000 });
+  check(
+    "a new student registers and lands in the dashboard with their name",
+    (await signupPage.locator(".portal-top h1").innerText()) === "Overview" &&
+      (await signupPage.locator(".portal-profile strong").innerText()) === "E2E Student",
+  );
+  await logout(signupPage);
+  await login(signupPage, signupEmail, signupPassword);
+  check("the new account can log in again", (await signupPage.locator(".portal-top h1").innerText()) === "Overview");
+  await signupContext.close();
 
   // A third, brand-new session opens the listing by its link.
   const linkContext = await browser.newContext({ viewport: { width: 1280, height: 800 } });

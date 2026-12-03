@@ -374,13 +374,21 @@ export class LocalAuth {
 
   private async verify(body: Record<string, unknown>): Promise<Response> {
     const type = String(body.type ?? "");
-    const token = String(body.token ?? "");
+    // supabase-js sends the one-time token as `token_hash`; the GoTrue API
+    // also accepts it as `token`.
+    const token = String(body.token_hash ?? body.token ?? "");
     const pending = this.pendingTokens.get(token);
 
     if (!pending) {
       throw new ApiError(403, { error: "invalid_token", error_description: "Token has expired or is invalid" });
     }
-    if (type !== pending.type && !(type === "email" && pending.type === "confirmation")) {
+    // A confirmation token is verified as "signup" or "email" by supabase-js;
+    // a recovery token only as "recovery".
+    const matches =
+      pending.type === "confirmation"
+        ? ["confirmation", "signup", "email"].includes(type)
+        : type === pending.type;
+    if (!matches) {
       throw new ApiError(403, { error: "invalid_token", error_description: "Token type does not match" });
     }
 
