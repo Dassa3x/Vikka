@@ -155,3 +155,29 @@ the local server. Screenshots are in `docs/day1/screenshots/`.
   a team decision.
 - **Day 2 items.** Editing and deactivating a listing, completing or returning
   a request, and overlap protection for rentals are not part of Day 1.
+
+## After Day 1 (03 Dec 2026)
+
+The table at the top is the Day 1 record and was not changed. The same
+commands were run again at the end of 03 Dec 2026, after the listing
+management, discovery, request lifecycle, reports, overdue, ratings, wishlist,
+notifications and onboarding work:
+
+| Layer | Result |
+| --- | --- |
+| Migrations and SQL tests | 28 migrations applied; 604 passed, 0 failed, 23 files |
+| Server smoke test | 134 passed, 0 failed, 134 checks |
+| Concurrent accepts on PostgreSQL 17 | all checks passed (exit code 0) |
+| Frontend unit, component and integration tests | 21 files, 178 tests passed |
+| Frontend types | no errors |
+| Frontend build | succeeded; app 161.52 kB, Supabase 214.38 kB, React 218.74 kB (gzip 42.15 / 55.16 / 68.27 kB) |
+| Browser run | 59 passed, 0 failed, 59 checks |
+
+The browser run now also covers the request lifecycle (accept, contact details
+after acceptance, agreed amount, both handover confirmations, completion), a
+rating left on the completed request, the notifications list and the unread
+count, saving a listing to the wishlist, reporting a listing and the admin
+resolving the report.
+
+Hosted Supabase was still not available, so nothing in "Not verified here" has
+changed.
