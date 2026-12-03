@@ -14,6 +14,7 @@ import { AdminAuditLog } from "./components/AdminAuditLog";
 import { AdminReportsQueue } from "./components/AdminReportsQueue";
 import { ReportDialog } from "./components/ReportDialog";
 import { RequestDialog } from "./components/RequestDialog";
+import { ReviewsPanel } from "./components/ReviewsPanel";
 import { RequestsPanel } from "./components/RequestsPanel";
 import { RegistrationNumberForm } from "./components/RegistrationNumberForm";
 import { createServices } from "./services";
@@ -501,7 +502,7 @@ function Home({ navigate, openBrowse, openItem }: { navigate: (p: Page, state?: 
             [
               "star",
               "Ratings after a completed exchange",
-              "Ratings are not available yet; they are planned for completed exchanges only.",
+              "Both participants can rate each other once the exchange is completed.",
             ],
             [
               "user",
@@ -646,6 +647,7 @@ function Detail({ listingId, onRequest, goBack, navigate, loggedIn }: { listingI
   const [booked, setBooked] = useState<BookedRange[] | null>(null);
   const [photo, setPhoto] = useState(0);
   const [reportOpen, setReportOpen] = useState(false);
+  const [sellerRating, setSellerRating] = useState<{ averageScore: number; ratingCount: number } | null>(null);
   const [reloadKey, reload] = useReload();
 
   useEffect(() => {
@@ -672,6 +674,11 @@ function Detail({ listingId, onRequest, goBack, navigate, loggedIn }: { listingI
         setSellerConfirmed(result.data.sellerConfirmedStudent);
         setPhoto(0);
         setBooked(null);
+        setSellerRating(null);
+        // Only the average and the count are public, never who rated.
+        void services.ratings.fetchListingRating(listing.id).then((rating) => {
+          if (active && !rating.error) setSellerRating(rating.data);
+        });
         // Booked dates are public (dates only) and matter only for rentals.
         if (listing.type === "rent") {
           void services.requests.fetchBookedRanges(listing.id).then((ranges) => {
@@ -712,7 +719,7 @@ function Detail({ listingId, onRequest, goBack, navigate, loggedIn }: { listingI
         <div className="description"><h2>About this item</h2><p>{item.description || "The seller did not add a description."}</p></div>
         {item.type === "rent" && <div className="availability"><Icon name="calendar" /><div><strong>Rental terms</strong><p>1 to 14 days. Dates are reserved once the owner accepts.</p>{booked && (booked.length > 0 ? <p>Already booked: {booked.map((range) => `${shortDate(range.startDate)} – ${shortDate(range.endDate)}`).join(", ")}</p> : <p>No dates are booked at the moment.</p>)}</div></div>}
         {item.guaranteeOptions.length > 0 && <div className="description"><h2>Guarantee options</h2>{item.guaranteeOptions.map((option) => <div className="safe-option" key={option}><Icon name="check" /><span>{option}</span></div>)}</div>}
-        <div className="owner-card"><span className="avatar avatar-lg"><Icon name="user" /></span><div><strong>{sellerConfirmed ? "Confirmed CINEC student" : "Campus member"}</strong><span><Badge tone="verified"><Icon name="check" size={12} /> Approved listing</Badge></span><p>The seller’s name and contact details are shared only after they accept a request.</p></div></div>
+        <div className="owner-card"><span className="avatar avatar-lg"><Icon name="user" /></span><div><strong>{sellerConfirmed ? "Confirmed CINEC student" : "Campus member"}</strong>{sellerRating && sellerRating.ratingCount > 0 && <span className="request-detail">Rated {sellerRating.averageScore.toFixed(1)} / 5 from {sellerRating.ratingCount} {sellerRating.ratingCount === 1 ? "rating" : "ratings"}</span>}<span><Badge tone="verified"><Icon name="check" size={12} /> Approved listing</Badge></span><p>The seller’s name and contact details are shared only after they accept a request.</p></div></div>
         <div className="privacy-note"><Icon name="shield" /><p><strong>Contact details stay private.</strong> The other person’s name and account email are shared only after the owner accepts a request.</p></div>
         <div className="detail-actions"><Button onClick={() => onRequest(item)}>{requestLabel} <Icon name="arrow" /></Button></div>
         <button className="report-link" onClick={() => setReportOpen(true)}>Report this listing</button>
@@ -1449,9 +1456,11 @@ function Dashboard({
         ) : section === "Account Settings" ? (
           <AccountSettings accountName={accountName} accountEmail={accountEmail} onNameSaved={onNameSaved} eligibility={eligibility} onEligibilityChanged={onEligibilityChanged} />
         ) : section === "Requests Sent" || section === "Requests Received" ? (
-          services ? <RequestsPanel key={section} direction={section === "Requests Sent" ? "sent" : "received"} service={services.requests} /> : <NotConfigured />
+          services ? <RequestsPanel key={section} direction={section === "Requests Sent" ? "sent" : "received"} service={services.requests} ratings={services.ratings} /> : <NotConfigured />
+        ) : section === "Reviews" ? (
+          services ? <ReviewsPanel service={services.ratings} /> : <NotConfigured />
         ) : activitySections[section] ? (
-          services ? <RequestsPanel key={section} direction={activitySections[section].direction} onlyType={activitySections[section].type} title={activitySections[section].title} emptyText={activitySections[section].empty} currentUserId={currentUserId} service={services.requests} /> : <NotConfigured />
+          services ? <RequestsPanel key={section} direction={activitySections[section].direction} onlyType={activitySections[section].type} title={activitySections[section].title} emptyText={activitySections[section].empty} currentUserId={currentUserId} service={services.requests} ratings={services.ratings} /> : <NotConfigured />
         ) : (
           <LaterRelease section={section} />
         )}

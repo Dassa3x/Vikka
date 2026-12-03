@@ -3,6 +3,7 @@ import type { ListingsService } from "./listings";
 import type { MarketplaceService } from "./marketplace";
 import type { ModerationService } from "./moderation";
 import type { ProfileService } from "./profile";
+import type { RatingsService } from "./ratings";
 import type { ReportsService } from "./reports";
 import type { RequestsService } from "./requests";
 
@@ -16,6 +17,7 @@ export type Services = {
   moderation: ModerationService;
   requests: RequestsService;
   reports: ReportsService;
+  ratings: RatingsService;
   profile: ProfileService;
 };
 

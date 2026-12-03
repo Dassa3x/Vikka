@@ -1700,3 +1700,23 @@ section.handoff {
 .pagination { display: flex; align-items: center; justify-content: center; gap: 16px; margin-top: 28px; }
 .pagination span { color: var(--muted); font-size: .9rem; }
 .filters .helper { display: block; margin-top: 6px; }
+
+.rating-field {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+
+.rating-field legend {
+  font-weight: 600;
+  margin-bottom: 0.35rem;
+}
+
+.rating-field label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+}

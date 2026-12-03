@@ -17,7 +17,9 @@ import {
   type RequestRecord,
   type RequestsService,
 } from "../services/requests";
+import type { RatingsService } from "../services/ratings";
 import { ErrorBlock, LoadingBlock } from "./Feedback";
+import { RatingDialog } from "./RatingDialog";
 
 const STATUS_TONE: Record<string, string> = {
   pending: "warning",
@@ -72,6 +74,7 @@ export function RequestsPanel({
   title,
   emptyText,
   currentUserId,
+  ratings,
 }: {
   /** "all" needs `currentUserId` to tell which requests the user sent. */
   direction: "sent" | "received" | "all";
@@ -82,6 +85,8 @@ export function RequestsPanel({
   title?: string;
   emptyText?: string;
   currentUserId?: string | null;
+  /** When given, a completed request can be rated from here. */
+  ratings?: RatingsService;
 }) {
   const [items, setItems] = useState<RequestRecord[]>([]);
   const [loading, setLoading] = useState(true);
@@ -92,17 +97,24 @@ export function RequestsPanel({
   const [cancelReason, setCancelReason] = useState("");
   const [contacts, setContacts] = useState<Record<string, RequestContact>>({});
   const [contactError, setContactError] = useState<Record<string, string>>({});
+  const [given, setGiven] = useState<Record<string, number>>({});
+  const [ratingFor, setRatingFor] = useState<string | null>(null);
 
   const load = useCallback(
     async (silent = false) => {
       if (!silent) setLoading(true);
       setLoadError("");
-      const result =
+      const [result, mine] = await Promise.all([
         direction === "sent"
-          ? await service.fetchSentRequests()
+          ? service.fetchSentRequests()
           : direction === "received"
-            ? await service.fetchReceivedRequests()
-            : await service.fetchAllRequests();
+            ? service.fetchReceivedRequests()
+            : service.fetchAllRequests(),
+        ratings ? ratings.fetchMyRatings("given") : Promise.resolve(null),
+      ]);
+      if (mine && !mine.error) {
+        setGiven(Object.fromEntries(mine.data.map((rating) => [rating.requestId, rating.score])));
+      }
       if (result.error) {
         setLoadError(result.error.message);
         if (!silent) setItems([]);
@@ -111,7 +123,7 @@ export function RequestsPanel({
       }
       setLoading(false);
     },
-    [direction, service],
+    [direction, service, ratings],
   );
 
   useEffect(() => {
@@ -336,6 +348,23 @@ export function RequestsPanel({
                   </button>
                 )}
 
+                {ratings && request.status === "completed" && given[request.id] === undefined && ratingFor !== request.id && (
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={() => {
+                      setRatingFor(request.id);
+                      setActionError("");
+                    }}
+                    disabled={busy}
+                  >
+                    Leave a rating
+                  </button>
+                )}
+                {ratings && given[request.id] !== undefined && (
+                  <span className="request-detail helper">You rated this exchange {given[request.id]} / 5.</span>
+                )}
+
                 {canCancel && cancelFor !== request.id && (
                   <button
                     type="button"
@@ -351,6 +380,17 @@ export function RequestsPanel({
                   </button>
                 )}
               </div>
+
+              {ratings && ratingFor === request.id && (
+                <RatingDialog
+                  requestId={request.id}
+                  listingTitle={request.listingTitle}
+                  otherName={otherName ?? ""}
+                  service={ratings}
+                  onClose={() => setRatingFor(null)}
+                  onSaved={(score) => setGiven((current) => ({ ...current, [request.id]: score }))}
+                />
+              )}
 
               {canCancel && cancelFor === request.id && (
                 <div className="request-cancel">
