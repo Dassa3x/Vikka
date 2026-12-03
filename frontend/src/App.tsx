@@ -12,9 +12,11 @@ import { PhotoPicker } from "./components/PhotoPicker";
 import { AdminPendingQueue } from "./components/AdminPendingQueue";
 import { AdminAuditLog } from "./components/AdminAuditLog";
 import { AdminReportsQueue } from "./components/AdminReportsQueue";
+import { NotificationsPanel } from "./components/NotificationsPanel";
 import { ReportDialog } from "./components/ReportDialog";
 import { RequestDialog } from "./components/RequestDialog";
 import { ReviewsPanel } from "./components/ReviewsPanel";
+import { WishlistPanel } from "./components/WishlistPanel";
 import { RequestsPanel } from "./components/RequestsPanel";
 import { RegistrationNumberForm } from "./components/RegistrationNumberForm";
 import { createServices } from "./services";
@@ -648,6 +650,9 @@ function Detail({ listingId, onRequest, goBack, navigate, loggedIn }: { listingI
   const [photo, setPhoto] = useState(0);
   const [reportOpen, setReportOpen] = useState(false);
   const [sellerRating, setSellerRating] = useState<{ averageScore: number; ratingCount: number } | null>(null);
+  const [saved, setSaved] = useState<boolean | null>(null);
+  const [saveBusy, setSaveBusy] = useState(false);
+  const [saveError, setSaveError] = useState("");
   const [reloadKey, reload] = useReload();
 
   useEffect(() => {
@@ -675,6 +680,15 @@ function Detail({ listingId, onRequest, goBack, navigate, loggedIn }: { listingI
         setPhoto(0);
         setBooked(null);
         setSellerRating(null);
+        setSaved(null);
+        setSaveError("");
+        if (loggedIn) {
+          void services.wishlist.fetchWishlist().then((wishlist) => {
+            if (active && !wishlist.error) {
+              setSaved(wishlist.data.some((entry) => entry.listingId === listing.id));
+            }
+          });
+        }
         // Only the average and the count are public, never who rated.
         void services.ratings.fetchListingRating(listing.id).then((rating) => {
           if (active && !rating.error) setSellerRating(rating.data);
@@ -691,7 +705,24 @@ function Detail({ listingId, onRequest, goBack, navigate, loggedIn }: { listingI
     return () => {
       active = false;
     };
-  }, [services, listingId, reloadKey]);
+  }, [services, listingId, reloadKey, loggedIn]);
+
+  const toggleSaved = async () => {
+    if (!services || !item || saveBusy) return;
+    if (!loggedIn) {
+      navigate("auth", { authMode: "login" });
+      return;
+    }
+    setSaveBusy(true);
+    setSaveError("");
+    const result = saved ? await services.wishlist.remove(item.id) : await services.wishlist.save(item.id);
+    setSaveBusy(false);
+    if (result.error) {
+      setSaveError(result.error.message);
+      return;
+    }
+    setSaved(result.data.saved);
+  };
 
   if (!services) return <main className="detail-page section"><NotConfigured /></main>;
   if (loading) return <main className="detail-page section"><LoadingBlock label="Loading this listing…" /></main>;
@@ -721,7 +752,8 @@ function Detail({ listingId, onRequest, goBack, navigate, loggedIn }: { listingI
         {item.guaranteeOptions.length > 0 && <div className="description"><h2>Guarantee options</h2>{item.guaranteeOptions.map((option) => <div className="safe-option" key={option}><Icon name="check" /><span>{option}</span></div>)}</div>}
         <div className="owner-card"><span className="avatar avatar-lg"><Icon name="user" /></span><div><strong>{sellerConfirmed ? "Confirmed CINEC student" : "Campus member"}</strong>{sellerRating && sellerRating.ratingCount > 0 && <span className="request-detail">Rated {sellerRating.averageScore.toFixed(1)} / 5 from {sellerRating.ratingCount} {sellerRating.ratingCount === 1 ? "rating" : "ratings"}</span>}<span><Badge tone="verified"><Icon name="check" size={12} /> Approved listing</Badge></span><p>The seller’s name and contact details are shared only after they accept a request.</p></div></div>
         <div className="privacy-note"><Icon name="shield" /><p><strong>Contact details stay private.</strong> The other person’s name and account email are shared only after the owner accepts a request.</p></div>
-        <div className="detail-actions"><Button onClick={() => onRequest(item)}>{requestLabel} <Icon name="arrow" /></Button></div>
+        <div className="detail-actions"><Button onClick={() => onRequest(item)}>{requestLabel} <Icon name="arrow" /></Button><Button variant="secondary" onClick={() => void toggleSaved()} disabled={saveBusy}>{saveBusy ? "Saving…" : saved ? "Saved in wishlist" : "Save to wishlist"}</Button></div>
+        {saveError && <p className="error-text" role="alert">{saveError}</p>}
         <button className="report-link" onClick={() => setReportOpen(true)}>Report this listing</button>
       </section>
     </div>
@@ -1357,6 +1389,16 @@ function Dashboard({
 }) {
   const services = useServices();
   const [menuOpen, setMenuOpen] = useState(false);
+  const [unread, setUnread] = useState(0);
+  const refreshUnread = useCallback(() => {
+    if (!services) return;
+    void services.notifications.fetchUnreadCount().then((result) => {
+      if (!result.error) setUnread(result.data);
+    });
+  }, [services]);
+  useEffect(() => {
+    refreshUnread();
+  }, [refreshUnread, section]);
   const initials =
     accountName.trim().split(/\s+/).filter(Boolean).slice(0, 2)
       .map((part) => part[0].toUpperCase()).join("") ||
@@ -1420,7 +1462,9 @@ function Dashboard({
                       <Icon name={item.icon} size={18} />
                     </span>
                     <span>{item.label}</span>
-
+                    {item.label === "Notifications" && unread > 0 && (
+                      <span className="nav-count" aria-label={`${unread} unread`}>{unread}</span>
+                    )}
                   </button>
                 ))}
               </div>
@@ -1459,6 +1503,10 @@ function Dashboard({
           services ? <RequestsPanel key={section} direction={section === "Requests Sent" ? "sent" : "received"} service={services.requests} ratings={services.ratings} /> : <NotConfigured />
         ) : section === "Reviews" ? (
           services ? <ReviewsPanel service={services.ratings} /> : <NotConfigured />
+        ) : section === "Wishlist" ? (
+          services ? <WishlistPanel service={services.wishlist} onOpen={(listingId) => navigate("detail", { listingId })} /> : <NotConfigured />
+        ) : section === "Notifications" ? (
+          services ? <NotificationsPanel service={services.notifications} onChanged={refreshUnread} onOpenRequests={() => onSection("Requests Received")} /> : <NotConfigured />
         ) : activitySections[section] ? (
           services ? <RequestsPanel key={section} direction={activitySections[section].direction} onlyType={activitySections[section].type} title={activitySections[section].title} emptyText={activitySections[section].empty} currentUserId={currentUserId} service={services.requests} ratings={services.ratings} /> : <NotConfigured />
         ) : (

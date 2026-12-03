@@ -1720,3 +1720,19 @@ section.handoff {
   align-items: center;
   gap: 0.25rem;
 }
+
+.nav-count {
+  margin-left: auto;
+  min-width: 1.5rem;
+  padding: 0 0.4rem;
+  border-radius: 999px;
+  background: var(--danger, #b42318);
+  color: #fff;
+  font-size: 0.75rem;
+  line-height: 1.5rem;
+  text-align: center;
+}
+
+.request-card.is-unread {
+  border-left: 3px solid var(--warning, #b54708);
+}

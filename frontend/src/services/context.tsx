@@ -1,11 +1,13 @@
 import { createContext, useContext, type ReactNode } from "react";
 import type { ListingsService } from "./listings";
 import type { MarketplaceService } from "./marketplace";
+import type { NotificationsService } from "./notifications";
 import type { ModerationService } from "./moderation";
 import type { ProfileService } from "./profile";
 import type { RatingsService } from "./ratings";
 import type { ReportsService } from "./reports";
 import type { RequestsService } from "./requests";
+import type { WishlistService } from "./wishlist";
 
 /**
  * The services, created once from the Supabase client and shared
@@ -18,6 +20,8 @@ export type Services = {
   requests: RequestsService;
   reports: ReportsService;
   ratings: RatingsService;
+  wishlist: WishlistService;
+  notifications: NotificationsService;
   profile: ProfileService;
 };
 
