@@ -95,6 +95,9 @@ export type RequestRecord = {
   requesterName: string | null;
   /** Null until the request is accepted. */
   ownerName: string | null;
+  /** A handed-over rental whose return day has passed. Derived on the server. */
+  isOverdue: boolean;
+  daysOverdue: number | null;
 };
 
 export type RequestActionResult = {
@@ -209,6 +212,8 @@ type RequestRow = {
   cancellation_reason: string | null;
   requester_name: string | null;
   owner_name: string | null;
+  is_overdue?: boolean | null;
+  days_overdue?: number | null;
 };
 
 const numberOrNull = (value: number | string | null | undefined): number | null =>
@@ -253,6 +258,8 @@ const toRecord = (row: RequestRow): RequestRecord => ({
   cancellationReason: row.cancellation_reason,
   requesterName: row.requester_name,
   ownerName: row.owner_name,
+  isOverdue: row.is_overdue === true,
+  daysOverdue: row.days_overdue ?? null,
 });
 
 const toActionResult = (value: unknown): RequestActionResult => {
@@ -403,7 +410,9 @@ export function createRequestsService(client: SupabaseClient) {
     }
   }
 
-  async function fetchRequests(direction: "sent" | "received"): Promise<ServiceResult<RequestRecord[]>> {
+  async function fetchRequests(
+    direction: "sent" | "received" | "all",
+  ): Promise<ServiceResult<RequestRecord[]>> {
     try {
       const { data, error } = await client.rpc("list_my_requests", { p_direction: direction });
       if (error) {
@@ -419,6 +428,7 @@ export function createRequestsService(client: SupabaseClient) {
 
   const fetchSentRequests = () => fetchRequests("sent");
   const fetchReceivedRequests = () => fetchRequests("received");
+  const fetchAllRequests = () => fetchRequests("all");
 
   return {
     submitRequest,
@@ -430,6 +440,7 @@ export function createRequestsService(client: SupabaseClient) {
     fetchBookedRanges,
     fetchSentRequests,
     fetchReceivedRequests,
+    fetchAllRequests,
   };
 }
 

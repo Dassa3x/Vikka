@@ -11,6 +11,8 @@ import { EligibilityNotice, eligibilityLabel } from "./components/EligibilityNot
 import { PhotoPicker } from "./components/PhotoPicker";
 import { AdminPendingQueue } from "./components/AdminPendingQueue";
 import { AdminAuditLog } from "./components/AdminAuditLog";
+import { AdminReportsQueue } from "./components/AdminReportsQueue";
+import { ReportDialog } from "./components/ReportDialog";
 import { RequestDialog } from "./components/RequestDialog";
 import { RequestsPanel } from "./components/RequestsPanel";
 import { RegistrationNumberForm } from "./components/RegistrationNumberForm";
@@ -634,7 +636,7 @@ const shortDate = (value: string): string =>
     new Date(`${value}T00:00:00`),
   );
 
-function Detail({ listingId, onRequest, goBack, navigate }: { listingId: string | undefined; onRequest: (listing: ListingSummary) => void; goBack: () => void; navigate: (p: Page, state?: Partial<RouteState>) => void }) {
+function Detail({ listingId, onRequest, goBack, navigate, loggedIn }: { listingId: string | undefined; onRequest: (listing: ListingSummary) => void; goBack: () => void; navigate: (p: Page, state?: Partial<RouteState>) => void; loggedIn: boolean }) {
   const services = useServices();
   const [item, setItem] = useState<ListingSummary | null>(null);
   const [loading, setLoading] = useState(true);
@@ -643,6 +645,7 @@ function Detail({ listingId, onRequest, goBack, navigate }: { listingId: string 
   const [sellerConfirmed, setSellerConfirmed] = useState<boolean | null>(null);
   const [booked, setBooked] = useState<BookedRange[] | null>(null);
   const [photo, setPhoto] = useState(0);
+  const [reportOpen, setReportOpen] = useState(false);
   const [reloadKey, reload] = useReload();
 
   useEffect(() => {
@@ -712,9 +715,10 @@ function Detail({ listingId, onRequest, goBack, navigate }: { listingId: string 
         <div className="owner-card"><span className="avatar avatar-lg"><Icon name="user" /></span><div><strong>{sellerConfirmed ? "Confirmed CINEC student" : "Campus member"}</strong><span><Badge tone="verified"><Icon name="check" size={12} /> Approved listing</Badge></span><p>The seller’s name and contact details are shared only after they accept a request.</p></div></div>
         <div className="privacy-note"><Icon name="shield" /><p><strong>Contact details stay private.</strong> The other person’s name and account email are shared only after the owner accepts a request.</p></div>
         <div className="detail-actions"><Button onClick={() => onRequest(item)}>{requestLabel} <Icon name="arrow" /></Button></div>
-        <button className="report-link" onClick={() => navigate("info", { infoTitle: "Report this listing" })}>Report this listing</button>
+        <button className="report-link" onClick={() => setReportOpen(true)}>Report this listing</button>
       </section>
     </div>
+    {reportOpen && <Modal onClose={() => setReportOpen(false)}><ReportDialog listingId={item.id} listingTitle={item.title} service={services.reports} loggedIn={loggedIn} onLogin={() => navigate("auth", { authMode: "login" })} onClose={() => setReportOpen(false)} /></Modal>}
   </main>;
 }
 
@@ -1325,6 +1329,7 @@ function Dashboard({
   onEditListing,
   accountEmail,
   accountName,
+  currentUserId,
   onLogout,
   onNameSaved,
   eligibility,
@@ -1337,6 +1342,7 @@ function Dashboard({
   onEditListing: (listingId: string) => void;
   accountEmail: string;
   accountName: string;
+  currentUserId: string | null;
   onLogout: () => void;
   onNameSaved: (name: string) => void;
   eligibility: MarketplaceEligibility | null;
@@ -1444,6 +1450,8 @@ function Dashboard({
           <AccountSettings accountName={accountName} accountEmail={accountEmail} onNameSaved={onNameSaved} eligibility={eligibility} onEligibilityChanged={onEligibilityChanged} />
         ) : section === "Requests Sent" || section === "Requests Received" ? (
           services ? <RequestsPanel key={section} direction={section === "Requests Sent" ? "sent" : "received"} service={services.requests} /> : <NotConfigured />
+        ) : activitySections[section] ? (
+          services ? <RequestsPanel key={section} direction={activitySections[section].direction} onlyType={activitySections[section].type} title={activitySections[section].title} emptyText={activitySections[section].empty} currentUserId={currentUserId} service={services.requests} /> : <NotConfigured />
         ) : (
           <LaterRelease section={section} />
         )}
@@ -1456,12 +1464,24 @@ function LaterRelease({ section }: { section: string }) {
   return (
     <section className="panel">
       <h2>{section}</h2>
-      <p className="helper">
-        This section is part of a later release. Day 1 covers listings, photos, moderation and requests.
-      </p>
+      <p className="helper">This section is part of a later release.</p>
     </section>
   );
 }
+
+/**
+ * The activity sections are views of the same requests, filtered by listing
+ * type. No payment, shipment or delivery is implied by any of them.
+ */
+const activitySections: Record<
+  string,
+  { type: DbListingType; direction: "sent" | "all"; title: string; empty: string }
+> = {
+  "Rental Bookings": { type: "rent", direction: "all", title: "Rental bookings", empty: "You have no rental booking yet." },
+  "Purchases": { type: "sell", direction: "sent", title: "Purchases", empty: "You have not asked to buy anything yet." },
+  "Exchange Offers": { type: "exchange", direction: "all", title: "Exchange offers", empty: "You have no exchange offer yet." },
+  "Donation Requests": { type: "donate", direction: "all", title: "Donation requests", empty: "You have no donation request yet." },
+};
 
 function Overview({ setSection, eligibility }: { setSection: (v: string) => void; eligibility: MarketplaceEligibility | null }) {
   const services = useServices();
@@ -2171,7 +2191,7 @@ function ListingWizard({ listingId, close, eligibility, eligibilityLoading, onOp
       : <Button onClick={goNext} disabled={busy !== null}>Continue <Icon name="arrow" /></Button>}</div></div></main>;
 }
 
-const adminNav = ["Listing Approval", "Audit Log"];
+const adminNav = ["Listing Approval", "Reports", "Audit Log"];
 
 function Admin({ navigate, section, onSection, currentUserId, onLogout }: { navigate: (p: Page, state?: Partial<RouteState>) => void; section: string; onSection: (section: string) => void; currentUserId: string | null; onLogout: () => void }) {
   const services = useServices();
@@ -2193,7 +2213,7 @@ function Admin({ navigate, section, onSection, currentUserId, onLogout }: { navi
   if (access === "loading") return <main className="portal admin"><section className="portal-main"><LoadingBlock label="Checking admin access…" /></section></main>;
   if (access === "denied") return <main className="portal admin"><section className="portal-main"><div className="panel"><h2>Admin access required</h2><p>Your account does not have the admin role, so the moderation queue is not available.</p><Button onClick={() => navigate("home")}>Back to the marketplace</Button></div></section></main>;
 
-  return <main className="portal admin"><aside className="portal-side"><Brand onClick={() => navigate("home")} /><Badge tone="neutral">Admin portal</Badge><nav>{adminNav.map(n => <button className={section === n ? "active" : ""} onClick={() => onSection(n)} key={n}><Icon name={n === "Audit Log" ? "calendar" : "shield"} />{n}</button>)}</nav><Button variant="ghost" onClick={() => navigate("home")}>← Public marketplace</Button><button type="button" className="portal-logout-button" onClick={onLogout}>Log out</button></aside><section className="portal-main"><div className="portal-top"><div><span className="eyebrow">Vikka operations</span><h1>{section}</h1></div><span className="admin-user"><span className="avatar"><Icon name="shield" size={16} /></span> Admin</span></div>{section === "Audit Log" ? <AdminAuditLog service={services.moderation} /> : <AdminPendingQueue service={services.moderation} currentUserId={currentUserId} />}</section></main>;
+  return <main className="portal admin"><aside className="portal-side"><Brand onClick={() => navigate("home")} /><Badge tone="neutral">Admin portal</Badge><nav>{adminNav.map(n => <button className={section === n ? "active" : ""} onClick={() => onSection(n)} key={n}><Icon name={n === "Audit Log" ? "calendar" : "shield"} />{n}</button>)}</nav><Button variant="ghost" onClick={() => navigate("home")}>← Public marketplace</Button><button type="button" className="portal-logout-button" onClick={onLogout}>Log out</button></aside><section className="portal-main"><div className="portal-top"><div><span className="eyebrow">Vikka operations</span><h1>{section}</h1></div><span className="admin-user"><span className="avatar"><Icon name="shield" size={16} /></span> Admin</span></div>{section === "Audit Log" ? <AdminAuditLog service={services.moderation} /> : section === "Reports" ? <AdminReportsQueue service={services.reports} /> : <AdminPendingQueue service={services.moderation} currentUserId={currentUserId} />}</section></main>;
 }
 
 function InfoPage({ title, goBack, navigate }: { title: string; goBack: () => void; navigate: (p: Page, state?: Partial<RouteState>) => void }) {
@@ -2203,11 +2223,10 @@ function InfoPage({ title, goBack, navigate }: { title: string; goBack: () => vo
     "Terms": ["Use Vikka.lk respectfully and only for genuine campus transactions.", ["Listings require admin approval.", "Users arrange payment and collection directly.", "Prohibited or misleading listings may be removed."]],
     "Prohibited items": ["Some items cannot be listed in the campus marketplace.", ["Weapons, illegal drugs, and stolen goods", "Student IDs, bank cards, and fake documents", "Prescription medicine, alcohol, tobacco, and counterfeit products"]],
     "Help centre": ["Help with listings, requests, handovers and account access.", ["Sending a request and what is shared after acceptance", "Listing approval, edits and deactivation", "Handover and return confirmations"]],
-    "Contact": ["There is no support channel in the app yet.", ["A report sent from a listing page is not stored yet.", "Notifications are not available yet.", "No SMS or push notifications are used."]],
-    "Report this listing": ["Tell the moderation team what is wrong with this listing.", ["Misleading description", "Prohibited or unsafe item", "Duplicate, unavailable, or suspicious listing"]],
+    "Contact": ["There is no support channel in the app yet.", ["Reports sent from a listing page go to the admin team.", "Notifications are not available yet.", "No SMS or push notifications are used."]],
   };
   const [intro, bullets] = content[title] ?? ["This information page has not been written yet.", []];
-  return <main className="info-page section"><button className="back-link" onClick={goBack}>← Back</button><Badge tone="verified">Vikka.lk guide</Badge><h1>{title}</h1><p className="info-lead">{intro}</p>{bullets.length > 0 && <section className="panel info-panel">{bullets.map((item) => <div key={item}><Icon name="check" /><span>{item}</span></div>)}</section>}{title === "Report this listing" && <div className="form-card form-stack"><label>Reason<select><option>Select a reason</option>{bullets.map(x => <option key={x}>{x}</option>)}</select></label><label>Short description<textarea placeholder="Add helpful context for the admin team" /></label><p className="helper">Reporting is not part of this release. Contact the admin team through the help centre for now.</p></div>}<Button variant="secondary" onClick={() => navigate("home")}>Return home</Button></main>;
+  return <main className="info-page section"><button className="back-link" onClick={goBack}>← Back</button><Badge tone="verified">Vikka.lk guide</Badge><h1>{title}</h1><p className="info-lead">{intro}</p>{bullets.length > 0 && <section className="panel info-panel">{bullets.map((item) => <div key={item}><Icon name="check" /><span>{item}</span></div>)}</section>}<Button variant="secondary" onClick={() => navigate("home")}>Return home</Button></main>;
 }
 
 function Footer({ navigate, openBrowse }: { navigate: (p: Page, state?: Partial<RouteState>) => void; openBrowse: (tab?: string) => void }) {
@@ -2504,7 +2523,7 @@ export default function App() {
   let pageContent: ReactNode;
   if (page === "home") pageContent = <Home navigate={navigate} openBrowse={openBrowse} openItem={openItem} />;
   else if (page === "browse") pageContent = <Browse openItem={openItem} state={browseState} setState={setBrowseState} categories={categories} />;
-  else if (page === "detail") pageContent = <Detail listingId={route.listingId} onRequest={requestListing} goBack={() => goBack("browse")} navigate={navigate} />;
+  else if (page === "detail") pageContent = <Detail listingId={route.listingId} onRequest={requestListing} goBack={() => goBack("browse")} navigate={navigate} loggedIn={loggedIn} />;
   else if (page === "auth") pageContent = <AuthFlow mode={route.authMode ?? "register"} setMode={(authMode) => setRoute(current => ({ ...current, authMode }))} goBack={() => goBack("home")} onHome={() => navigate("home")} done={() => { setLoggedIn(true); navigate("dashboard", { dashboardSection: "Overview" }) }} />;
   else if ((page === "dashboard" || page === "post" || page === "admin") && authReady && !loggedIn) pageContent = <AuthFlow mode={route.authMode ?? "login"} setMode={(authMode) => setRoute(current => ({ ...current, authMode }))} goBack={() => goBack("home")} onHome={() => navigate("home")} done={() => setLoggedIn(true)} />;
   else if (page === "dashboard") pageContent = (
@@ -2516,6 +2535,7 @@ export default function App() {
       onEditListing={(listingId) => navigate("post", { listingId })}
       accountEmail={accountEmail}
       accountName={accountName}
+      currentUserId={accountId}
       onLogout={() => void handleLogout()}
       onNameSaved={(name) => setAccountName(name)}
       eligibility={eligibility}

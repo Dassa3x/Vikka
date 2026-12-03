@@ -3,10 +3,11 @@ import type { ListingsService } from "./listings";
 import type { MarketplaceService } from "./marketplace";
 import type { ModerationService } from "./moderation";
 import type { ProfileService } from "./profile";
+import type { ReportsService } from "./reports";
 import type { RequestsService } from "./requests";
 
 /**
- * The five Day 1 services, created once from the Supabase client and shared
+ * The services, created once from the Supabase client and shared
  * through React context. Tests and the local server pass their own instance.
  */
 export type Services = {
@@ -14,6 +15,7 @@ export type Services = {
   marketplace: MarketplaceService;
   moderation: ModerationService;
   requests: RequestsService;
+  reports: ReportsService;
   profile: ProfileService;
 };
 

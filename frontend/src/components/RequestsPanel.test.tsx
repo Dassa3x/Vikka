@@ -37,6 +37,8 @@ const base: RequestRecord = {
   cancellationReason: null,
   requesterName: null,
   ownerName: null,
+  isOverdue: false,
+  daysOverdue: null,
 };
 
 const accepted = (overrides: Partial<RequestRecord> = {}): RequestRecord => ({
@@ -67,6 +69,7 @@ function makeService(overrides: Partial<RequestsService> = {}): RequestsService 
     fetchBookedRanges: vi.fn(async () => ok([])),
     fetchSentRequests: vi.fn(async () => ok([base])),
     fetchReceivedRequests: vi.fn(async () => ok([base])),
+    fetchAllRequests: vi.fn(async () => ok([base])),
     ...overrides,
   } as unknown as RequestsService;
 }

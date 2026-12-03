@@ -124,6 +124,8 @@ const row = {
   cancellation_reason: null,
   requester_name: "User B",
   owner_name: "Seller A",
+  is_overdue: false,
+  days_overdue: null,
 };
 
 const action = (status: string, extra: Record<string, unknown> = {}) => ({
@@ -203,8 +205,30 @@ describe("createRequestsService", () => {
         cancellationReason: null,
         requesterName: "User B",
         ownerName: "Seller A",
+        isOverdue: false,
+        daysOverdue: null,
       },
     ]);
+  });
+
+  it("maps an overdue rental and keeps a row without the columns as not overdue", async () => {
+    const fake = fakeRpc({
+      list_my_requests: () => ({
+        data: [
+          { ...row, status: "handed_over", is_overdue: true, days_overdue: 3 },
+          { ...row, id: "request-2", is_overdue: undefined, days_overdue: undefined },
+        ],
+        error: null,
+      }),
+    });
+
+    const result = await fake.service.fetchAllRequests();
+
+    expect(fake.calls[0]).toEqual({ name: "list_my_requests", args: { p_direction: "all" } });
+    expect(result.data![0].isOverdue).toBe(true);
+    expect(result.data![0].daysOverdue).toBe(3);
+    expect(result.data![1].isOverdue).toBe(false);
+    expect(result.data![1].daysOverdue).toBeNull();
   });
 
   it("keeps the participant names hidden and the terms empty while a request is pending", async () => {

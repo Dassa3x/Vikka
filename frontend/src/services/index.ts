@@ -3,6 +3,7 @@ import { createListingsService } from "./listings";
 import { createMarketplaceService } from "./marketplace";
 import { createModerationService } from "./moderation";
 import { createProfileService } from "./profile";
+import { createReportsService } from "./reports";
 import { createRequestsService } from "./requests";
 import type { Services } from "./context";
 
@@ -13,6 +14,7 @@ export function createServices(client: SupabaseClient): Services {
     marketplace: createMarketplaceService(client),
     moderation: createModerationService(client),
     requests: createRequestsService(client),
+    reports: createReportsService(client),
     profile: createProfileService(client),
   };
 }

@@ -8,6 +8,7 @@
  */
 
 import { useCallback, useEffect, useState } from "react";
+import type { ListingType } from "../services/listings";
 import { formatPrice } from "../services/marketplace";
 import {
   MAX_CANCELLATION_REASON,
@@ -67,10 +68,20 @@ export function RequestsPanel({
   direction,
   service,
   onChanged,
+  onlyType,
+  title,
+  emptyText,
+  currentUserId,
 }: {
-  direction: "sent" | "received";
+  /** "all" needs `currentUserId` to tell which requests the user sent. */
+  direction: "sent" | "received" | "all";
   service: RequestsService;
   onChanged?: () => void;
+  /** Show only one listing type, for example rentals. */
+  onlyType?: ListingType;
+  title?: string;
+  emptyText?: string;
+  currentUserId?: string | null;
 }) {
   const [items, setItems] = useState<RequestRecord[]>([]);
   const [loading, setLoading] = useState(true);
@@ -87,7 +98,11 @@ export function RequestsPanel({
       if (!silent) setLoading(true);
       setLoadError("");
       const result =
-        direction === "sent" ? await service.fetchSentRequests() : await service.fetchReceivedRequests();
+        direction === "sent"
+          ? await service.fetchSentRequests()
+          : direction === "received"
+            ? await service.fetchReceivedRequests()
+            : await service.fetchAllRequests();
       if (result.error) {
         setLoadError(result.error.message);
         if (!silent) setItems([]);
@@ -137,10 +152,12 @@ export function RequestsPanel({
   if (loading) return <LoadingBlock label="Loading your requests…" />;
   if (loadError) return <ErrorBlock message={loadError} onRetry={() => void load()} />;
 
+  const shown = onlyType ? items.filter((request) => request.requestType === onlyType) : items;
+
   return (
     <section className="panel">
       <div className="panel-title">
-        <h2>{direction === "sent" ? "Requests you sent" : "Requests you received"}</h2>
+        <h2>{title ?? (direction === "sent" ? "Requests you sent" : "Requests you received")}</h2>
         <button type="button" onClick={() => void load(true)}>
           Refresh
         </button>
@@ -152,15 +169,17 @@ export function RequestsPanel({
         </p>
       )}
 
-      {items.length === 0 ? (
+      {shown.length === 0 ? (
         <p className="request-filter-empty">
-          {direction === "sent"
-            ? "You have not sent any request yet."
-            : "No one has requested one of your listings yet."}
+          {emptyText ??
+            (direction === "sent"
+              ? "You have not sent any request yet."
+              : "No one has requested one of your listings yet.")}
         </p>
       ) : (
-        items.map((request) => {
-          const isRequester = direction === "sent";
+        shown.map((request) => {
+          const isRequester =
+            direction === "sent" || (direction === "all" && request.requesterId === currentUserId);
           const isRent = request.requestType === "rent";
           const isAccepted = ACCEPTED_STATUSES.includes(request.status);
           const hasAgreedTerms = request.agreedTerms !== null;
@@ -185,6 +204,7 @@ export function RequestsPanel({
                 <span className={`badge badge-${STATUS_TONE[request.status] ?? "neutral"}`}>
                   {REQUEST_STATUS_LABELS[request.status]}
                 </span>
+                {request.isOverdue && <span className="badge badge-danger">Overdue</span>}
                 <h3>{request.listingTitle}</h3>
                 <p>
                   {isRent && request.startDate && request.endDate
@@ -237,6 +257,15 @@ export function RequestsPanel({
                   </p>
                 )}
 
+                {request.isOverdue && request.endDate && (
+                  <p className="request-detail error-text">
+                    The return was due on {shortDate(request.endDate)}
+                    {request.daysOverdue
+                      ? ` — ${request.daysOverdue} ${request.daysOverdue === 1 ? "day" : "days"} ago`
+                      : ""}
+                    . Confirm the return once the item is back.
+                  </p>
+                )}
                 {request.status === "accepted" && myHandoverAt !== null && (
                   <p className="request-detail helper">
                     You confirmed the handover on {dateTime(myHandoverAt)}. Waiting for the other participant.
