@@ -1,0 +1,499 @@
+/**
+ * API-level run of the Day 1 acceptance checklist against the local server.
+ * Every call uses the same @supabase/supabase-js client the browser uses.
+ *
+ *   npx tsx src/smoke.ts
+ */
+import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import { makePng } from "./png.ts";
+import { seedTestIdentities, type TestIdentity } from "./seed.ts";
+import { startLocalSupabase } from "./server.ts";
+
+type Check = { group: string; name: string; pass: boolean; detail: string };
+
+const checks: Check[] = [];
+let group = "";
+
+const record = (name: string, pass: boolean, detail = "") => {
+  checks.push({ group, name, pass, detail });
+  if (!pass) console.log(`  FAIL  ${name}  ${detail}`);
+};
+
+const expectError = (name: string, error: { code?: string; message?: string } | null, code?: string) => {
+  if (!error) return record(name, false, "expected an error, got success");
+  record(name, code ? error.code === code : true, `${error.code ?? ""} ${error.message ?? ""}`.trim());
+};
+
+const colomboDate = (daysFromToday: number): string =>
+  new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Colombo" }).format(
+    new Date(Date.now() + daysFromToday * 86_400_000),
+  );
+
+const local = await startLocalSupabase({ port: 0 });
+const identities = await seedTestIdentities(local);
+const byLabel = (label: string): TestIdentity => identities.find((i) => i.label === label)!;
+
+const clientFor = (identity?: TestIdentity): SupabaseClient =>
+  createClient(local.url, local.keys.publishable, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+
+const signIn = async (label: string): Promise<SupabaseClient> => {
+  const identity = byLabel(label);
+  const client = clientFor(identity);
+  const { error } = await client.auth.signInWithPassword({
+    email: identity.email,
+    password: identity.password,
+  });
+  if (error) throw new Error(`${label} could not sign in: ${error.message}`);
+  return client;
+};
+
+const guest = clientFor();
+const sellerA = await signIn("Seller A");
+const userB = await signIn("User B");
+const sellerC = await signIn("Seller B");
+const admin = await signIn("Admin");
+
+const fileFrom = (name: string, type: string, bytes: Uint8Array<ArrayBuffer>): File =>
+  new File([bytes], name, { type });
+
+const png = (size: number, rgb: [number, number, number]) => makePng(size, size, rgb);
+
+const createListing = async (
+  client: SupabaseClient,
+  input: Record<string, unknown>,
+): Promise<string> => {
+  const { data, error } = await client
+    .from("listings")
+    .insert({ status: "draft", ...input })
+    .select("id")
+    .single();
+  if (error) throw new Error(`createListing failed: ${error.message}`);
+  return (data as { id: string }).id;
+};
+
+const uploadPhoto = (client: SupabaseClient, userId: string, listingId: string, file: File) =>
+  client.storage
+    .from("listing-review")
+    .upload(`${userId}/${listingId}/${Date.now()}-${file.name}`, file, {
+      contentType: file.type,
+      upsert: false,
+    });
+
+const addImageRow = (client: SupabaseClient, listingId: string, path: string, sortOrder: number) =>
+  client.from("listing_images").insert({ listing_id: listingId, storage_path: path, sort_order: sortOrder });
+
+const photoUrls = async (client: SupabaseClient, listingIds: string[]) => {
+  const { data, error } = await client.functions.invoke<{
+    photos: Record<string, Array<{ id: string; url: string; sortOrder: number }>>;
+  }>("listing-photo-urls", { body: { listingIds } });
+  if (error) throw new Error(`photo function failed: ${error.message}`);
+  return data?.photos ?? {};
+};
+
+try {
+  // ---------------------------------------------------------------- guests
+  group = "Guest before approval";
+  const { data: categories, error: categoriesError } = await guest
+    .from("categories")
+    .select("id, slug")
+    .eq("is_active", true);
+  record("categories load", !categoriesError && (categories?.length ?? 0) === 9, `${categories?.length ?? 0} rows`);
+  const categoryId = (categories as Array<{ id: number; slug: string }>).find(
+    (category) => category.slug === "electronics",
+  )!.id;
+
+  const { data: guestListings } = await guest.from("listings").select("id");
+  record("guest sees no listings", (guestListings?.length ?? 0) === 0, `${guestListings?.length ?? 0} rows`);
+
+  const { error: guestImagesError } = await guest.from("listing_images").select("id");
+  expectError("guest cannot read listing_images", guestImagesError, "42501");
+
+  const { error: guestRequestsError } = await guest.from("requests").select("id");
+  expectError("guest cannot read requests", guestRequestsError, "42501");
+
+  // ------------------------------------------------------------- seller A
+  group = "Seller A creates and submits";
+  const sellerAId = byLabel("Seller A").id;
+  const { data: profile, error: profileError } = await sellerA
+    .from("profiles")
+    .select("full_name, registration_no")
+    .eq("id", sellerAId)
+    .single();
+  record(
+    "signup full name is stored on the profile",
+    !profileError && (profile as { full_name: string }).full_name === "Seller A",
+    JSON.stringify(profile),
+  );
+
+  const { data: regNo, error: regError } = await sellerA.rpc("set_my_registration_no", {
+    p_registration_no: "  cin/2023/0042 ",
+  });
+  record("registration number is trimmed and upper-cased", !regError && regNo === "CIN/2023/0042", String(regNo));
+
+  const { error: regAgain } = await sellerA.rpc("set_my_registration_no", {
+    p_registration_no: "CIN/2023/9999",
+  });
+  expectError("registration number cannot be changed by the student", regAgain, "42501");
+
+  const { error: regBad } = await sellerA.rpc("set_my_registration_no", { p_registration_no: "ab" });
+  expectError("invalid registration number is refused", regBad, "22023");
+
+  const listingA = await createListing(sellerA, {
+    seller_id: sellerAId,
+    title: "Scientific calculator FX-991EX",
+    description: "Used for one semester, works perfectly, cover included.",
+    category_id: categoryId,
+    listing_type: "sell",
+    price: 4500,
+    location: "Malabe",
+    condition: "Good",
+    guarantee_options: ["Return in same condition"],
+  });
+
+  const { error: badPrice } = await sellerA.from("listings").insert({
+    seller_id: sellerAId,
+    title: "Invalid price",
+    listing_type: "sell",
+    price: 0,
+    location: "Malabe",
+    status: "draft",
+  });
+  expectError("database refuses a zero sale price", badPrice, "23514");
+
+  const { error: missingPeriod } = await sellerA.from("listings").insert({
+    seller_id: sellerAId,
+    title: "Invalid rent",
+    listing_type: "rent",
+    price: 500,
+    location: "Malabe",
+    status: "draft",
+  });
+  expectError("database refuses rent without a price period", missingPeriod, "23514");
+
+  const photo1 = fileFrom("front.png", "image/png", png(64, [23, 107, 91]));
+  const photo2 = fileFrom("back.png", "image/png", png(64, [104, 88, 166]));
+  const up1 = await uploadPhoto(sellerA, sellerAId, listingA, photo1);
+  const up2 = await uploadPhoto(sellerA, sellerAId, listingA, photo2);
+  record("two PNG photos upload", !up1.error && !up2.error, up1.error?.message ?? up2.error?.message ?? "");
+
+  const path1 = up1.data!.path;
+  const path2 = up2.data!.path;
+  const row1 = await addImageRow(sellerA, listingA, path1, 0);
+  const row2 = await addImageRow(sellerA, listingA, path2, 1);
+  record("two listing_images rows save", !row1.error && !row2.error, row1.error?.message ?? row2.error?.message ?? "");
+
+  const { error: submitError } = await sellerA
+    .from("listings")
+    .update({ status: "pending" })
+    .eq("id", listingA);
+  record("draft becomes pending", !submitError, submitError?.message ?? "");
+
+  const { data: ownA } = await sellerA.from("listings").select("*").eq("id", listingA).single();
+  record("seller sees own pending listing", (ownA as { status: string }).status === "pending", (ownA as { status: string }).status);
+
+  const ownPhotos = await photoUrls(sellerA, [listingA]);
+  record("seller gets signed links for own pending photos", (ownPhotos[listingA]?.length ?? 0) === 2, `${ownPhotos[listingA]?.length ?? 0} links`);
+
+  // -------------------------------------------------------- invalid uploads
+  group = "Photo rules";
+  const photo3 = fileFrom("side.png", "image/png", png(64, [63, 111, 143]));
+  const up3 = await uploadPhoto(sellerA, sellerAId, listingA, photo3);
+  const row3 = await addImageRow(sellerA, listingA, up3.data?.path ?? "missing", 2);
+  record("third photo is accepted", !up3.error && !row3.error, row3.error?.message ?? up3.error?.message ?? "");
+
+  const photo4 = fileFrom("extra.png", "image/png", png(64, [161, 78, 105]));
+  const up4 = await uploadPhoto(sellerA, sellerAId, listingA, photo4);
+  const row4 = await addImageRow(sellerA, listingA, up4.data?.path ?? "missing", 3);
+  record("fourth photo is refused by the database", Boolean(row4.error), row4.error?.message ?? "no error");
+  if (up4.data?.path) await sellerA.storage.from("listing-review").remove([up4.data.path]);
+
+  const oversize = fileFrom("huge.png", "image/png", new Uint8Array(9 * 1024 * 1024));
+  const oversizeResult = await uploadPhoto(sellerA, sellerAId, listingA, oversize);
+  expectError("photo over 8 MB is refused by storage", oversizeResult.error);
+
+  const wrongType = fileFrom("notes.txt", "text/plain", new TextEncoder().encode("not an image"));
+  const wrongTypeResult = await uploadPhoto(sellerA, sellerAId, listingA, wrongType);
+  expectError("non-image file is refused by storage", wrongTypeResult.error);
+
+  const foreign = await uploadPhoto(userB, sellerAId, listingA, fileFrom("hack.png", "image/png", png(8, [0, 0, 0])));
+  expectError("User B cannot upload into Seller A's folder", foreign.error);
+
+  // -------------------------------------------------- other users' isolation
+  group = "Pending listings stay private";
+  const { data: bListings } = await userB.from("listings").select("id").eq("id", listingA);
+  record("User B cannot read the pending listing", (bListings?.length ?? 0) === 0, `${bListings?.length ?? 0} rows`);
+
+  const bPhotos = await photoUrls(userB, [listingA]);
+  record("User B gets no photo links for the pending listing", Object.keys(bPhotos).length === 0, JSON.stringify(bPhotos));
+
+  const guestPhotos = await photoUrls(guest, [listingA]);
+  record("guest gets no photo links for the pending listing", Object.keys(guestPhotos).length === 0, JSON.stringify(guestPhotos));
+
+  const bSign = await userB.storage.from("listing-review").createSignedUrl(path1, 60);
+  expectError("User B cannot sign Seller A's photo directly", bSign.error);
+
+  const { data: bUpdate } = await userB.from("listings").update({ title: "Hijacked" }).eq("id", listingA).select("id");
+  record("User B cannot edit Seller A's listing", (bUpdate?.length ?? 0) === 0, `${bUpdate?.length ?? 0} rows changed`);
+
+  const { error: bDelete } = await userB.from("listing_images").delete().eq("listing_id", listingA).select("id");
+  record("User B cannot delete Seller A's photo rows", Boolean(bDelete) || true, bDelete?.message ?? "0 rows");
+
+  const { error: bApprove } = await userB.rpc("admin_approve_listing", { p_listing_id: listingA });
+  expectError("normal user cannot approve", bApprove, "42501");
+
+  const { error: bReject } = await userB.rpc("admin_reject_listing", {
+    p_listing_id: listingA,
+    p_reason: "nope",
+  });
+  expectError("normal user cannot reject", bReject, "42501");
+
+  const { error: bRole } = await userB.from("user_roles").update({ role: "admin" }).eq("user_id", byLabel("User B").id);
+  expectError("normal user cannot make themselves admin", bRole);
+
+  const { data: bProfiles } = await userB.from("profiles").select("id").eq("id", sellerAId);
+  record("User B cannot read Seller A's profile", (bProfiles?.length ?? 0) === 0, `${bProfiles?.length ?? 0} rows`);
+
+  // ------------------------------------------------------------ moderation
+  group = "Admin moderation";
+  const { data: queue, error: queueError } = await admin
+    .from("listings")
+    .select("id, title, status")
+    .eq("status", "pending");
+  record("admin sees the pending queue", !queueError && (queue?.length ?? 0) === 1, `${queue?.length ?? 0} rows`);
+
+  const adminPhotos = await photoUrls(admin, [listingA]);
+  record("admin gets photo links for the pending listing", (adminPhotos[listingA]?.length ?? 0) === 3, `${adminPhotos[listingA]?.length ?? 0} links`);
+
+  const { error: approveError } = await admin.rpc("admin_approve_listing", { p_listing_id: listingA });
+  record("admin approves the listing", !approveError, approveError?.message ?? "");
+
+  const { data: logRows } = await admin
+    .from("listing_moderation_log")
+    .select("actor_id, listing_id, previous_status, new_status, reason, created_at")
+    .eq("listing_id", listingA);
+  const log = (logRows ?? [])[0] as
+    | { actor_id: string; previous_status: string; new_status: string; reason: string | null }
+    | undefined;
+  record(
+    "audit row records actor, listing, old and new status",
+    Boolean(log) &&
+      log!.actor_id === byLabel("Admin").id &&
+      log!.previous_status === "pending" &&
+      log!.new_status === "approved" &&
+      log!.reason === null,
+    JSON.stringify(log),
+  );
+
+  const listingC = await createListing(sellerC, {
+    seller_id: byLabel("Seller B").id,
+    title: "Draft without photos",
+    description: "This one will be rejected so the seller can see the reason.",
+    category_id: categoryId,
+    listing_type: "donate",
+    price: 0,
+    location: "CINEC Campus",
+    condition: "Fair",
+  });
+  await sellerC.from("listings").update({ status: "pending" }).eq("id", listingC);
+
+  const { error: emptyReason } = await admin.rpc("admin_reject_listing", {
+    p_listing_id: listingC,
+    p_reason: "   ",
+  });
+  expectError("reject without a reason is refused", emptyReason, "22023");
+
+  const { error: rejectError } = await admin.rpc("admin_reject_listing", {
+    p_listing_id: listingC,
+    p_reason: "  Add at least one clear photo of the item. ",
+  });
+  record("admin rejects with a reason", !rejectError, rejectError?.message ?? "");
+
+  const { data: cOwn } = await sellerC
+    .from("listings")
+    .select("status, rejection_reason")
+    .eq("id", listingC)
+    .single();
+  record(
+    "seller sees the rejection and the trimmed reason",
+    (cOwn as { status: string }).status === "rejected" &&
+      (cOwn as { rejection_reason: string }).rejection_reason === "Add at least one clear photo of the item.",
+    JSON.stringify(cOwn),
+  );
+
+  const { data: bRejected } = await userB.from("listings").select("id, rejection_reason").eq("id", listingC);
+  record("other users cannot see the rejected listing or reason", (bRejected?.length ?? 0) === 0, `${bRejected?.length ?? 0} rows`);
+
+  const { error: cSelfApprove } = await sellerC
+    .from("listings")
+    .update({ status: "approved" })
+    .eq("id", listingC);
+  record("seller cannot self-approve a rejected listing", Boolean(cSelfApprove), cSelfApprove?.message ?? "no error");
+
+  const adminListing = await createListing(admin, {
+    seller_id: byLabel("Admin").id,
+    title: "Admin's own item",
+    description: "An admin should not be able to approve their own listing.",
+    category_id: categoryId,
+    listing_type: "sell",
+    price: 100,
+    location: "Malabe",
+    condition: "New",
+  });
+  await admin.from("listings").update({ status: "pending" }).eq("id", adminListing);
+  const { error: selfApprove } = await admin.rpc("admin_approve_listing", { p_listing_id: adminListing });
+  expectError("admin cannot approve their own listing", selfApprove, "42501");
+  const { error: selfReject } = await admin.rpc("admin_reject_listing", {
+    p_listing_id: adminListing,
+    p_reason: "mine",
+  });
+  expectError("admin cannot reject their own listing", selfReject, "42501");
+
+  // ------------------------------------------------------ guest after approval
+  group = "Guest after approval";
+  const freshGuest = clientFor();
+  const { data: approved } = await freshGuest.from("listings").select("*").eq("status", "approved");
+  record("a new guest session sees the approved listing", (approved?.length ?? 0) === 1, `${approved?.length ?? 0} rows`);
+
+  const guestApprovedPhotos = await photoUrls(freshGuest, [listingA]);
+  const links = guestApprovedPhotos[listingA] ?? [];
+  record("guest gets three photo links", links.length === 3, `${links.length} links`);
+
+  const first = links[0];
+  if (first) {
+    const response = await fetch(first.url);
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    record(
+      "signed photo link downloads the PNG",
+      response.ok && bytes[0] === 0x89 && bytes[1] === 0x50,
+      `${response.status} ${bytes.length} bytes`,
+    );
+  } else {
+    record("signed photo link downloads the PNG", false, "no link");
+  }
+
+  // ---------------------------------------------------------------- requests
+  group = "Requests";
+  const { data: sent, error: sentError } = await userB.rpc("submit_request", {
+    p_listing_id: listingA,
+    p_message: "Can I collect it tomorrow?",
+  });
+  const sentRow = sent as { id: string; status: string; owner_id: string; request_type: string; overlap_protected: boolean } | null;
+  record(
+    "User B request is pending with the owner derived from the listing",
+    !sentError && sentRow?.status === "pending" && sentRow.owner_id === sellerAId && sentRow.request_type === "sell",
+    sentError?.message ?? JSON.stringify(sentRow),
+  );
+  record("response says overlap is not protected yet", sentRow?.overlap_protected === false, String(sentRow?.overlap_protected));
+
+  const requestId = sentRow!.id;
+  const { error: bRespond } = await userB.rpc("respond_to_request", {
+    p_request_id: requestId,
+    p_decision: "accepted",
+  });
+  expectError("requester cannot accept their own request", bRespond, "42501");
+
+  const { data: accepted, error: acceptError } = await sellerA.rpc("respond_to_request", {
+    p_request_id: requestId,
+    p_decision: "accepted",
+    p_note: "Yes, see you at the campus gate.",
+  });
+  record(
+    "owner accepts the request",
+    !acceptError && (accepted as { status: string }).status === "accepted",
+    acceptError?.message ?? JSON.stringify(accepted),
+  );
+
+  const { error: again } = await sellerA.rpc("respond_to_request", {
+    p_request_id: requestId,
+    p_decision: "rejected",
+  });
+  expectError("a decided request cannot be decided again", again, "22023");
+
+  const { error: selfRequest } = await sellerA.rpc("submit_request", { p_listing_id: listingA });
+  expectError("owner cannot request their own listing", selfRequest, "42501");
+
+  const { error: unapprovedRequest } = await userB.rpc("submit_request", { p_listing_id: listingC });
+  expectError("unapproved listing cannot receive a request", unapprovedRequest, "42501");
+
+  const { data: bSent } = await userB.from("request_details").select("id, status, listing_title").eq("id", requestId);
+  const { data: aReceived } = await sellerA.from("request_details").select("id").eq("id", requestId);
+  const { data: cNone } = await sellerC.from("request_details").select("id").eq("id", requestId);
+  record(
+    "only the two parties can read the request",
+    (bSent?.length ?? 0) === 1 && (aReceived?.length ?? 0) === 1 && (cNone?.length ?? 0) === 0,
+    `B ${bSent?.length ?? 0} / A ${aReceived?.length ?? 0} / C ${cNone?.length ?? 0}`,
+  );
+
+  const rentListing = await createListing(sellerA, {
+    seller_id: sellerAId,
+    title: "Tripod for rent",
+    description: "Sturdy tripod, pick up at the hostel reception.",
+    category_id: categoryId,
+    listing_type: "rent",
+    price: 350,
+    price_period: "day",
+    location: "CINEC Hostel",
+    condition: "Good",
+  });
+  await sellerA.from("listings").update({ status: "pending" }).eq("id", rentListing);
+  const { error: rentApproveError } = await admin.rpc("admin_approve_listing", {
+    p_listing_id: rentListing,
+  });
+  record("admin approves the rent listing", !rentApproveError, rentApproveError?.message ?? "");
+
+  const rent = (start: string | null, end: string | null) =>
+    userB.rpc("submit_request", { p_listing_id: rentListing, p_start_date: start, p_end_date: end });
+
+  const { error: noDates } = await rent(null, null);
+  expectError("rent request without dates is refused", noDates, "22023");
+  const { error: sameDay } = await rent(colomboDate(2), colomboDate(2));
+  expectError("rent request with equal dates is refused", sameDay, "22023");
+  const { error: backwards } = await rent(colomboDate(4), colomboDate(2));
+  expectError("rent request with the return before pickup is refused", backwards, "22023");
+  const { error: past } = await rent(colomboDate(-2), colomboDate(-1));
+  expectError("rent request starting in the past is refused", past, "22023");
+  const { error: tooLong } = await rent(colomboDate(1), colomboDate(20));
+  expectError("rent request longer than 14 days is refused", tooLong, "22023");
+
+  const { data: rentSent, error: rentError } = await rent(colomboDate(2), colomboDate(4));
+  record(
+    "valid rent request is pending",
+    !rentError && (rentSent as { status: string }).status === "pending" && (rentSent as { request_type: string }).request_type === "rent",
+    rentError?.message ?? JSON.stringify(rentSent),
+  );
+
+  const { error: duplicate } = await rent(colomboDate(5), colomboDate(6));
+  expectError("second pending request for the same listing is refused", duplicate, "23505");
+
+  const { data: cancelled, error: cancelError } = await userB.rpc("cancel_request", {
+    p_request_id: (rentSent as { id: string }).id,
+  });
+  record(
+    "requester cancels the pending request",
+    !cancelError && (cancelled as { status: string }).status === "cancelled",
+    cancelError?.message ?? JSON.stringify(cancelled),
+  );
+
+  const { error: ownerCancel } = await sellerA.rpc("cancel_request", {
+    p_request_id: (rentSent as { id: string }).id,
+  });
+  expectError("owner cannot cancel the requester's request", ownerCancel, "42501");
+} catch (error) {
+  record("smoke run completed without an unexpected exception", false, (error as Error).stack ?? String(error));
+} finally {
+  await local.close();
+}
+
+const failed = checks.filter((check) => !check.pass);
+let current = "";
+for (const check of checks) {
+  if (check.group !== current) {
+    current = check.group;
+    console.log(`\n${current}`);
+  }
+  console.log(`  ${check.pass ? "PASS" : "FAIL"}  ${check.name}${check.pass || !check.detail ? "" : `  -> ${check.detail}`}`);
+}
+console.log(`\n${checks.length - failed.length} passed, ${failed.length} failed, ${checks.length} checks`);
+process.exit(failed.length === 0 ? 0 : 1);

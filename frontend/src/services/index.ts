@@ -1,0 +1,18 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { createListingsService } from "./listings";
+import { createMarketplaceService } from "./marketplace";
+import { createModerationService } from "./moderation";
+import { createProfileService } from "./profile";
+import { createRequestsService } from "./requests";
+import type { Services } from "./context";
+
+/** Builds every service from one Supabase client. */
+export function createServices(client: SupabaseClient): Services {
+  return {
+    listings: createListingsService(client),
+    marketplace: createMarketplaceService(client),
+    moderation: createModerationService(client),
+    requests: createRequestsService(client),
+    profile: createProfileService(client),
+  };
+}

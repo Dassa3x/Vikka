@@ -6,6 +6,22 @@ import path from 'node:path'
 import siteConfiguration from './.figma/make/site.json'
 
 
+// Proxies "/sb" to the local Supabase-compatible test server
+// (tools/local-supabase). The browser then only talks to this origin, so a
+// preview never has to reach localhost. Unused when VITE_SUPABASE_URL points
+// at a hosted project.
+const localSupabaseProxy = {
+  '/sb': {
+    target: process.env.VIKKA_LOCAL_SUPABASE_URL || 'http://127.0.0.1:54321',
+    changeOrigin: false,
+  },
+}
+
+// A hosted preview is served under a dynamic host name, so it opts out of
+// Vite's host allow-list with VIKKA_ALLOWED_HOSTS=all. Local development
+// keeps the default check.
+const allowedHosts = process.env.VIKKA_ALLOWED_HOSTS === 'all' ? true : undefined
+
 // Vite config — https://vitejs.dev/config/
 export default defineConfig(({ mode }) => {
   // .figma/make/deploy-preview passes `--mode development` for cached-preview builds.
@@ -16,6 +32,19 @@ export default defineConfig(({ mode }) => {
     build: {
       sourcemap: emitSourcemaps ? 'inline' : false,
       minify: !emitSourcemaps,
+      // Keep React and the Supabase client in their own cached chunks, so an
+      // app change does not invalidate them and no single chunk grows past
+      // the size warning.
+      rolldownOptions: {
+        output: {
+          codeSplitting: {
+            groups: [
+              { name: 'react', test: /node_modules[\\/](react|react-dom|scheduler)[\\/]/ },
+              { name: 'supabase', test: /node_modules[\\/]@supabase[\\/]/ },
+            ],
+          },
+        },
+      },
     },
     plugins: [
 react(),
@@ -34,6 +63,8 @@ react(),
       host: process.env.FIGMA_DEV_SERVER_HOST || '0.0.0.0',
       port: parseInt(process.env.PORT || '8443'),
       strictPort: true,
+      allowedHosts,
+      proxy: localSupabaseProxy,
       watch: {
         ignored: [
           '**/.figma/**',
@@ -43,6 +74,8 @@ react(),
     preview: {
       host: process.env.FIGMA_DEV_SERVER_HOST || '0.0.0.0',
       port: parseInt(process.env.PORT || '8443'),
+      allowedHosts,
+      proxy: localSupabaseProxy,
     },
   }
 })
