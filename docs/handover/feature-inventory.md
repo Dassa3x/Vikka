@@ -1,8 +1,10 @@
-# Vikka.lk feature inventory (03 Dec 2026)
+# Vikka.lk feature inventory
 
-Branch `arena/7e77686a-vikka`, base `main` at `5e066fb`. Read-only inventory taken
-before the handover work. Every status below was read from the code, the
-migrations and the tests in this branch; nothing here is a plan.
+Branch `arena/7e77686a-vikka`, base `main` at `5e066fb`. Updated on 03 Dec 2026
+at commit `801f97e`. The first version of this inventory was a read-only
+inventory taken before the handover work; the rows below were re-read from the
+code, the migrations and the tests after the listing, discovery and request
+work landed. Nothing here is a plan.
 
 Legend
 
@@ -14,7 +16,8 @@ Legend
   (here: on hosted Supabase, because the project is paused).
 
 "Verified locally" always means the local Supabase-compatible harness
-(`tools/local-supabase`, PGlite + the real migrations). It is not a hosted
+(`tools/local-supabase`, PGlite + the real migrations) and, for concurrency,
+real PostgreSQL 17 through `npm run test:concurrency`. It is not a hosted
 Supabase result.
 
 ## 1. Accounts and eligibility
@@ -36,21 +39,22 @@ Supabase result.
 | Submit for review; admin approve / reject with a mandatory reason; audit row; no self-approval | Implemented | `20261202100000_moderation_audit.sql`, moderation tests |
 | Approved listings visible to guests with short-lived signed photos | Implemented | Edge Function `listing-photo-urls`, `day1.integration.test.ts`, e2e |
 | Legacy photo rows are inert and cannot be deleted by clients | Implemented | `20261203092000_admin_invalid_listing_image_cleanup.sql`, 62 tests |
-| Open or continue a saved draft | Missing | `updateDraftListing` exists but no screen calls it |
-| Edit an own listing (draft, rejected, pending, approved) with correct permissions | Missing | RLS allows updates only for draft/pending/rejected |
-| Correct and resubmit a rejected listing | Missing | no resubmit path in the UI |
-| Replace or remove photos with re-review | Partial | adding a photo to an approved listing returns it to `pending`; removing a photo has no UI |
-| Deactivate a listing without destroying transaction history | Missing | `deactivated` status does not exist |
-| Protect transaction history against listing deletion | Missing | `requests.listing_id` is `on delete cascade` |
+| Open or continue a saved draft | Implemented | `My Listings` lists drafts; Edit opens the wizard with the saved values |
+| Edit an own listing (draft, rejected, pending, approved) with correct permissions | Implemented | `20261203100000_listing_management.sql`, `listing_management.test.sql` (37 tests), `listings.test.ts` (30 tests) |
+| Correct and resubmit a rejected listing | Implemented | status moves `rejected → draft / pending`; "Submit for review" in `My Listings` |
+| Replace or remove photos with re-review | Implemented | adding or removing a photo on an approved listing returns it to `pending`; removal in the wizard |
+| Deactivate a listing without destroying transaction history | Implemented | `deactivated` status and `deactivated_at`; `My Listings` actions |
+| Protect transaction history against listing deletion | Implemented | `ON DELETE RESTRICT` on requests and moderation log, trigger `listings_prevent_history_loss()` |
 
 ## 3. Discovery
 
 | Feature | Status | Evidence |
 | --- | --- | --- |
-| Search by keyword | Partial | server-side `ilike` on title and description; the local REST stand-in does not implement PostgREST `or`, so it is not exercised locally |
-| Type and category filters | Implemented | server-side filters in `fetchApprovedListings` |
-| Price range, condition, sorting | Partial | applied in the browser to the first 60 rows only (`BROWSE_LIMIT = 60`) |
-| Pagination | Missing | one page of at most 60 rows |
+| Search by keyword | Implemented | `browse_listings` RPC; every word must appear in title, description, location or category name; `browse_listings.test.sql` (40 tests) |
+| Type and category filters | Implemented | server-side in `browse_listings` |
+| Price range, condition, sorting | Implemented | server-side; sorts `newest`, `oldest`, `price_asc`, `price_desc`, `title` |
+| Pagination | Implemented | 12 per page, at most 60 per call; `total_count` from the same query |
+| Filters, search, sort and page in the URL | Implemented | `#/browse?type=&q=&category=&min=&max=&condition=&sort=&page=` |
 | Loading, empty, error and retry states | Implemented | `Browse`, `Home`, `Detail` |
 
 ## 4. Requests
@@ -60,34 +64,35 @@ Supabase result.
 | Send a Rent / Sell / Exchange / Donate request; owner and type derived from the listing | Implemented | `20261202110000_requests.sql`, request tests |
 | Owner accept / reject; requester cancels a pending request | Implemented | `respond_to_request`, `cancel_request` |
 | Self-request, unapproved listing, invalid rental dates, duplicate pending request are refused | Implemented | database triggers and unique index |
-| Complete state machine enforced on the server | Partial | only `pending → accepted / rejected / cancelled`; no completion or return |
-| Retries and double clicks are safe | Partial | a repeated decision raises "already been decided" instead of returning the current state |
-| Atomic overlap protection for accepted rentals | Missing | every response carries `overlap_protected: false` |
-| Rental availability shown to the requester | Missing | detail page says dates are "requested, not reserved" |
-| Correct price calculation stored with the request | Missing | no agreed price or rental days are stored |
-| Agreed terms kept when the listing is edited later | Missing | requests store no snapshot |
-| Contact details shared with the two participants after acceptance | Missing | no contact field is exposed anywhere |
-| Collection / handover and return confirmations | Missing | – |
-| Cancellation after acceptance | Missing | only pending requests can be cancelled |
+| Complete state machine enforced on the server | Implemented | `20261203102000_request_lifecycle.sql`; trigger for every writer; `request_lifecycle.test.sql` (75 tests) |
+| Retries and double clicks are safe | Implemented | repeated decision, cancellation and confirmations return the current state |
+| Atomic overlap protection for accepted rentals | Implemented | GiST exclusion constraint plus a transaction lock per listing; `npm run test:concurrency` on real PostgreSQL 17 (8 simultaneous accepts, 5 rounds, control round without protection) |
+| Rental availability shown to the requester | Implemented | `listing_booked_ranges`; booked dates on the listing page and in the request dialog |
+| Correct price calculation stored with the request | Implemented | `agreed_price`, `rental_days` (daily price × days for rentals) |
+| Agreed terms kept when the listing is edited later | Implemented | `listing_snapshot` at request time, `agreed_terms` at acceptance; acceptance refused when the terms changed |
+| Contact details shared with the two participants after acceptance | Implemented | `request_contact_details`: full name and account email of the other participant, nothing before acceptance, never the registration number |
+| Collection / handover and return confirmations | Implemented | `confirm_handover`, `confirm_return`; both participants confirm; a sale completes at handover |
+| Cancellation after acceptance | Implemented | either participant, until the handover is confirmed; reason, who and when are stored |
+| Requests that existed before the lifecycle migration | Implemented | never changed by the migration; they can be cancelled and replaced by a new request |
 | "24-hour" cancellation rule | Unresolved | no such rule exists in the repository or in the team plan; see `requirements-and-decisions.md` |
 
 ## 5. Student dashboard
 
 | Feature | Status | Evidence |
 | --- | --- | --- |
-| Own listings with status and rejection reason | Implemented (read-only) | `MyListings` |
-| Requests sent and received with statuses and owner decisions | Implemented | `RequestsPanel` |
-| Bookings (rentals) with dates and status | Missing | navigation entry only |
+| Own listings with status, rejection reason and actions | Implemented | `MyListings`: Edit, Submit for review, Deactivate, Reactivate, Delete |
+| Requests sent and received with the full lifecycle | Implemented | `RequestsPanel`, `requests.lifecycle.integration.test.ts`, e2e |
+| Bookings (rentals) with dates and status | Missing | navigation entry only; the same requests are shown under Requests Sent / Received |
 | Wishlist, Reviews, Notifications | Missing | navigation entries that open a "later release" placeholder |
 | Purchases, Exchange Offers, Donation Requests | Missing | navigation entries only |
-| Invented statistics and misleading messages | Present | fake "Kasun's student profile" page (★ 4.9 from 12 reviews, 8 exchanges), home page claims that a phone number is shared, Unsplash thumbnails in the hero, "prototype action" toast on buttons without a handler |
+| Invented statistics and misleading messages | Removed | the member-profile page with invented numbers, the phone-number claims, the rating claims and the "ready for backend integration" toast were removed; see `requirements-and-decisions.md` section 4 |
 
 ## 6. Admin
 
 | Feature | Status | Evidence |
 | --- | --- | --- |
 | Pending queue, approve / reject, audit log | Implemented | `AdminPendingQueue`, `AdminAuditLog` |
-| Report and dispute handling with permission and audit checks | Missing | "Report this listing" opens an information page |
+| Report and dispute handling with permission and audit checks | Missing | "Report this listing" opens a form that is not stored |
 
 ## 7. Priority 2 items
 
@@ -106,4 +111,4 @@ Supabase result.
 | `docs/listings-schema-draft.md`, `docs/moderation-contract.md`, `docs/admin-qa-matrix.md`, `docs/supabase-auth-rls-test-evidence.md` | October drafts and staging notes; several rules were superseded (student eligibility, photo path, storage folder depth) |
 | `docs/day1/hosted-verification-checklist.md` | Maintained; nothing on it has been run against hosted Supabase |
 | Git LFS assets | Pointer files in this checkout; `git lfs pull` was not run, so the real images were not checked |
-| Local harness | `tools/local-supabase` with SQL tests, smoke test and seed data |
+| Local harness | `tools/local-supabase` with SQL tests, smoke test, concurrency test and seed data |

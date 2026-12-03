@@ -34,6 +34,15 @@ the live Supabase or Cloudflare state.
   verification/cancellation rules".
 - Day 3: Rent / Sell / Exchange / Donate core paths, completion and handover
   status, cross-role and mobile tests, core feature freeze.
+- This branch has implemented the Day 2 and Day 3 request items:
+  `pending → accepted | rejected | cancelled`,
+  `accepted → handed_over (rent) | completed (sale, exchange, donate) |
+  cancelled`, `handed_over → completed`; overlap protection for accepted
+  rentals that holds under simultaneous accepts; agreed terms and amount
+  stored with the request; contact details shared with the two participants
+  after acceptance; listing edit, resubmit, deactivate and delete protection;
+  server-side search, filters, sorting and pagination. Each is verified
+  locally (see `feature-inventory.md`), not on hosted Supabase.
 - Day 4: regression, deployment and smoke test, README, setup and env
   instructions, demo data, screenshots, known limitations.
 - Not to be added: online payments, chat, AI recommendations, advanced
@@ -65,16 +74,18 @@ the live Supabase or Cloudflare state.
 
 | Statement | Reality |
 | --- | --- |
-| "Your phone number is shared after you accept a request" (home page, detail page) | No phone number exists anywhere in the schema |
-| "Reviews after exchange", "Complete and leave a rating" (home page) | No ratings exist |
-| "Kasun's student profile: ★ 4.9 from 12 reviews, 8 completed campus exchanges" | Invented data on an information page |
-| "This prototype action is ready for backend integration" (toast) | Shown by buttons that have no action |
-| "Contact details appear only after a request is accepted" | True today only because no contact details are ever shown |
+| "Your phone number is shared after you accept a request" (home page, detail page) | Removed. No phone number exists anywhere in the schema; the pages now say that the name and account email are shared after acceptance |
+| "Reviews after exchange", "Complete and leave a rating" (home page) | Replaced. No ratings exist; the home page says that ratings are not available yet and the fourth step is the handover confirmation |
+| "Kasun's student profile: ★ 4.9 from 12 reviews, 8 completed campus exchanges" | Removed. The page with invented numbers is gone |
+| "This prototype action is ready for backend integration" (toast) | Removed. No button showed it any more; the fallback and the toast were deleted |
+| "Account and listing notifications are sent in-app and by email" (Contact page) | Replaced. No notifications exist; the page says so |
+| "Contact details appear only after a request is accepted" | True. `request_contact_details` returns the other participant's full name and account email only after acceptance, and only to the two participants |
 
 ## 5. Open decisions
 
 Each row says what this branch does, and what changes if the team decides
-otherwise. Nothing in this table is presented to users as an agreed rule.
+otherwise. The behaviour in the middle column is implemented and verified
+locally; nothing in this table is presented to users as an agreed rule.
 
 | # | Decision | What this branch does | Impact if decided differently |
 | --- | --- | --- | --- |
