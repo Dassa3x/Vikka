@@ -4,10 +4,12 @@ begin;
 
 select plan(10);
 
-insert into auth.users (id, email, raw_user_meta_data)
+-- Both students have a confirmed student.cinec.edu address; who may claim a
+-- number is covered in day1_student_eligibility.test.sql.
+insert into auth.users (id, email, email_confirmed_at, raw_user_meta_data)
 values
-  ('a2000000-0000-4000-8000-000000000001', 'reg.one@local.test', '{"full_name":"Reg One"}'::jsonb),
-  ('a2000000-0000-4000-8000-000000000002', 'reg.two@local.test', '{"full_name":"Reg Two"}'::jsonb);
+  ('a2000000-0000-4000-8000-000000000001', 'reg.one@student.cinec.edu', now(), '{"full_name":"Reg One"}'::jsonb),
+  ('a2000000-0000-4000-8000-000000000002', 'reg.two@student.cinec.edu', now(), '{"full_name":"Reg Two"}'::jsonb);
 
 select ok(
   has_function_privilege('anon', 'public.set_my_registration_no(text)', 'EXECUTE') = false,

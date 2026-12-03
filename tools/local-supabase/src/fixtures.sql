@@ -4,10 +4,18 @@
 -- public.profiles. On staging that is true because real accounts exist; on a
 -- fresh local database it is not, so one throw-away account is created here.
 
-insert into auth.users (id, email, raw_user_meta_data)
+-- A confirmed student account with a saved registration number, like the
+-- accounts the app creates.
+insert into auth.users (id, email, raw_user_meta_data, email_confirmed_at)
 values (
   '00000000-0000-4000-8000-000000000001',
-  'baseline.fixture@local.test',
-  '{"full_name":"Baseline Fixture"}'::jsonb
+  'baseline.fixture@student.cinec.edu',
+  '{"full_name":"Baseline Fixture"}'::jsonb,
+  now()
 )
 on conflict (id) do nothing;
+
+update public.profiles
+set registration_no = 'TEST/BASELINE/001'
+where id = '00000000-0000-4000-8000-000000000001'
+  and registration_no is null;

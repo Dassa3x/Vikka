@@ -28,6 +28,10 @@ create table if not exists auth.users (
   email text unique,
   encrypted_password text,
   email_confirmed_at timestamptz,
+  -- A requested address change; the account email only changes once the
+  -- new address is confirmed (see src/auth.ts).
+  email_change text,
+  email_change_sent_at timestamptz,
   raw_user_meta_data jsonb not null default '{}'::jsonb,
   raw_app_meta_data jsonb not null default '{"provider":"email","providers":["email"]}'::jsonb,
   last_sign_in_at timestamptz,

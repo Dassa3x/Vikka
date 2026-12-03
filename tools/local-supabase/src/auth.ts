@@ -4,7 +4,7 @@ import { signJwt, verifyJwt } from "./jwt.ts";
 
 export type Mail = {
   to: string;
-  type: "confirmation" | "recovery";
+  type: "confirmation" | "recovery" | "email_change";
   link: string;
   token: string;
   createdAt: string;
@@ -15,6 +15,8 @@ type UserRow = {
   email: string;
   encrypted_password: string | null;
   email_confirmed_at: string | null;
+  email_change: string | null;
+  email_change_sent_at: string | null;
   raw_user_meta_data: Record<string, unknown>;
   raw_app_meta_data: Record<string, unknown>;
   last_sign_in_at: string | null;
@@ -54,6 +56,8 @@ const userJson = (user: UserRow) => ({
   role: "authenticated",
   email: user.email,
   email_confirmed_at: user.email_confirmed_at,
+  email_change: user.email_change ?? "",
+  email_change_sent_at: user.email_change_sent_at,
   phone: "",
   confirmed_at: user.email_confirmed_at,
   last_sign_in_at: user.last_sign_in_at,
@@ -79,7 +83,10 @@ const userJson = (user: UserRow) => ({
 /** GoTrue stand-in: only the email/password flows the Vikka app uses. */
 export class LocalAuth {
   private sessions = new Map<string, { userId: string; expiresAt: number }>();
-  private pendingTokens = new Map<string, { userId: string; type: "confirmation" | "recovery" }>();
+  private pendingTokens = new Map<
+    string,
+    { userId: string; type: "confirmation" | "recovery" | "email_change"; newEmail?: string }
+  >();
   private emailsSent = 0;
 
   constructor(
@@ -156,7 +163,7 @@ export class LocalAuth {
       expires_in: String(ACCESS_TOKEN_SECONDS),
       refresh_token: session.refresh_token,
       token_type: "bearer",
-      type: type === "confirmation" ? "signup" : "recovery",
+      type: type === "confirmation" ? "signup" : type,
     }).toString();
 
     this.options.mail.push({
@@ -213,7 +220,7 @@ export class LocalAuth {
     }
 
     if (method === "PUT" && path === "/user") {
-      return this.updateUser(request.headers, await json());
+      return this.updateUser(request.headers, await json(), url.searchParams.get("redirect_to"));
     }
 
     if (method === "POST" && path === "/logout") {
@@ -316,10 +323,15 @@ export class LocalAuth {
     return Response.json(this.issueSession(user));
   }
 
-  private async updateUser(headers: Headers, body: Record<string, unknown>): Promise<Response> {
+  private async updateUser(
+    headers: Headers,
+    body: Record<string, unknown>,
+    redirectParam: string | null,
+  ): Promise<Response> {
     const user = await this.requireUser(headers);
     const updates: string[] = [];
     const params: unknown[] = [];
+    let pendingEmail: string | null = null;
 
     if (typeof body.password === "string") {
       if (body.password.length < 8) {
@@ -335,11 +347,20 @@ export class LocalAuth {
 
     if (typeof body.email === "string" && body.email.trim().toLowerCase() !== user.email) {
       const email = body.email.trim().toLowerCase();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        throw new ApiError(422, { code: "validation_failed", message: "Unable to validate email address: invalid format" });
+      }
       if (await this.findByEmail(email)) {
         throw new ApiError(422, { code: "email_exists", message: "A user with this email address has already been registered" });
       }
+
+      // Like the project: the address is only requested. The account email
+      // (which the eligibility rule reads) changes when the link sent to the
+      // new address is opened.
+      pendingEmail = email;
       params.push(email);
-      updates.push(`email = $${params.length}`);
+      updates.push(`email_change = $${params.length}`);
+      updates.push("email_change_sent_at = now()");
     }
 
     if (body.data && typeof body.data === "object") {
@@ -354,7 +375,21 @@ export class LocalAuth {
       `update auth.users set ${updates.join(", ")}, updated_at = now() where id = $${params.length} returning *`,
       params,
     );
-    return Response.json(userJson(rows[0]));
+    const updated = rows[0];
+
+    if (pendingEmail) {
+      const token = randomBytes(24).toString("hex");
+      this.pendingTokens.set(token, { userId: user.id, type: "email_change", newEmail: pendingEmail });
+      this.sendMail(
+        pendingEmail,
+        "email_change",
+        token,
+        String(body.emailRedirectTo ?? body.redirect_to ?? redirectParam ?? "http://localhost/"),
+        updated,
+      );
+    }
+
+    return Response.json(userJson(updated));
   }
 
   private async recover(body: Record<string, unknown>, redirectParam: string | null): Promise<Response> {
@@ -383,7 +418,7 @@ export class LocalAuth {
       throw new ApiError(403, { error: "invalid_token", error_description: "Token has expired or is invalid" });
     }
     // A confirmation token is verified as "signup" or "email" by supabase-js;
-    // a recovery token only as "recovery".
+    // a recovery or email-change token only as its own type.
     const matches =
       pending.type === "confirmation"
         ? ["confirmation", "signup", "email"].includes(type)
@@ -402,6 +437,26 @@ export class LocalAuth {
       const { rows } = await this.query<UserRow>(
         "update auth.users set email_confirmed_at = coalesce(email_confirmed_at, now()) where id = $1 returning *",
         [user.id],
+      );
+      return Response.json(this.issueSession(rows[0]));
+    }
+
+    if (pending.type === "email_change") {
+      const newEmail = pending.newEmail ?? "";
+      const holder = await this.findByEmail(newEmail);
+      if (holder && holder.id !== user.id) {
+        throw new ApiError(422, { code: "email_exists", error_description: "A user with this email address has already been registered" });
+      }
+      const { rows } = await this.query<UserRow>(
+        `update auth.users
+            set email = $2,
+                email_change = null,
+                email_change_sent_at = null,
+                email_confirmed_at = coalesce(email_confirmed_at, now()),
+                updated_at = now()
+          where id = $1
+          returning *`,
+        [user.id, newEmail],
       );
       return Response.json(this.issueSession(rows[0]));
     }

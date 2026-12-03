@@ -35,6 +35,12 @@ Options for `npm start`:
 `--seed` prints a password for each identity. The passwords are generated on
 every start and are never written to the repository.
 
+The seeded identities follow the student-eligibility rule of migration
+`20261203091000_student_eligibility.sql`: Seller A, User B and Seller B are
+confirmed `student.cinec.edu` accounts that save a registration number through
+`public.set_my_registration_no`, and the admin is `admin@local.test`, allowed
+through the admin role.
+
 With `--data-dir` the database records which migrations it has applied, so the
 server can be stopped and started again on the same directory.
 
@@ -63,3 +69,7 @@ browser only talks to the frontend's own origin.
   here because Deno is not installed in the sandbox.
 - Email is captured in memory and returned by `startLocalSupabase`; nothing is
   sent.
+- A requested email change (`PUT /auth/v1/user` with a new address) is recorded
+  as pending and only applied when the link in the captured mail is opened,
+  like the hosted project with "Secure email change" on. Until then the account
+  keeps its old address, which is what the eligibility rule reads.

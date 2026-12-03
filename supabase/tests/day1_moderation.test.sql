@@ -5,11 +5,19 @@ begin;
 select plan(33);
 
 -- ===== Fixture (as superuser) =====
-insert into auth.users (id, email, raw_user_meta_data)
+-- The two sellers are confirmed students with a registration number, so the
+-- student-eligibility rule (20261203091000) is not the reason for a refusal.
+insert into auth.users (id, email, email_confirmed_at, raw_user_meta_data)
 values
-  ('a4000000-0000-4000-8000-00000000000a', 'mod.seller.a@local.test', '{"full_name":"Seller A"}'::jsonb),
-  ('a4000000-0000-4000-8000-00000000000b', 'mod.seller.b@local.test', '{"full_name":"Seller B"}'::jsonb),
-  ('a4000000-0000-4000-8000-00000000000c', 'mod.admin@local.test', '{"full_name":"Admin C"}'::jsonb);
+  ('a4000000-0000-4000-8000-00000000000a', 'mod.seller.a@student.cinec.edu', now(), '{"full_name":"Seller A"}'::jsonb),
+  ('a4000000-0000-4000-8000-00000000000b', 'mod.seller.b@student.cinec.edu', now(), '{"full_name":"Seller B"}'::jsonb),
+  ('a4000000-0000-4000-8000-00000000000c', 'mod.admin@local.test', now(), '{"full_name":"Admin C"}'::jsonb);
+
+update public.profiles set registration_no = 'TEST/MOD/A'
+where id = 'a4000000-0000-4000-8000-00000000000a';
+
+update public.profiles set registration_no = 'TEST/MOD/B'
+where id = 'a4000000-0000-4000-8000-00000000000b';
 
 update public.user_roles set role = 'admin'
 where user_id = 'a4000000-0000-4000-8000-00000000000c';

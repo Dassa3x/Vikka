@@ -7,11 +7,11 @@ select plan(8);
 -- ===== Fixture =====
 insert into auth.users (id, email, raw_user_meta_data)
 values
-  ('a1000000-0000-4000-8000-000000000001', 'named@local.test', '{"full_name":"Nimali Perera"}'::jsonb),
-  ('a1000000-0000-4000-8000-000000000002', 'noname@local.test', '{}'::jsonb),
-  ('a1000000-0000-4000-8000-000000000003', 'blank@local.test', '{"full_name":"   "}'::jsonb),
-  ('a1000000-0000-4000-8000-000000000004', 'long@local.test', jsonb_build_object('full_name', repeat('x', 150))),
-  ('a1000000-0000-4000-8000-000000000005', 'other@local.test', '{"full_name":"Other Student"}'::jsonb);
+  ('a1000000-0000-4000-8000-000000000001', 'named@student.cinec.edu', '{"full_name":"Nimali Perera"}'::jsonb),
+  ('a1000000-0000-4000-8000-000000000002', 'noname@student.cinec.edu', '{}'::jsonb),
+  ('a1000000-0000-4000-8000-000000000003', 'blank@student.cinec.edu', '{"full_name":"   "}'::jsonb),
+  ('a1000000-0000-4000-8000-000000000004', 'long@student.cinec.edu', jsonb_build_object('full_name', repeat('x', 150))),
+  ('a1000000-0000-4000-8000-000000000005', 'other@student.cinec.edu', '{"full_name":"Other Student"}'::jsonb);
 
 select is(
   (select full_name from public.profiles where id = 'a1000000-0000-4000-8000-000000000001'),

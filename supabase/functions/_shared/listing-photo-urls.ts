@@ -1,13 +1,22 @@
 // Shared logic for the `listing-photo-urls` Edge Function.
 //
 // The bucket `listing-review` is private. This module is the only place that
-// turns a photo path into a link, and it does so only after an approval check:
+// turns a photo path into a link, and it does so only after two checks:
 //
-//   approved listing            -> anyone (guests included)
-//   any listing of the caller   -> the seller who owns it
-//   pending listing             -> an admin (the moderation queue)
+//   1. Who may see the listing (the approval check):
+//        approved listing            -> anyone (guests included)
+//        any listing of the caller   -> the seller who owns it
+//        pending listing             -> an admin (the moderation queue)
+//      Everything else is refused by leaving the listing out of the answer.
 //
-// Everything else is refused by leaving the listing out of the answer.
+//   2. Whether the stored path really belongs to that listing. A path must be
+//      `<listing.seller_id>/<listing.id>/<file name>` for the listing the row
+//      is attached to. This repeats, independently of the database, the rule
+//      in public.is_listing_image_path (migration 20261203090000): a row that
+//      points into another user's folder or at another listing's photo, and a
+//      legacy row with a malformed path, are dropped here and never reach
+//      Storage. Nothing is deleted; the row is simply not signed.
+//
 // The service-role key is used here on the server and is never sent to a
 // client. The file has no Deno-specific code so the local test server can run
 // the exact same handler.
@@ -20,10 +29,52 @@ export const MAX_LISTING_IDS = 50;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+/** Characters that must never appear in the file name part of a photo path. */
+const FORBIDDEN_IN_FILE_NAME = new Set(["/", "\\", "?", "#", "%"]);
+
+/**
+ * The file name part of a photo path: one plain name, no folders, no
+ * traversal, no URL characters, no control characters, no surrounding
+ * whitespace, 1-255 characters. At least as strict as the database rule.
+ */
+export function isListingImageFileName(name: string): boolean {
+  if (name.length < 1 || name.length > 255) return false;
+  if (name === "." || name === "..") return false;
+  if (name !== name.trim()) return false;
+
+  for (const character of name) {
+    if (FORBIDDEN_IN_FILE_NAME.has(character)) return false;
+    const code = character.codePointAt(0) ?? 0;
+    if (code < 32 || (code >= 127 && code <= 159)) return false;
+  }
+
+  return true;
+}
+
+/**
+ * True when storagePath is exactly `<sellerId>/<listingId>/<fileName>` for the
+ * given seller and listing. The two ids are compared exactly, as the database
+ * stores them (lower-case UUID text).
+ */
+export function isListingImagePath(sellerId: string, listingId: string, storagePath: string): boolean {
+  if (typeof storagePath !== "string" || storagePath.length > 512) return false;
+
+  const parts = storagePath.split("/");
+  if (parts.length !== 3) return false;
+  if (parts[0] !== sellerId || parts[1] !== listingId) return false;
+
+  return isListingImageFileName(parts[2]);
+}
+
 export type ListingRow = { id: string; seller_id: string; status: string };
 export type ImageRow = { id: string; listing_id: string; storage_path: string; sort_order: number };
 // storage-js returns the absolute `signedUrl` next to the raw `signedURL`.
-export type SignedUrlResult = { signedUrl?: string | null; signedURL?: string; error?: string };
+export type SignedUrlResult = {
+  signedUrl?: string | null;
+  signedURL?: string;
+  path?: string;
+  error?: string;
+};
 
 export type PhotoUrlDeps = {
   /** Resolves the caller from the Authorization header. null means guest. */
@@ -175,15 +226,33 @@ export function createListingPhotoUrlsHandler(deps: PhotoUrlDeps) {
 
       if (allowedIds.length > 0) {
         const images = await deps.getImages(allowedIds);
-        if (images.length > 0) {
+        const listingById = new Map(allowed.map((listing) => [listing.id, listing]));
+
+        // Second check: the path must belong to the listing the row is
+        // attached to. Rows that fail are not signed.
+        const signable = images.filter((image) => {
+          const listing = listingById.get(image.listing_id);
+          return Boolean(listing) && isListingImagePath(listing!.seller_id, listing!.id, image.storage_path);
+        });
+
+        if (signable.length !== images.length) {
+          // Server-side only; no paths or ids are sent to the browser.
+          console.warn(
+            `[listing-photo-urls] skipped ${images.length - signable.length} photo row(s) whose path does not match the listing`,
+          );
+        }
+
+        if (signable.length > 0) {
           const signed = await deps.createSignedUrls(
-            images.map((image) => image.storage_path),
+            signable.map((image) => image.storage_path),
             PHOTO_URL_TTL_SECONDS,
           );
 
-          images.forEach((image, index) => {
+          signable.forEach((image, index) => {
             const result = signed[index];
             if (!result?.signedUrl) return;
+            // Defensive: a link is only used when it is for the path asked for.
+            if (result.path !== undefined && result.path !== image.storage_path) return;
             (photos[image.listing_id] ??= []).push({
               id: image.id,
               url: result.signedUrl,

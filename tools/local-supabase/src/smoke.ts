@@ -58,6 +58,48 @@ const admin = await signIn("Admin");
 const fileFrom = (name: string, type: string, bytes: Uint8Array<ArrayBuffer>): File =>
   new File([bytes], name, { type });
 
+/** Signs a new account up and confirms it through the link in the outbox. */
+const registerConfirmed = async (email: string, password: string, fullName: string): Promise<SupabaseClient> => {
+  const client = clientFor();
+  const { error } = await client.auth.signUp({
+    email,
+    password,
+    options: { data: { full_name: fullName } },
+  });
+  if (error) throw new Error(`sign up failed for ${email}: ${error.message}`);
+
+  const mail = [...local.mail].reverse().find((item) => item.to === email && item.type === "confirmation");
+  if (!mail) throw new Error(`no confirmation mail for ${email}`);
+
+  const { error: verifyError } = await client.auth.verifyOtp({ token_hash: mail.token, type: "signup" });
+  if (verifyError) throw new Error(`confirmation failed for ${email}: ${verifyError.message}`);
+  return client;
+};
+
+const eligibility = async (client: SupabaseClient) => {
+  const { data, error } = await client.rpc("my_marketplace_eligibility");
+  if (error) throw new Error(`eligibility failed: ${error.message}`);
+  return data as {
+    eligible: boolean;
+    student_eligible: boolean;
+    admin_exempt: boolean;
+    email: string;
+    email_confirmed: boolean;
+    student_email: boolean;
+    registration_no_set: boolean;
+  };
+};
+
+const draftListing = (client: SupabaseClient, sellerId: string) =>
+  client.from("listings").insert({
+    seller_id: sellerId,
+    title: "Eligibility test draft",
+    listing_type: "sell",
+    price: 100,
+    location: "Malabe",
+    status: "draft",
+  });
+
 const png = (size: number, rgb: [number, number, number]) => makePng(size, size, rgb);
 
 const createListing = async (
@@ -127,10 +169,11 @@ try {
     JSON.stringify(profile),
   );
 
-  const { data: regNo, error: regError } = await sellerA.rpc("set_my_registration_no", {
-    p_registration_no: "  cin/2023/0042 ",
-  });
-  record("registration number is trimmed and upper-cased", !regError && regNo === "CIN/2023/0042", String(regNo));
+  record(
+    "seeded registration number is on the profile",
+    (profile as { registration_no: string | null }).registration_no === "CIN/2023/0001",
+    JSON.stringify(profile),
+  );
 
   const { error: regAgain } = await sellerA.rpc("set_my_registration_no", {
     p_registration_no: "CIN/2023/9999",
@@ -480,6 +523,245 @@ try {
     p_request_id: (rentSent as { id: string }).id,
   });
   expectError("owner cannot cancel the requester's request", ownerCancel, "42501");
+
+  // ------------------------------------------------------ photo path rule
+  group = "Photo paths belong to their listing";
+  const sellerBId = byLabel("Seller B").id;
+
+  // A listing with room for more photos: one valid photo on the rent listing.
+  const pathUpload = await uploadPhoto(sellerA, sellerAId, rentListing, fileFrom("path.png", "image/png", png(16, [9, 9, 9])));
+  const pathRow = await addImageRow(sellerA, rentListing, pathUpload.data?.path ?? "missing", 0);
+  record("a valid photo is saved on the rent listing", !pathUpload.error && !pathRow.error, pathRow.error?.message ?? pathUpload.error?.message ?? "");
+  await admin.rpc("admin_approve_listing", { p_listing_id: rentListing });
+
+  const { error: foreignPath } = await addImageRow(
+    sellerA,
+    rentListing,
+    `${sellerBId}/${listingC}/stolen.jpg`,
+    5,
+  );
+  expectError("Seller A cannot attach a path in Seller B's folder", foreignPath, "23514");
+
+  const { error: otherListingPath } = await addImageRow(
+    sellerA,
+    rentListing,
+    `${sellerAId}/${listingA}/other.jpg`,
+    5,
+  );
+  expectError("Seller A cannot attach a path of another listing", otherListingPath, "23514");
+
+  const { error: nestedPath } = await addImageRow(sellerA, rentListing, `${sellerAId}/${rentListing}/nested/x.jpg`, 5);
+  expectError("a nested path is refused", nestedPath, "23514");
+
+  const { error: traversalPath } = await addImageRow(sellerA, rentListing, `${sellerAId}/${rentListing}/..`, 5);
+  expectError("a traversal path is refused", traversalPath, "23514");
+
+  // A legacy row that breaks the rule: left in place, never signed.
+  await local.runner.superuser(async (tx) => {
+    await tx.exec("alter table public.listing_images disable trigger listing_images_validate_path");
+    await tx.query(
+      "insert into public.listing_images (listing_id, storage_path, sort_order) values ($1, $2, 9)",
+      [rentListing, `${sellerBId}/${listingC}/legacy.jpg`],
+    );
+    await tx.exec("alter table public.listing_images enable trigger listing_images_validate_path");
+  });
+  await admin.rpc("admin_approve_listing", { p_listing_id: rentListing });
+
+  const { data: imageRows } = await sellerA.from("listing_images").select("id").eq("listing_id", rentListing);
+  record("the legacy row is kept, not deleted", (imageRows?.length ?? 0) === 2, `${imageRows?.length ?? 0} rows`);
+
+  const ownerLinks = await photoUrls(sellerA, [rentListing]);
+  record(
+    "the legacy path is not signed for the owner",
+    (ownerLinks[rentListing]?.length ?? 0) === 1,
+    `${ownerLinks[rentListing]?.length ?? 0} links`,
+  );
+
+  const legacyGuestLinks = await photoUrls(freshGuest, [rentListing]);
+  record(
+    "the legacy path is not signed for a guest either",
+    (legacyGuestLinks[rentListing]?.length ?? 0) === 1,
+    `${legacyGuestLinks[rentListing]?.length ?? 0} links`,
+  );
+
+  const { data: otherRow } = await sellerA
+    .from("listing_images")
+    .select("id")
+    .eq("storage_path", `${sellerBId}/${listingC}/legacy.jpg`)
+    .maybeSingle();
+  if (otherRow) {
+    const { error: cleanupError } = await sellerA.from("listing_images").delete().eq("id", (otherRow as { id: string }).id);
+    record("the owner can remove the legacy row", !cleanupError, cleanupError?.message ?? "");
+  } else {
+    record("the owner can remove the legacy row", false, "legacy row not found");
+  }
+
+  // ------------------------------------------------------- link batching
+  group = "Photo link request limits";
+  const fifty = Array.from({ length: 50 }, () => "00000000-0000-4000-8000-000000000000");
+  const fiftyOne = [...fifty, "00000000-0000-4000-8000-000000000001"];
+
+  const tooMany = await sellerA.functions.invoke("listing-photo-urls", { body: { listingIds: fiftyOne } });
+  expectError("the function refuses 51 listing ids", tooMany.error);
+
+  const exactly = await sellerA.functions.invoke<{ photos: Record<string, unknown> }>("listing-photo-urls", {
+    body: { listingIds: fifty },
+  });
+  record("the function accepts 50 listing ids", !exactly.error, exactly.error?.message ?? "");
+
+  const none = await sellerA.functions.invoke("listing-photo-urls", { body: { listingIds: [] } });
+  expectError("the function refuses an empty list", none.error);
+
+  // --------------------------------------------------- student eligibility
+  group = "Student eligibility";
+  const stamp = Date.now();
+  const sellerAEligibility = await eligibility(sellerA);
+  record(
+    "Seller A is eligible: confirmed student address and a number",
+    sellerAEligibility.eligible &&
+      sellerAEligibility.student_email &&
+      sellerAEligibility.registration_no_set &&
+      !sellerAEligibility.admin_exempt,
+    JSON.stringify(sellerAEligibility),
+  );
+
+  const adminEligibility = await eligibility(admin);
+  record(
+    "the admin is eligible through the admin role only",
+    adminEligibility.eligible && adminEligibility.admin_exempt && !adminEligibility.student_eligible,
+    JSON.stringify(adminEligibility),
+  );
+
+  const { error: guestEligibility } = await guest.rpc("my_marketplace_eligibility");
+  expectError("a guest cannot read an eligibility state", guestEligibility, "42501");
+
+  const noNumber = await registerConfirmed(`smoke.noreg.${stamp}@student.cinec.edu`, "smoke-password-1", "No Number");
+  const noNumberId = (await noNumber.auth.getUser()).data.user!.id;
+  const noNumberState = await eligibility(noNumber);
+  record(
+    "a student without a number is not eligible yet",
+    !noNumberState.eligible && noNumberState.student_email && !noNumberState.registration_no_set,
+    JSON.stringify(noNumberState),
+  );
+
+  const { error: noNumberDraft } = await draftListing(noNumber, noNumberId);
+  expectError("direct API: a draft is refused without a number", noNumberDraft, "42501");
+  record(
+    "the refusal carries the eligibility hint",
+    (noNumberDraft as { hint?: string } | null)?.hint === "student_eligibility",
+    JSON.stringify(noNumberDraft),
+  );
+
+  const noNumberUpload = await uploadPhoto(
+    noNumber,
+    noNumberId,
+    "00000000-0000-4000-8000-0000000000aa",
+    fileFrom("x.png", "image/png", png(8, [1, 2, 3])),
+  );
+  expectError("a photo upload is refused without a number", noNumberUpload.error);
+
+  const { error: noNumberRequest } = await noNumber.rpc("submit_request", { p_listing_id: listingA });
+  expectError("a request is refused without a number", noNumberRequest, "42501");
+
+  const { error: noNumberRespond } = await noNumber.rpc("respond_to_request", {
+    p_request_id: requestId,
+    p_decision: "accepted",
+  });
+  expectError("answering a request is refused without a number", noNumberRespond, "42501");
+
+  const { error: noNumberCancel } = await noNumber.rpc("cancel_request", { p_request_id: requestId });
+  expectError("cancelling a request is refused without a number", noNumberCancel, "42501");
+
+  const { data: savedNumber, error: savedNumberError } = await noNumber.rpc("set_my_registration_no", {
+    p_registration_no: "  smoke/noreg/001 ",
+  });
+  record(
+    "saving the number through the protected flow works",
+    !savedNumberError && savedNumber === "SMOKE/NOREG/001",
+    savedNumberError?.message ?? String(savedNumber),
+  );
+
+  const { error: noNumberDraftAfter } = await draftListing(noNumber, noNumberId);
+  record("the same account may create a draft afterwards", !noNumberDraftAfter, noNumberDraftAfter?.message ?? "");
+
+  const personal = await registerConfirmed(`smoke.personal.${stamp}@gmail.com`, "smoke-password-2", "Personal");
+  const personalId = (await personal.auth.getUser()).data.user!.id;
+  const personalState = await eligibility(personal);
+  record(
+    "a personal address is not eligible",
+    !personalState.eligible && !personalState.student_email && personalState.email_confirmed,
+    JSON.stringify(personalState),
+  );
+
+  const { error: personalNumber } = await personal.rpc("set_my_registration_no", {
+    p_registration_no: "SMOKE/PERSONAL/001",
+  });
+  expectError("a personal address cannot claim a registration number", personalNumber, "42501");
+
+  const { error: personalDraft } = await draftListing(personal, personalId);
+  expectError("a personal address cannot create a listing", personalDraft, "42501");
+
+  const { error: personalRequest } = await personal.rpc("submit_request", { p_listing_id: listingA });
+  expectError("a personal address cannot send a request", personalRequest, "42501");
+
+  const lookalike = await registerConfirmed(`smoke.lookalike.${stamp}@student.cinec.edu.lk`, "smoke-password-3", "Lookalike");
+  const lookalikeId = (await lookalike.auth.getUser()).data.user!.id;
+  const { error: lookalikeDraft } = await draftListing(lookalike, lookalikeId);
+  expectError("a lookalike domain cannot create a listing", lookalikeDraft, "42501");
+
+  // ---------------------------------------------- email change is confirmed
+  group = "Email change";
+  const personalAddress = `smoke.changed.${stamp}@gmail.com`;
+  const { data: changedUser, error: changeError } = await sellerC.auth.updateUser({ email: personalAddress });
+  record(
+    "a requested email change does not change the account yet",
+    !changeError && changedUser.user?.email === byLabel("Seller B").email,
+    changeError?.message ?? String(changedUser.user?.email),
+  );
+
+  const changeMail = [...local.mail].reverse().find((item) => item.to === personalAddress);
+  const stillEligible = await eligibility(sellerC);
+  record(
+    "the account stays eligible until the new address is confirmed",
+    Boolean(changeMail) && stillEligible.eligible,
+    JSON.stringify(stillEligible),
+  );
+
+  if (changeMail) {
+    const { error: confirmError } = await sellerC.auth.verifyOtp({
+      token_hash: changeMail.token,
+      type: "email_change",
+    });
+    record("the email change link confirms the new address", !confirmError, confirmError?.message ?? "");
+
+    const afterChange = await eligibility(sellerC);
+    record(
+      "after the change to a personal address the account is not eligible",
+      !afterChange.eligible && !afterChange.student_email && afterChange.email === personalAddress,
+      JSON.stringify(afterChange),
+    );
+
+    const { error: afterChangeDraft } = await draftListing(sellerC, sellerBId);
+    expectError("new writes are refused after the change", afterChangeDraft, "42501");
+
+    const { data: keptListings } = await sellerC.from("listings").select("id").eq("seller_id", sellerBId);
+    record("existing listings are left untouched", (keptListings?.length ?? 0) >= 1, `${keptListings?.length ?? 0} rows`);
+
+    // Change back so the account can be used again in later runs.
+    const { error: backError } = await sellerC.auth.updateUser({ email: byLabel("Seller B").email });
+    const backMail = [...local.mail].reverse().find((item) => item.to === byLabel("Seller B").email);
+    if (!backError && backMail) {
+      await sellerC.auth.verifyOtp({ token_hash: backMail.token, type: "email_change" });
+    }
+    const restored = await eligibility(sellerC);
+    record("changing back to the student address restores eligibility", restored.eligible, JSON.stringify(restored));
+  } else {
+    record("the email change link confirms the new address", false, "no email change mail");
+    record("after the change to a personal address the account is not eligible", false, "no email change mail");
+    record("new writes are refused after the change", false, "no email change mail");
+    record("existing listings are left untouched", false, "no email change mail");
+    record("changing back to the student address restores eligibility", false, "no email change mail");
+  }
 } catch (error) {
   record("smoke run completed without an unexpected exception", false, (error as Error).stack ?? String(error));
 } finally {

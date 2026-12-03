@@ -2,14 +2,22 @@ begin;
 
 -- Day 1 - Malsha + Dulakmi: who can read, create and change listings and photos.
 
-select plan(27);
+select plan(28);
 
 -- ===== Fixture (as superuser) =====
-insert into auth.users (id, email, raw_user_meta_data)
+-- The two sellers are confirmed students with a registration number, so the
+-- student-eligibility rule (20261203091000) is not the reason for a refusal.
+insert into auth.users (id, email, email_confirmed_at, raw_user_meta_data)
 values
-  ('a3000000-0000-4000-8000-00000000000a', 'seller.a@local.test', '{"full_name":"Seller A"}'::jsonb),
-  ('a3000000-0000-4000-8000-00000000000b', 'seller.b@local.test', '{"full_name":"Seller B"}'::jsonb),
-  ('a3000000-0000-4000-8000-00000000000c', 'admin.c@local.test', '{"full_name":"Admin C"}'::jsonb);
+  ('a3000000-0000-4000-8000-00000000000a', 'seller.a@student.cinec.edu', now(), '{"full_name":"Seller A"}'::jsonb),
+  ('a3000000-0000-4000-8000-00000000000b', 'seller.b@student.cinec.edu', now(), '{"full_name":"Seller B"}'::jsonb),
+  ('a3000000-0000-4000-8000-00000000000c', 'admin.c@local.test', now(), '{"full_name":"Admin C"}'::jsonb);
+
+update public.profiles set registration_no = 'TEST/ACCESS/A'
+where id = 'a3000000-0000-4000-8000-00000000000a';
+
+update public.profiles set registration_no = 'TEST/ACCESS/B'
+where id = 'a3000000-0000-4000-8000-00000000000b';
 
 update public.user_roles set role = 'admin'
 where user_id = 'a3000000-0000-4000-8000-00000000000c';
@@ -132,8 +140,16 @@ select is(
 select throws_ok(
   $sql$insert into public.listing_images (listing_id, storage_path)
        values ('b3000000-0000-4000-8000-000000000002', 'a3000000-0000-4000-8000-00000000000b/b3000000-0000-4000-8000-000000000002/x.jpg')$sql$,
+  '23514',
+  'Photo path must be sellerId/listingId/fileName for the listing it belongs to',
+  'Another student cannot attach their own path to a listing they do not own'
+);
+
+select throws_ok(
+  $sql$insert into public.listing_images (listing_id, storage_path)
+       values ('b3000000-0000-4000-8000-000000000002', 'a3000000-0000-4000-8000-00000000000a/b3000000-0000-4000-8000-000000000002/x.jpg')$sql$,
   '42501',
-  'Another student cannot add an image row to a listing they do not own'
+  'Another student cannot add an image row to a listing they do not own, even with a well-formed path'
 );
 
 select throws_ok(

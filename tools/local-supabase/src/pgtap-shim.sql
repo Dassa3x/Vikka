@@ -99,7 +99,18 @@ begin
 end;
 $$;
 
-create or replace function pgtap_local.throws_ok(sql text, errcode text, description text default '')
+-- Two forms:
+--   throws_ok(sql, errcode, description)             - code only (older Vikka tests)
+--   throws_ok(sql, errcode, message, description)    - code and message pattern
+-- The four-argument form is the one real pgTAP tests should use: there the
+-- third argument of the three-argument form is the expected message, not a
+-- description.
+create or replace function pgtap_local.throws_ok(
+  sql text,
+  errcode text,
+  message_or_description text default null,
+  description text default null
+)
 returns setof text
 language plpgsql
 as $$
@@ -107,7 +118,17 @@ declare
   n integer := pgtap_local._next();
   got_code text;
   got_message text;
+  wanted_message text;
+  wanted_description text;
 begin
+  if description is null then
+    wanted_message := null;
+    wanted_description := coalesce(message_or_description, '');
+  else
+    wanted_message := message_or_description;
+    wanted_description := description;
+  end if;
+
   begin
     execute sql;
   exception when others then
@@ -116,14 +137,18 @@ begin
   end;
 
   if got_code is null then
-    return next 'not ok ' || n || ' - ' || description || E'\n# no exception thrown';
-  elsif got_code = errcode then
-    return next 'ok ' || n || ' - ' || description || E'\n#     message: ' || got_message;
-  else
-    return next 'not ok ' || n || ' - ' || description
+    return next 'not ok ' || n || ' - ' || wanted_description || E'\n# no exception thrown';
+  elsif got_code <> errcode then
+    return next 'not ok ' || n || ' - ' || wanted_description
       || E'\n#   got errcode: ' || got_code
       || E'\n#      message: ' || got_message
       || E'\n# wanted errcode: ' || errcode;
+  elsif wanted_message is not null and got_message !~ wanted_message then
+    return next 'not ok ' || n || ' - ' || wanted_description
+      || E'\n#      message: ' || got_message
+      || E'\n# wanted message: ' || wanted_message;
+  else
+    return next 'ok ' || n || ' - ' || wanted_description || E'\n#     message: ' || got_message;
   end if;
 end;
 $$;
