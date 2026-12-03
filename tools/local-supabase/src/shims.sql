@@ -91,16 +91,30 @@ create table if not exists storage.objects (
   unique (bucket_id, name)
 );
 
+-- Same definitions as the hosted project (supabase/storage,
+-- migrations/tenant/0002-storage-schema.sql, 0036, 0060, 0061):
+-- foldername returns the folders WITHOUT the file name, filename the last
+-- element. A policy that counts the file name as a folder matches nothing on
+-- a hosted project.
 create or replace function storage.foldername(name text)
 returns text[]
 language sql
 immutable
 as $$
-  select string_to_array(name, '/');
+  select (string_to_array(name, '/'))[1 : array_length(string_to_array(name, '/'), 1) - 1];
+$$;
+
+create or replace function storage.filename(name text)
+returns text
+language sql
+immutable
+as $$
+  select (string_to_array(name, '/'))[array_length(string_to_array(name, '/'), 1)];
 $$;
 
 grant select on storage.buckets to anon, authenticated, service_role;
 grant select, insert, update, delete on storage.objects to anon, authenticated, service_role;
 grant execute on function storage.foldername(text) to anon, authenticated, service_role;
+grant execute on function storage.filename(text) to anon, authenticated, service_role;
 
 alter table storage.objects enable row level security;
