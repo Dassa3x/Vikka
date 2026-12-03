@@ -1,13 +1,37 @@
-import { createClient } from '@supabase/supabase-js';
+import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 
-const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
-const supabasePublishableKey = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
+/**
+ * Supabase client for the browser.
+ *
+ * The URL may be absolute (a hosted project) or a path such as "/sb" when the
+ * dev server proxies the API, so the preview works without the browser ever
+ * calling localhost. Only the publishable key is used here; the service-role
+ * key must never be put in a VITE_ variable.
+ */
 
-if (!supabaseUrl || !supabasePublishableKey) {
-  throw new Error('Supabase environment variables are missing.');
+const rawUrl = import.meta.env.VITE_SUPABASE_URL as string | undefined;
+const publishableKey = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY as string | undefined;
+
+function resolveUrl(value: string | undefined): string | undefined {
+  if (!value) return undefined;
+  if (value.startsWith("/")) return `${window.location.origin}${value}`;
+  return value;
 }
 
-export const supabase = createClient(
-  supabaseUrl,
-  supabasePublishableKey
-);
+export const supabaseUrl = resolveUrl(rawUrl);
+export const isSupabaseConfigured = Boolean(supabaseUrl && publishableKey);
+
+let client: SupabaseClient | null = null;
+
+/** Returns the shared client, or null when the environment is not configured. */
+export function getSupabase(): SupabaseClient | null {
+  if (!isSupabaseConfigured) return null;
+  client ??= createClient(supabaseUrl!, publishableKey!, {
+    auth: {
+      persistSession: true,
+      autoRefreshToken: true,
+      detectSessionInUrl: true,
+    },
+  });
+  return client;
+}
