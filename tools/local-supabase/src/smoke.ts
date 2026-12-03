@@ -582,6 +582,176 @@ try {
     cancelError?.message ?? JSON.stringify(cancelledRow),
   );
 
+  // ------------------------------------- request actions authorise first (P1)
+  // Regression run for the cancelled-request privacy leak: before the fix
+  // an unrelated student who "cancelled" an already-cancelled request
+  // received its full private state, including the cancellation reason.
+  group = "Request actions authorise the caller";
+
+  const { data: leakData, error: leakError } = await sellerC.rpc("cancel_request", {
+    p_request_id: rentRequestId,
+    p_reason: "peeking",
+  });
+  record(
+    "an outsider gets no private data when retrying a cancelled request",
+    Boolean(leakError) && leakError!.code === "42501" && leakData === null,
+    leakError ? `${leakError.code} ${leakError.message}` : `returned ${JSON.stringify(leakData)}`,
+  );
+
+  const { error: outsiderHandover } = await sellerC.rpc("confirm_handover", { p_request_id: rentRequestId });
+  expectError("an outsider cannot confirm the handover of a cancelled request", outsiderHandover, "42501");
+
+  const cancelledNotifications = async (): Promise<number> => {
+    const { data, error } = await sellerA.rpc("list_my_notifications");
+    if (error) throw new Error(`notifications failed: ${error.message}`);
+    return (data as Array<{ kind: string; request_id: string | null }>)
+      .filter((row) => row.request_id === rentRequestId && row.kind === "request_cancelled").length;
+  };
+
+  const beforeRetry = await cancelledNotifications();
+  const { data: retryData, error: retryError } = await userB.rpc("cancel_request", { p_request_id: rentRequestId });
+  record(
+    "the requester who cancelled again gets the current state back",
+    !retryError && (retryData as { status: string } | null)?.status === "cancelled",
+    retryError?.message ?? JSON.stringify(retryData),
+  );
+  const afterRetry = await cancelledNotifications();
+  record(
+    "the authorised retry wrote no second cancellation notification",
+    beforeRetry === 1 && afterRetry === 1,
+    `${beforeRetry} before, ${afterRetry} after`,
+  );
+
+  // ------------------------------ completed items leave the marketplace (P2)
+  // Regression run for "completed items can be transacted again": after a
+  // completed sale the listing is terminal, a second buyer is refused, a
+  // stale pending request cannot be accepted, the owner cannot republish it,
+  // and a returned rental stays reusable.
+  group = "Completed items are terminal";
+
+  const soldListing = await createListing(sellerA, {
+    seller_id: sellerAId,
+    title: "Sold camera for the smoke run",
+    description: "Camera body with a strap.",
+    category_id: categoryId,
+    listing_type: "sell",
+    price: 4000,
+    location: "CINEC Campus",
+    condition: "Good",
+  });
+  await sellerA.from("listings").update({ status: "pending" }).eq("id", soldListing);
+  const { error: soldApproveError } = await admin.rpc("admin_approve_listing", { p_listing_id: soldListing });
+  record("admin approves the item that will be sold", !soldApproveError, soldApproveError?.message ?? "");
+
+  const { data: soldB, error: soldBError } = await userB.rpc("submit_request", { p_listing_id: soldListing });
+  record("User B requests the item", !soldBError && Boolean(soldB), soldBError?.message ?? "");
+  const soldBId = (soldB as { id: string } | null)?.id ?? "";
+  const { data: soldC, error: soldCRError } = await sellerC.rpc("submit_request", {
+    p_listing_id: soldListing,
+    p_message: "I could also take it.",
+  });
+  record("Seller B's pending request waits", !soldCRError && Boolean(soldC), soldCRError?.message ?? "");
+  const soldCId = (soldC as { id: string } | null)?.id ?? "";
+
+  const { error: soldAccept } = await sellerA.rpc("respond_to_request", { p_request_id: soldBId, p_decision: "accepted" });
+  record("the owner accepts the first request", !soldAccept, soldAccept?.message ?? "");
+  const { error: soldConfirmA } = await sellerA.rpc("confirm_handover", { p_request_id: soldBId });
+  const { data: soldDone, error: soldConfirmB } = await userB.rpc("confirm_handover", { p_request_id: soldBId });
+  record(
+    "the sale is completed when both confirmed",
+    !soldConfirmA && !soldConfirmB && (soldDone as { status: string } | null)?.status === "completed",
+    soldConfirmA?.message ?? soldConfirmB?.message ?? JSON.stringify(soldDone),
+  );
+
+  const { data: soldRow } = await sellerA.from("listings").select("status").eq("id", soldListing).single();
+  record(
+    "the completed sale moved the listing to transferred",
+    (soldRow as { status: string } | null)?.status === "transferred",
+    JSON.stringify(soldRow),
+  );
+
+  const { data: secondBuyerData, error: secondBuyerError } = await userB.rpc("submit_request", { p_listing_id: soldListing });
+  record(
+    "a second request on the transferred item is refused with the reason",
+    Boolean(secondBuyerError) && /transferred/i.test(secondBuyerError!.message ?? "") && secondBuyerData === null,
+    secondBuyerError ? `${secondBuyerError.code} ${secondBuyerError.message}` : "succeeded",
+  );
+
+  const { error: staleAccept } = await sellerA.rpc("respond_to_request", { p_request_id: soldCId, p_decision: "accepted" });
+  record(
+    "the pending request cannot be accepted on the transferred listing",
+    Boolean(staleAccept) && /transferred/i.test(staleAccept!.message ?? ""),
+    staleAccept ? `${staleAccept.code} ${staleAccept.message}` : "succeeded",
+  );
+
+  const { error: republishError } = await sellerA.from("listings").update({ status: "pending" }).eq("id", soldListing);
+  record(
+    "the owner cannot send the transferred listing back for review",
+    Boolean(republishError) && /transferred/i.test(republishError!.message ?? ""),
+    republishError ? `${republishError.code} ${republishError.message}` : "succeeded",
+  );
+
+  const { data: stillRow } = await sellerA.from("listings").select("status").eq("id", soldListing).single();
+  record(
+    "the refused republish left the listing transferred",
+    (stillRow as { status: string } | null)?.status === "transferred",
+    JSON.stringify(stillRow),
+  );
+
+  const { data: guestBrowse, error: guestBrowseError } = await guest.rpc("browse_listings", { p_limit: 60 });
+  record(
+    "browse does not return the transferred item",
+    !guestBrowseError && !(guestBrowse as Array<{ id: string }>).some((row) => row.id === soldListing),
+    guestBrowseError?.message ?? "",
+  );
+
+  // A returned rental stays published and can be rented again.
+  const reusedListing = await createListing(sellerA, {
+    seller_id: sellerAId,
+    title: "Returned projector for the smoke run",
+    description: "Mini projector.",
+    category_id: categoryId,
+    listing_type: "rent",
+    price: 300,
+    price_period: "day",
+    location: "CINEC Campus",
+    condition: "Good",
+  });
+  await sellerA.from("listings").update({ status: "pending" }).eq("id", reusedListing);
+  await admin.rpc("admin_approve_listing", { p_listing_id: reusedListing });
+
+  const { data: reuseReq, error: reuseError } = await userB.rpc("submit_request", {
+    p_listing_id: reusedListing,
+    p_start_date: colomboDate(10),
+    p_end_date: colomboDate(12),
+  });
+  record("User B rents the projector", !reuseError && Boolean(reuseReq), reuseError?.message ?? "");
+  const reuseId = (reuseReq as { id: string } | null)?.id ?? "";
+  await sellerA.rpc("respond_to_request", { p_request_id: reuseId, p_decision: "accepted" });
+  await sellerA.rpc("confirm_handover", { p_request_id: reuseId });
+  await userB.rpc("confirm_handover", { p_request_id: reuseId });
+  await sellerA.rpc("confirm_return", { p_request_id: reuseId });
+  const { data: reuseDone, error: reuseReturnError } = await userB.rpc("confirm_return", { p_request_id: reuseId });
+  record(
+    "the rental is completed after the return",
+    !reuseReturnError && (reuseDone as { status: string } | null)?.status === "completed",
+    reuseReturnError?.message ?? JSON.stringify(reuseDone),
+  );
+
+  const { data: reuseRow } = await sellerA.from("listings").select("status").eq("id", reusedListing).single();
+  record(
+    "a returned rental keeps its listing published",
+    (reuseRow as { status: string } | null)?.status === "approved",
+    JSON.stringify(reuseRow),
+  );
+
+  const { error: reuseAgainError } = await sellerC.rpc("submit_request", {
+    p_listing_id: reusedListing,
+    p_start_date: colomboDate(20),
+    p_end_date: colomboDate(21),
+  });
+  record("another student can rent the returned item", !reuseAgainError, reuseAgainError?.message ?? "");
+
   // ------------------------------------------------------ photo path rule
   group = "Photo paths belong to their listing";
   const sellerBId = byLabel("Seller B").id;
