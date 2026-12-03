@@ -16,8 +16,8 @@
  */
 
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { fetchSignedPhotos, type ListingPhoto } from "./photos";
-import { fail, ok, toServiceError, type ServiceResult } from "./types";
+import { fetchSignedPhotos, type SignedPhotos } from "./photos";
+import { fail, ok, toServiceError, type PartialResult, type ServiceResult } from "./types";
 
 export const LISTING_TYPES = ["rent", "sell", "exchange", "donate"] as const;
 export type ListingType = (typeof LISTING_TYPES)[number];
@@ -513,16 +513,26 @@ export function createListingsService(client: SupabaseClient) {
   /**
    * Short-lived signed links for the seller's own listing photos. The Edge
    * Function checks the caller and only signs what the caller may see.
+   *
+   * The data is always returned: `data.photos` holds what could be signed and
+   * `data.failedListingIds` the listings whose photos need another try.
    */
-  async function fetchOwnListingPhotos(
-    listingIds: string[],
-  ): Promise<ServiceResult<Record<string, ListingPhoto[]>>> {
+  async function fetchOwnListingPhotos(listingIds: string[]): Promise<PartialResult<SignedPhotos>> {
+    const nothingLoaded: SignedPhotos = { photos: {}, failedListingIds: Array.from(new Set(listingIds)) };
     try {
       const user = await currentUser();
-      if (!user) return fail({ code: "not_authenticated", message: "Please log in to see your photos." });
+      if (!user) {
+        return {
+          data: nothingLoaded,
+          error: { code: "not_authenticated", message: "Please log in to see your photos." },
+        };
+      }
       return await fetchSignedPhotos(client, listingIds);
     } catch (error) {
-      return fail(toServiceError(error, "Your listing photos could not be loaded. Please try again."));
+      return {
+        data: nothingLoaded,
+        error: toServiceError(error, "Your listing photos could not be loaded. Please try again."),
+      };
     }
   }
 

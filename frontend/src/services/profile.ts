@@ -4,7 +4,10 @@
  * - the full name is the only profile column a student can update directly;
  * - the registration number is written once through set_my_registration_no,
  *   which trims, upper-cases and validates it on the server;
- * - the role is read from user_roles and is never writable by the client.
+ * - the role is read from user_roles and is never writable by the client;
+ * - marketplace access (confirmed student.cinec.edu email plus a saved
+ *   registration number, or the admin role) is computed by the database and
+ *   only read here through my_marketplace_eligibility.
  */
 
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -17,6 +20,24 @@ export type MyProfile = {
   fullName: string;
   registrationNo: string | null;
   role: UserRole;
+};
+
+/**
+ * The caller's marketplace access as computed by the database. `eligible` is
+ * the only field the UI acts on; the others explain why.
+ */
+export type MarketplaceEligibility = {
+  /** May create listings, upload photos, send and answer requests. */
+  eligible: boolean;
+  /** Confirmed student.cinec.edu email and a saved registration number. */
+  studentEligible: boolean;
+  /** Allowed through the admin role instead. */
+  adminExempt: boolean;
+  role: UserRole;
+  email: string;
+  emailConfirmed: boolean;
+  studentEmail: boolean;
+  registrationNoSet: boolean;
 };
 
 export const MAX_FULL_NAME = 100;
@@ -108,7 +129,52 @@ export function createProfileService(client: SupabaseClient) {
     }
   }
 
-  return { fetchMyProfile, fetchMyRole, updateFullName, setRegistrationNumber };
+  /** Reads the database's verdict; the client never recomputes eligibility. */
+  async function fetchMarketplaceEligibility(): Promise<ServiceResult<MarketplaceEligibility>> {
+    try {
+      const { data, error } = await client.rpc("my_marketplace_eligibility");
+      if (error) {
+        return fail(toServiceError(error, "Your student verification could not be checked. Please try again."));
+      }
+
+      const row = data as
+        | {
+            eligible: boolean;
+            student_eligible: boolean;
+            admin_exempt: boolean;
+            role: UserRole;
+            email: string;
+            email_confirmed: boolean;
+            student_email: boolean;
+            registration_no_set: boolean;
+          }
+        | null;
+      if (!row) {
+        return fail({ code: "not_authenticated", message: "Please log in to see your student verification." });
+      }
+
+      return ok({
+        eligible: row.eligible === true,
+        studentEligible: row.student_eligible === true,
+        adminExempt: row.admin_exempt === true,
+        role: row.role,
+        email: row.email ?? "",
+        emailConfirmed: row.email_confirmed === true,
+        studentEmail: row.student_email === true,
+        registrationNoSet: row.registration_no_set === true,
+      });
+    } catch (error) {
+      return fail(toServiceError(error, "Your student verification could not be checked. Please try again."));
+    }
+  }
+
+  return {
+    fetchMyProfile,
+    fetchMyRole,
+    fetchMarketplaceEligibility,
+    updateFullName,
+    setRegistrationNumber,
+  };
 }
 
 export type ProfileService = ReturnType<typeof createProfileService>;

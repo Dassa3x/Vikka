@@ -24,6 +24,7 @@ const rentListing: ListingSummary = {
   createdAt: new Date().toISOString(),
   rejectionReason: null,
   photos: [],
+  photosFailed: false,
 };
 
 const sellListing: ListingSummary = { ...rentListing, id: "listing-2", type: "sell", typeLabel: "Sell", price: 4500, pricePeriod: null };

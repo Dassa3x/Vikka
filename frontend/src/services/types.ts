@@ -21,6 +21,15 @@ export type ServiceError = {
 
 export type ServiceResult<T> = { data: T; error: null } | { data: null; error: ServiceError };
 
+/**
+ * A result for data that is still useful when part of it failed, for example
+ * a list of listings whose photos could not be signed. `data` is always
+ * present; `error` is non-null when something in it is missing, and the
+ * caller decides how to show both. Never use this to report a success with
+ * an error.
+ */
+export type PartialResult<T> = { data: T; error: ServiceError | null };
+
 export const ok = <T>(data: T): ServiceResult<T> => ({ data, error: null });
 
 export const fail = <T = never>(error: ServiceError): ServiceResult<T> => ({
@@ -31,6 +40,7 @@ export const fail = <T = never>(error: ServiceError): ServiceResult<T> => ({
 type RawError = {
   code?: string;
   message?: string;
+  hint?: string;
   name?: string;
   status?: number;
   context?: { status?: number };
@@ -50,6 +60,12 @@ export function toServiceError(
 
   const raw = error as RawError;
   const code = raw.code ?? "";
+
+  // public.require_marketplace_access (student eligibility) sends this hint.
+  // Its message is written for students and is safe to show.
+  if (raw.hint === "student_eligibility") {
+    return { code: "student_eligibility", message: raw.message || fallbackMessage, cause: error };
+  }
   const name = raw.name ?? "";
   const status = raw.status ?? raw.context?.status;
 

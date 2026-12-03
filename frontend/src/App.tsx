@@ -6,7 +6,8 @@ import heroCampus from "./assets/vikka-hero-campus.webp";
 import vikkaLogo from "./assets/vikka-logo.svg";
 import vikkaLogoLight from "./assets/vikka-logo-light.svg";
 import { getSupabase } from "./lib/supabase";
-import { EmptyBlock, ErrorBlock, LoadingBlock, NotConfigured } from "./components/Feedback";
+import { EmptyBlock, ErrorBlock, LoadingBlock, NotConfigured, PhotoLoadNotice } from "./components/Feedback";
+import { EligibilityNotice, eligibilityLabel } from "./components/EligibilityNotice";
 import { PhotoPicker } from "./components/PhotoPicker";
 import { AdminPendingQueue } from "./components/AdminPendingQueue";
 import { AdminAuditLog } from "./components/AdminAuditLog";
@@ -33,6 +34,7 @@ import {
 } from "./services/listings";
 import { formatPrice, type CategoryRecord, type ListingSummary } from "./services/marketplace";
 import type { ListingPhoto } from "./services/photos";
+import type { MarketplaceEligibility } from "./services/profile";
 import type { RequestRecord } from "./services/requests";
 
 // Created once. null means the backend environment variables are not set.
@@ -59,6 +61,12 @@ type RouteState = {
 };
 
 const defaultBrowse: BrowseState = { tab: "All", query: "", categoryId: null };
+
+/**
+ * The only address domain that can create an account. The database repeats
+ * this rule (public.is_student_email); this check only saves a round trip.
+ */
+const STUDENT_EMAIL_PATTERN = /^[^@\s]+@student\.cinec\.edu$/i;
 
 const PAGES: Page[] = ["home", "browse", "detail", "auth", "dashboard", "post", "admin", "info"];
 
@@ -227,7 +235,7 @@ function ListingCard({ item, onOpen }: { item: ListingSummary; onOpen: (item: Li
       <button className="card-image-link" onClick={() => onOpen(item)} aria-label={`View ${item.title}`}>
         {photo
           ? <img src={photo} alt={item.title} className="card-image" />
-          : <span className="card-image card-image-empty">No photo</span>}
+          : <span className="card-image card-image-empty">{item.photosFailed ? "Photo unavailable" : "No photo"}</span>}
       </button>
       <Badge tone={item.type}>{item.typeLabel}</Badge>
     </div>
@@ -245,6 +253,7 @@ function Home({ navigate, openBrowse, openItem }: { navigate: (p: Page, state?: 
   const [fresh, setFresh] = useState<ListingSummary[]>([]);
   const [freshLoading, setFreshLoading] = useState(true);
   const [freshError, setFreshError] = useState("");
+  const [freshPhotoError, setFreshPhotoError] = useState("");
   const [reloadKey, reload] = useReload();
   const waysRef = useRef<HTMLElement>(null);
   const [waysVisible, setWaysVisible] = useState(false);
@@ -259,8 +268,10 @@ function Home({ navigate, openBrowse, openItem }: { navigate: (p: Page, state?: 
       if (result.error) {
         setFreshError(result.error.message);
         setFresh([]);
+        setFreshPhotoError("");
       } else {
         setFresh(result.data.listings);
+        setFreshPhotoError(result.data.photoError?.message ?? "");
       }
       setFreshLoading(false);
     });
@@ -313,14 +324,14 @@ function Home({ navigate, openBrowse, openItem }: { navigate: (p: Page, state?: 
   return <main>
     <section className="hero section">
       <div className="hero-copy reveal">
-        <Badge tone="verified"><Icon name="shield" size={14} /> Built for verified CINEC students</Badge>
+        <Badge tone="verified"><Icon name="shield" size={14} /> Built for CINEC students</Badge>
         <h1>Good things deserve a <em>second story.</em></h1>
         <p>Rent, buy, exchange or share what you need—within a campus community you can trust.</p>
         <form className="hero-search" onSubmit={(e) => { e.preventDefault(); openBrowse(); }}>
           <Icon name="search" /><input aria-label="Search items" placeholder="Search cameras, calculators, books and more" /><Button type="submit">Search</Button>
         </form>
         <div className="hero-actions"><Button onClick={() => openBrowse()}>Browse items <Icon name="arrow" /></Button><Button variant="secondary" onClick={() => navigate("auth", { authMode: "register" })}>Post an item</Button></div>
-        <div className="trust-row"><span><Icon name="check" /> Campus verified</span><span><Icon name="check" /> No hidden fees</span><span><Icon name="check" /> Contact stays private</span></div>
+        <div className="trust-row"><span><Icon name="check" /> CINEC students only</span><span><Icon name="check" /> No hidden fees</span><span><Icon name="check" /> Contact stays private</span></div>
       </div>
       <div className="hero-collage reveal delay">
         <div className="collage-float collage-main-wrap">
@@ -404,7 +415,10 @@ function Home({ navigate, openBrowse, openItem }: { navigate: (p: Page, state?: 
     <section className="section">
       <div className="section-heading"><div><span className="eyebrow">Fresh on campus</span><h2>Worth a closer look</h2></div><Button variant="ghost" onClick={() => openBrowse()}>See all listings <Icon name="arrow" /></Button></div>
       {!services ? <NotConfigured /> : freshLoading ? <LoadingBlock label="Loading the latest listings…" /> : freshError ? <ErrorBlock message={freshError} onRetry={reload} /> : fresh.length === 0 ? <EmptyBlock title="No approved listings yet" message="Items appear here once an admin has approved them." action={{ label: "Browse the marketplace", onClick: () => openBrowse() }} /> :
-        <div className="listing-grid">{fresh.slice(0, 4).map((item) => <ListingCard item={item} key={item.id} onOpen={openItem} />)}</div>}
+        <>
+          {freshPhotoError && <PhotoLoadNotice message={`${freshPhotoError} Listings are shown without their photos.`} onRetry={reload} />}
+          <div className="listing-grid">{fresh.slice(0, 4).map((item) => <ListingCard item={item} key={item.id} onOpen={openItem} />)}</div>
+        </>}
     </section>
 
     <section className="trust-band">
@@ -413,8 +427,10 @@ function Home({ navigate, openBrowse, openItem }: { navigate: (p: Page, state?: 
           <Badge tone="light">Your safety matters</Badge>
           <h2>Share items.<br />Keep your details private.</h2>
           <p>
-            Students can browse freely. Only verified accounts can send
-            requests. Your phone number is shared after you accept a request.
+            Anyone can browse. Only accounts with a confirmed
+            student.cinec.edu email and a saved registration number can post
+            listings or send requests. Your phone number is shared after you
+            accept a request.
           </p>
           <Button
             variant="secondary"
@@ -431,7 +447,7 @@ function Home({ navigate, openBrowse, openItem }: { navigate: (p: Page, state?: 
             [
               "shield",
               "Student-only requests",
-              "A verified student account is required to contact an owner.",
+              "A confirmed student.cinec.edu account is required to contact an owner.",
             ],
             [
               "check",
@@ -474,6 +490,7 @@ function Browse({ openItem, state, setState, categories }: { openItem: (item: Li
   const [items, setItems] = useState<ListingSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [photoError, setPhotoError] = useState("");
   const [reloadKey, reload] = useReload();
   const [minPrice, setMinPrice] = useState("");
   const [maxPrice, setMaxPrice] = useState("");
@@ -496,8 +513,10 @@ function Browse({ openItem, state, setState, categories }: { openItem: (item: Li
         if (result.error) {
           setError(result.error.message);
           setItems([]);
+          setPhotoError("");
         } else {
           setItems(result.data.listings);
+          setPhotoError(result.data.photoError?.message ?? "");
         }
         setLoading(false);
       });
@@ -549,7 +568,10 @@ function Browse({ openItem, state, setState, categories }: { openItem: (item: Li
       </aside>
       <section className="results"><div className="results-bar"><div><strong>{loading ? "…" : shown.length} listings</strong><span> near CINEC Campus</span></div><div><Button variant="secondary" className="mobile-filter" onClick={() => setFiltersOpen(true)}>Filters</Button><select aria-label="Sort listings" value={sort} onChange={(e) => setSort(e.target.value)}><option value="newest">Newest first</option><option value="price-asc">Price: low to high</option><option value="price-desc">Price: high to low</option></select></div></div>
         {!services ? <NotConfigured /> : loading ? <LoadingBlock label="Loading listings…" /> : error ? <ErrorBlock message={error} onRetry={reload} /> : shown.length === 0 ? <EmptyBlock title="No listings found" message="Try a broader search or clear a few filters. New items are added every day." action={{ label: "Clear search", onClick: clearAll }} /> :
-          <div className="listing-grid three">{shown.map((item) => <ListingCard item={item} key={item.id} onOpen={openItem} />)}</div>}
+          <>
+            {photoError && <PhotoLoadNotice message={`${photoError} Listings are shown without their photos.`} onRetry={reload} />}
+            <div className="listing-grid three">{shown.map((item) => <ListingCard item={item} key={item.id} onOpen={openItem} />)}</div>
+          </>}
       </section>
     </div>
   </main>;
@@ -560,6 +582,8 @@ function Detail({ listingId, onRequest, goBack, navigate }: { listingId: string 
   const [item, setItem] = useState<ListingSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [photoError, setPhotoError] = useState("");
+  const [sellerConfirmed, setSellerConfirmed] = useState<boolean | null>(null);
   const [photo, setPhoto] = useState(0);
   const [reloadKey, reload] = useReload();
 
@@ -578,8 +602,12 @@ function Detail({ listingId, onRequest, goBack, navigate }: { listingId: string 
       if (result.error) {
         setError(result.error.message);
         setItem(null);
+        setPhotoError("");
+        setSellerConfirmed(null);
       } else {
-        setItem(result.data);
+        setItem(result.data.listing);
+        setPhotoError(result.data.photoError?.message ?? "");
+        setSellerConfirmed(result.data.sellerConfirmedStudent);
         setPhoto(0);
       }
       setLoading(false);
@@ -604,7 +632,9 @@ function Detail({ listingId, onRequest, goBack, navigate }: { listingId: string 
         {current ? <>
           <div className="main-photo"><img src={current.url} alt={`${item.title}, view ${photo + 1}`} /><button className="expand-btn" onClick={() => window.open(current.url, "_blank")}>View full size</button></div>
           {gallery.length > 1 && <div className="thumbs">{gallery.map((p, i) => <button className={photo === i ? "active" : ""} onClick={() => setPhoto(i)} key={p.id} aria-label={`Select view ${i + 1}`}><img src={p.url} alt="" /></button>)}</div>}
-        </> : <div className="main-photo"><span className="card-image-empty">No photos were added to this listing.</span></div>}
+        </> : item.photosFailed
+          ? <div className="main-photo"><ErrorBlock message={`${photoError || "The photos could not be loaded."} This listing is not shown as having no photos.`} onRetry={reload} /></div>
+          : <div className="main-photo"><span className="card-image-empty">No photos were added to this listing.</span></div>}
       </section>
       <section className="detail-copy">
         <div className="detail-badges"><Badge tone={item.type}>{item.typeLabel}</Badge><Badge tone="verified"><Icon name="check" size={12} /> Admin approved</Badge></div>
@@ -613,7 +643,7 @@ function Detail({ listingId, onRequest, goBack, navigate }: { listingId: string 
         <div className="description"><h2>About this item</h2><p>{item.description || "The seller did not add a description."}</p></div>
         {item.type === "rent" && <div className="availability"><Icon name="calendar" /><div><strong>Rental terms</strong><p>1 to 14 days. Dates are requested, not reserved, until the owner accepts.</p></div></div>}
         {item.guaranteeOptions.length > 0 && <div className="description"><h2>Guarantee options</h2>{item.guaranteeOptions.map((option) => <div className="safe-option" key={option}><Icon name="check" /><span>{option}</span></div>)}</div>}
-        <div className="owner-card"><span className="avatar avatar-lg"><Icon name="user" /></span><div><strong>Verified CINEC student</strong><span><Badge tone="verified"><Icon name="check" size={12} /> Approved listing</Badge></span><p>The seller’s name and contact details are shared only after they accept a request.</p></div></div>
+        <div className="owner-card"><span className="avatar avatar-lg"><Icon name="user" /></span><div><strong>{sellerConfirmed ? "Confirmed CINEC student" : "Campus member"}</strong><span><Badge tone="verified"><Icon name="check" size={12} /> Approved listing</Badge></span><p>The seller’s name and contact details are shared only after they accept a request.</p></div></div>
         <div className="privacy-note"><Icon name="shield" /><p><strong>Contact details stay private.</strong> Phone numbers are shown to both people only after the owner accepts a request.</p></div>
         <div className="detail-actions"><Button onClick={() => onRequest(item)}>{requestLabel} <Icon name="arrow" /></Button></div>
         <button className="report-link" onClick={() => navigate("info", { infoTitle: "Report this listing" })}>Report this listing</button>
@@ -779,6 +809,11 @@ function AuthFlow({
 
     if (password !== confirmPassword) {
       setError("Passwords do not match.");
+      return;
+    }
+
+    if (!STUDENT_EMAIL_PATTERN.test(email)) {
+      setError("Use your CINEC student email address (name@student.cinec.edu). Other addresses cannot join the marketplace.");
       return;
     }
 
@@ -1057,7 +1092,7 @@ function AuthFlow({
       <div className="auth-art">
         <Brand onClick={onHome} />
         <div>
-          <Badge tone="light">Verified campus community</Badge>
+          <Badge tone="light">CINEC student community</Badge>
           <h1>Start your next campus exchange.</h1>
           <p>Useful things, trusted people, and a little less waste.</p>
         </div>
@@ -1105,14 +1140,15 @@ function AuthFlow({
                   </label>
 
                   <label>
-                    Email address
+                    Student email
                     <input
                       name="email"
                       type="email"
                       required
-                      placeholder="Your email address"
+                      placeholder="name@student.cinec.edu"
                       aria-invalid={!!error}
                     />
+                    <small>Only student.cinec.edu addresses can create an account.</small>
                     {error && (
                       <small className="error-text">{error}</small>
                     )}
@@ -1151,8 +1187,8 @@ function AuthFlow({
                     I agree to the Terms and Privacy Policy.
                   </label>
 
-                  <Button type="submit" className="full">
-                    Create account <Icon name="arrow" />
+                  <Button type="submit" className="full" disabled={signupBusy}>
+                    {signupBusy ? "Creating account..." : "Create account"} <Icon name="arrow" />
                   </Button>
                 </form>
               </>
@@ -1224,6 +1260,8 @@ function Dashboard({
   accountName,
   onLogout,
   onNameSaved,
+  eligibility,
+  onEligibilityChanged,
 }: {
   section: string;
   navigate: (p: Page, state?: Partial<RouteState>) => void;
@@ -1233,6 +1271,8 @@ function Dashboard({
   accountName: string;
   onLogout: () => void;
   onNameSaved: (name: string) => void;
+  eligibility: MarketplaceEligibility | null;
+  onEligibilityChanged: () => void;
 }) {
   const services = useServices();
   const [menuOpen, setMenuOpen] = useState(false);
@@ -1275,7 +1315,7 @@ function Dashboard({
             <span className="avatar">{initials}</span>
             <div>
               <strong>{accountName || "Your account"}</strong>
-              <small>Account</small>
+              <small>{eligibilityLabel(eligibility)}</small>
             </div>
           </div>
 
@@ -1329,11 +1369,11 @@ function Dashboard({
         </div>
 
         {section === "Overview" ? (
-          <Overview setSection={onSection} />
+          <Overview setSection={onSection} eligibility={eligibility} />
         ) : section === "My Listings" ? (
           <MyListings />
         ) : section === "Account Settings" ? (
-          <AccountSettings accountName={accountName} accountEmail={accountEmail} onNameSaved={onNameSaved} />
+          <AccountSettings accountName={accountName} accountEmail={accountEmail} onNameSaved={onNameSaved} eligibility={eligibility} onEligibilityChanged={onEligibilityChanged} />
         ) : section === "Requests Sent" || section === "Requests Received" ? (
           services ? <RequestsPanel key={section} direction={section === "Requests Sent" ? "sent" : "received"} service={services.requests} /> : <NotConfigured />
         ) : (
@@ -1355,7 +1395,7 @@ function LaterRelease({ section }: { section: string }) {
   );
 }
 
-function Overview({ setSection }: { setSection: (v: string) => void }) {
+function Overview({ setSection, eligibility }: { setSection: (v: string) => void; eligibility: MarketplaceEligibility | null }) {
   const services = useServices();
   const [data, setData] = useState<{ listings: ListingRecord[]; sent: RequestRecord[]; received: RequestRecord[] } | null>(null);
   const [loading, setLoading] = useState(true);
@@ -1403,6 +1443,10 @@ function Overview({ setSection }: { setSection: (v: string) => void }) {
 
   return (
     <>
+      {eligibility && !eligibility.eligible && (
+        <EligibilityNotice eligibility={eligibility} onAction={() => setSection("Account Settings")} />
+      )}
+
       <div className="stat-grid">
         {stats.map(([title, value, note, target]) => (
           <button type="button" key={title} onClick={() => setSection(target)}>
@@ -1464,6 +1508,8 @@ function MyListings() {
   const services = useServices();
   const [rows, setRows] = useState<ListingRecord[]>([]);
   const [photos, setPhotos] = useState<Record<string, ListingPhoto[]>>({});
+  const [photosFailed, setPhotosFailed] = useState<string[]>([]);
+  const [photoError, setPhotoError] = useState("");
   const [filter, setFilter] = useState("All");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -1484,7 +1530,9 @@ function MyListings() {
       setRows(result.data.listings);
       const signed = await services.listings.fetchOwnListingPhotos(result.data.listings.map((listing) => listing.id));
       if (!active) return;
-      setPhotos(signed.data ?? {});
+      setPhotos(signed.data.photos);
+      setPhotosFailed(signed.data.failedListingIds);
+      setPhotoError(signed.error?.message ?? "");
       setLoading(false);
     });
     return () => {
@@ -1502,10 +1550,11 @@ function MyListings() {
   const toneFor = (status: ListingRecord["status"]) => status === "approved" ? "success" : status === "pending" ? "warning" : status === "rejected" ? "danger" : "neutral";
 
   return <section className="panel"><div className="panel-title"><h2>Your listings</h2><div className="tabs compact">{filters.map(item => <button className={filter === item ? "active" : ""} onClick={() => setFilter(item)} key={item}>{item}</button>)}</div></div>
+    {photoError && <PhotoLoadNotice message={`${photoError} Listings whose photos are missing are marked “Photo unavailable”.`} onRetry={reload} />}
     {visible.length === 0 ? <p className="request-filter-empty">{rows.length === 0 ? "You have not posted a listing yet." : `No listing with the status “${filter}”.`}</p> : visible.map((listing) => {
       const photo = photos[listing.id]?.[0]?.url;
       return <div className="manage-row" key={listing.id}>
-        {photo ? <img src={photo} alt="" /> : <span className="manage-thumb-empty" aria-hidden="true">No photo</span>}
+        {photo ? <img src={photo} alt="" /> : <span className="manage-thumb-empty" aria-hidden="true">{photosFailed.includes(listing.id) ? "Photo unavailable" : "No photo"}</span>}
         <div>
           <strong>{listing.title}</strong>
           <span>{formatPrice({ type: listing.listing_type, price: Number(listing.price ?? 0), pricePeriod: listing.price_period })} · {listing.location}</span>
@@ -1518,7 +1567,7 @@ function MyListings() {
   </section>;
 }
 
-function AccountSettings({ accountName, accountEmail, onNameSaved }: { accountName: string; accountEmail: string; onNameSaved: (name: string) => void }) {
+function AccountSettings({ accountName, accountEmail, onNameSaved, eligibility, onEligibilityChanged }: { accountName: string; accountEmail: string; onNameSaved: (name: string) => void; eligibility: MarketplaceEligibility | null; onEligibilityChanged: () => void }) {
   const services = useServices();
   const [name, setName] = useState(accountName);
   const [saving, setSaving] = useState(false);
@@ -1587,7 +1636,7 @@ function AccountSettings({ accountName, accountEmail, onNameSaved }: { accountNa
             maxLength={100}
           />
         </label>
-        <p><strong>Email:</strong> {accountEmail}</p>
+        <p><strong>Email:</strong> {accountEmail} {eligibility && <Badge tone={eligibility.eligible ? "verified" : "warning"}>{eligibilityLabel(eligibility)}</Badge>}</p>
         {message && <p role="status">{message}</p>}
         {error && <p className="error-text" role="alert">{error}</p>}
         <Button type="submit" disabled={saving}>
@@ -1597,7 +1646,19 @@ function AccountSettings({ accountName, accountEmail, onNameSaved }: { accountNa
 
       <section className="panel">
         {!services ? <NotConfigured /> : !profileLoaded ? <LoadingBlock label="Loading your profile…" /> :
-          <RegistrationNumberForm service={services.profile} initialValue={registrationNo} />}
+          eligibility && !eligibility.studentEmail ? (
+            <div className="form-stack">
+              <h2>Registration number</h2>
+              <p className="error-text" role="alert">This account must use a student.cinec.edu email address before a registration number can be saved.</p>
+            </div>
+          ) : eligibility && !eligibility.emailConfirmed ? (
+            <div className="form-stack">
+              <h2>Registration number</h2>
+              <p className="error-text" role="alert">Confirm your student.cinec.edu email address before a registration number can be saved.</p>
+            </div>
+          ) : (
+            <RegistrationNumberForm service={services.profile} initialValue={registrationNo} onSaved={() => onEligibilityChanged()} />
+          )}
       </section>
     </div>
   );
@@ -1616,7 +1677,7 @@ const TYPE_CARDS: Array<{ type: DbListingType; icon: string; copy: string }> = [
   { type: "donate", icon: "heart", copy: "Give it to someone who needs it" },
 ];
 
-function ListingWizard({ close }: { close: () => void }) {
+function ListingWizard({ close, eligibility, eligibilityLoading, onOpenSettings, onEligibilityChanged }: { close: () => void; eligibility: MarketplaceEligibility | null; eligibilityLoading: boolean; onOpenSettings: () => void; onEligibilityChanged: () => void }) {
   const services = useServices();
   const [step, setStep] = useState(1);
   const [type, setType] = useState<DbListingType>("rent");
@@ -1696,6 +1757,12 @@ function ListingWizard({ close }: { close: () => void }) {
   const persist = async (mode: "draft" | "submit") => {
     if (!services || busy) return;
 
+    // The database enforces the same rule; this stops the write before it starts.
+    if (eligibility && !eligibility.eligible) {
+      setFormError("Your account cannot post listings yet. Finish your student verification in Account Settings.");
+      return;
+    }
+
     const found = allErrors();
     if (hasValidationErrors(found)) {
       setErrors(found);
@@ -1715,6 +1782,7 @@ function ListingWizard({ close }: { close: () => void }) {
       setBusy(null);
       setFormError(saved.error.message);
       if (saved.error.fields) setErrors(saved.error.fields as ListingValidationErrors);
+      if (saved.error.code === "student_eligibility") onEligibilityChanged();
       return;
     }
 
@@ -1766,6 +1834,19 @@ function ListingWizard({ close }: { close: () => void }) {
   }
 
   if (!services) return <main className="wizard-page"><div className="wizard-shell"><NotConfigured /></div></main>;
+
+  if (eligibilityLoading) return <main className="wizard-page"><div className="wizard-shell"><LoadingBlock label="Checking your student verification…" /></div></main>;
+
+  if (eligibility && !eligibility.eligible) {
+    return (
+      <main className="wizard-page">
+        <div className="wizard-shell">
+          <EligibilityNotice eligibility={eligibility} title="You cannot post a listing yet" onAction={onOpenSettings} />
+          <div className="wizard-actions"><Button variant="secondary" onClick={close}>Back to dashboard</Button></div>
+        </div>
+      </main>
+    );
+  }
 
   const categoryName = categories.find((category) => String(category.id) === categoryId)?.name ?? "Not selected";
   const priceLabel = type === "donate"
@@ -1907,7 +1988,7 @@ function InfoPage({ title, goBack, navigate }: { title: string; goBack: () => vo
     "Help centre": ["Find help with listings, requests, returns, and account access.", ["Requests and contact privacy", "Listing approval and edits", "Returns, reports, and reviews"]],
     "Contact": ["Need help with this prototype?", ["Use the in-app report path for transaction issues.", "Account and listing notifications are sent in-app and by email.", "No SMS or push notifications are used."]],
     "Report this listing": ["Tell the moderation team what is wrong with this listing.", ["Misleading description", "Prohibited or unsafe item", "Duplicate, unavailable, or suspicious listing"]],
-    "Kasun’s student profile": ["A privacy-safe summary of this verified marketplace member.", ["★ 4.9 from 12 reviews", "8 completed campus exchanges", "Member since September 2025"]],
+    "Kasun’s student profile": ["A privacy-safe summary of this marketplace member.", ["★ 4.9 from 12 reviews", "8 completed campus exchanges", "Member since September 2025"]],
   };
   const [intro, bullets] = content[title] ?? ["This Vikka.lk information page is connected and ready for production content.", ["Clear campus guidance", "Privacy-first behavior", "Support for verified students"]];
   return <main className="info-page section"><button className="back-link" onClick={goBack}>← Back</button><Badge tone="verified">Vikka.lk guide</Badge><h1>{title}</h1><p className="info-lead">{intro}</p><section className="panel info-panel">{bullets.map((item) => <div key={item}><Icon name="check" /><span>{item}</span></div>)}</section>{title === "Report this listing" && <div className="form-card form-stack"><label>Reason<select><option>Select a reason</option>{bullets.map(x => <option key={x}>{x}</option>)}</select></label><label>Short description<textarea placeholder="Add helpful context for the admin team" /></label><p className="helper">Reporting is not part of this release. Contact the admin team through the help centre for now.</p></div>}<Button variant="secondary" onClick={() => navigate("home")}>Return home</Button></main>;
@@ -1980,6 +2061,11 @@ export default function App() {
   const [accountEmail, setAccountEmail] = useState("");
   const [accountName, setAccountName] = useState("");
   const [authReady, setAuthReady] = useState(false);
+  const [eligibility, setEligibility] = useState<MarketplaceEligibility | null>(null);
+  const [eligibilityLoading, setEligibilityLoading] = useState(false);
+  const [eligibilityKey, setEligibilityKey] = useState(0);
+  const [verificationPrompt, setVerificationPrompt] = useState(false);
+  const reloadEligibility = useCallback(() => setEligibilityKey((current) => current + 1), []);
 
   useEffect(() => {
     if (!supabase) {
@@ -2056,6 +2142,26 @@ export default function App() {
       active = false;
     };
   }, [services]);
+
+  // The database decides who may post and request; this only reads its verdict.
+  useEffect(() => {
+    if (!services || !accountId) {
+      setEligibility(null);
+      setEligibilityLoading(false);
+      return;
+    }
+
+    let active = true;
+    setEligibilityLoading(true);
+    void services.profile.fetchMarketplaceEligibility().then((result) => {
+      if (!active) return;
+      setEligibility(result.error ? null : result.data);
+      setEligibilityLoading(false);
+    });
+    return () => {
+      active = false;
+    };
+  }, [services, accountId, eligibilityKey]);
 
   const [loading, setLoading] = useState(true);
   const [loadingLeaving, setLoadingLeaving] = useState(false);
@@ -2169,7 +2275,17 @@ export default function App() {
 
   const openBrowse = (tab = "All", categoryId?: number | null) => { const next: BrowseState = { ...browseState, tab, categoryId: categoryId === undefined ? browseState.categoryId : categoryId }; setBrowseState(next); navigate("browse", { browse: next }); };
   const openItem = (item: ListingSummary) => navigate("detail", { listingId: item.id });
-  const requestListing = (listing: ListingSummary) => loggedIn ? setRequestTarget(listing) : setSignIn(true);
+  const requestListing = (listing: ListingSummary) => {
+    if (!loggedIn) {
+      setSignIn(true);
+      return;
+    }
+    if (eligibility && !eligibility.eligible) {
+      setVerificationPrompt(true);
+      return;
+    }
+    setRequestTarget(listing);
+  };
   let pageContent: ReactNode;
   if (page === "home") pageContent = <Home navigate={navigate} openBrowse={openBrowse} openItem={openItem} />;
   else if (page === "browse") pageContent = <Browse openItem={openItem} state={browseState} setState={setBrowseState} categories={categories} />;
@@ -2186,9 +2302,11 @@ export default function App() {
       accountName={accountName}
       onLogout={() => void handleLogout()}
       onNameSaved={(name) => setAccountName(name)}
+      eligibility={eligibility}
+      onEligibilityChanged={reloadEligibility}
     />
   );
-  else if (page === "post") pageContent = <ListingWizard close={() => navigate("dashboard", { dashboardSection: "My Listings" })} />;
+  else if (page === "post") pageContent = <ListingWizard close={() => navigate("dashboard", { dashboardSection: "My Listings" })} eligibility={eligibility} eligibilityLoading={eligibilityLoading} onOpenSettings={() => navigate("dashboard", { dashboardSection: "Account Settings" })} onEligibilityChanged={reloadEligibility} />;
   else if (page === "admin") pageContent = <Admin navigate={navigate} section={route.adminSection ?? "Listing Approval"} onSection={(adminSection) => navigate("admin", { adminSection })} currentUserId={accountId} onLogout={() => void handleLogout()} />;
   else pageContent = <InfoPage title={route.infoTitle ?? "About Vikka.lk"} goBack={() => goBack("home")} navigate={navigate} />;
   const standalone = page === "auth" || page === "dashboard" || page === "post" || page === "admin";
@@ -2198,7 +2316,8 @@ export default function App() {
     {pageContent}
     {!standalone && <Footer navigate={navigate} openBrowse={openBrowse} />}
     {feedback && <div className="global-toast" role="status"><Icon name="check" />{feedback}</div>}
-    {signIn && <Modal onClose={() => setSignIn(false)}><div className="signin-dialog"><span><Icon name="shield" size={30} /></span><h2>Sign in to continue</h2><p>Log in with your verified CINEC student account to continue.</p><Button className="full" onClick={() => { setSignIn(false); navigate("auth", { authMode: "register" }) }}>Create student account</Button><Button variant="secondary" className="full" onClick={() => { setSignIn(false); navigate("auth", { authMode: "login" }) }}>Log in</Button><small>Guests can browse listings, prices and general locations, but cannot send requests, save items or post listings.</small></div></Modal>}
+    {signIn && <Modal onClose={() => setSignIn(false)}><div className="signin-dialog"><span><Icon name="shield" size={30} /></span><h2>Sign in to continue</h2><p>Log in with your CINEC student account to continue.</p><Button className="full" onClick={() => { setSignIn(false); navigate("auth", { authMode: "register" }) }}>Create student account</Button><Button variant="secondary" className="full" onClick={() => { setSignIn(false); navigate("auth", { authMode: "login" }) }}>Log in</Button><small>Guests can browse listings, prices and general locations, but cannot send requests, save items or post listings.</small></div></Modal>}
+    {verificationPrompt && eligibility && <Modal onClose={() => setVerificationPrompt(false)}><div className="signin-dialog"><span><Icon name="shield" size={30} /></span><h2>Student verification needed</h2><p>Your account cannot send requests yet.</p><EligibilityNotice eligibility={eligibility} title="What is missing" onAction={() => { setVerificationPrompt(false); navigate("dashboard", { dashboardSection: "Account Settings" }); }} /><Button variant="secondary" className="full" onClick={() => setVerificationPrompt(false)}>Not now</Button></div></Modal>}
     {requestTarget && services && <RequestDialog listing={requestTarget} service={services.requests} onClose={() => setRequestTarget(null)} />}
   </div></ServicesProvider>;
 }

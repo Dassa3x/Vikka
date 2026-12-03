@@ -10,7 +10,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { LISTING_TYPE_LABELS, type ListingRecord, type ListingType } from "./listings";
 import { fetchSignedPhotos, type ListingPhoto } from "./photos";
-import { fail, ok, toServiceError, type ServiceResult } from "./types";
+import { fail, ok, toServiceError, type ServiceError, type ServiceResult } from "./types";
 
 export type ModerationDecision = "approved" | "rejected";
 
@@ -30,6 +30,17 @@ export type PendingListing = {
   guaranteeOptions: string[];
   createdAt: string;
   photos: ListingPhoto[];
+  /**
+   * True when the photo links could not be loaded. An empty `photos` list
+   * with `photosFailed` false means the listing was submitted without photos.
+   */
+  photosFailed: boolean;
+};
+
+export type PendingQueue = {
+  listings: PendingListing[];
+  /** Non-null when the photo links of some listings could not be loaded. */
+  photoError: ServiceError | null;
 };
 
 export type ModerationLogEntry = {
@@ -86,7 +97,7 @@ export function createModerationService(client: SupabaseClient) {
   }
 
   /** Pending listings with their photos, oldest first. Admin only. */
-  async function fetchPendingListings(): Promise<ServiceResult<PendingListing[]>> {
+  async function fetchPendingListings(): Promise<ServiceResult<PendingQueue>> {
     try {
       const access = await requireAdmin();
       if (access.error) return fail(access.error);
@@ -108,7 +119,7 @@ export function createModerationService(client: SupabaseClient) {
       }
 
       const rows = (data ?? []) as ListingRecord[];
-      if (rows.length === 0) return ok([]);
+      if (rows.length === 0) return ok({ listings: [], photoError: null });
 
       const { data: categories } = await client.from("categories").select("id, name");
       const categoryNames = new Map<number, string>();
@@ -117,10 +128,11 @@ export function createModerationService(client: SupabaseClient) {
       }
 
       const photosResult = await fetchSignedPhotos(client, rows.map((row) => row.id));
-      const photos = photosResult.data ?? {};
+      const { photos, failedListingIds } = photosResult.data;
+      const failed = new Set(failedListingIds);
 
-      return ok(
-        rows.map((row) => ({
+      return ok({
+        listings: rows.map((row) => ({
           id: row.id,
           sellerId: row.seller_id,
           title: row.title,
@@ -136,8 +148,10 @@ export function createModerationService(client: SupabaseClient) {
           guaranteeOptions: row.guarantee_options ?? [],
           createdAt: row.created_at,
           photos: photos[row.id] ?? [],
+          photosFailed: failed.has(row.id),
         })),
-      );
+        photoError: photosResult.error,
+      });
     } catch (error) {
       return fail(toServiceError(error, "The approval queue could not be loaded. Please try again."));
     }

@@ -21,11 +21,15 @@ const listing: PendingListing = {
   guaranteeOptions: ["Return in same condition"],
   createdAt: new Date().toISOString(),
   photos: [{ id: "photo-1", url: "https://photos.test/one.png", sortOrder: 0 }],
+  photosFailed: false,
 };
+
+const queue = (listings: PendingListing[], photoError: { code: string; message: string } | null = null) =>
+  ok({ listings, photoError });
 
 function makeService(overrides: Partial<ModerationService> = {}): ModerationService {
   return {
-    fetchPendingListings: vi.fn(async () => ok([listing])),
+    fetchPendingListings: vi.fn(async () => queue([listing])),
     approveListing: vi.fn(async () => ok("approved" as const)),
     rejectListing: vi.fn(async () => ok("rejected" as const)),
     fetchModerationLog: vi.fn(async () => ok([])),
@@ -110,7 +114,7 @@ describe("AdminPendingQueue", () => {
     const fetchPendingListings = vi
       .fn()
       .mockResolvedValueOnce(fail({ code: "permission_denied", message: "Only admins can open the approval queue." }))
-      .mockResolvedValueOnce(ok([listing]));
+      .mockResolvedValueOnce(queue([listing]));
     const service = makeService({ fetchPendingListings });
     render(<AdminPendingQueue service={service} currentUserId="admin-1" />);
 
@@ -118,5 +122,41 @@ describe("AdminPendingQueue", () => {
     await user.click(screen.getByRole("button", { name: "Try again" }));
 
     expect(await screen.findByText("1 pending listings")).toBeInTheDocument();
+  });
+
+  it("keeps the listings and says so when the photos could not be loaded", async () => {
+    const user = userEvent.setup();
+    const service = makeService({
+      fetchPendingListings: vi.fn(async () =>
+        queue(
+          [{ ...listing, photos: [], photosFailed: true }],
+          { code: "photo_urls_failed", message: "Photos are temporarily unavailable." },
+        ),
+      ),
+    });
+    render(<AdminPendingQueue service={service} currentUserId="admin-1" />);
+
+    expect(await screen.findByText("1 pending listings")).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent(/Photos are temporarily unavailable/);
+    expect(screen.getByText("Photo unavailable")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /Scientific calculator/ }));
+
+    // Not "submitted without photos", and no decision until the photos are seen.
+    expect(screen.queryByText("This listing was submitted without photos.")).not.toBeInTheDocument();
+    expect(screen.getAllByRole("alert").some((alert) => /cannot be reviewed yet/.test(alert.textContent ?? ""))).toBe(true);
+    expect(screen.getByRole("button", { name: "Approve listing" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Reject listing" })).toBeDisabled();
+  });
+
+  it("still reports a listing that really has no photos", async () => {
+    const user = userEvent.setup();
+    const service = makeService({
+      fetchPendingListings: vi.fn(async () => queue([{ ...listing, photos: [], photosFailed: false }])),
+    });
+    await openListing(user, service);
+
+    expect(screen.getByText("This listing was submitted without photos.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Approve listing" })).toBeEnabled();
   });
 });

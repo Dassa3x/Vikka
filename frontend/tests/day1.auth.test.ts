@@ -40,7 +40,7 @@ afterAll(async () => {
 
 describe("Day 1 auth: sign-up and email confirmation", () => {
   it("sign-up waits for the confirmation link and creates the profile and buyer role", async () => {
-    const email = `new.student.${stamp}@local.test`;
+    const email = `new.student.${stamp}@student.cinec.edu`;
     const password = "day1-password-1";
     const client = newClient();
 
@@ -76,12 +76,22 @@ describe("Day 1 auth: sign-up and email confirmation", () => {
     expect(profile.data!.role).toBe("buyer");
     expect((await services.profile.fetchMyRole()).data).toBe("buyer");
 
+    // A confirmed student address without a registration number can browse but
+    // not post or request.
+    const eligibility = await services.profile.fetchMarketplaceEligibility();
+    expect(eligibility.data).toMatchObject({
+      eligible: false,
+      studentEmail: true,
+      emailConfirmed: true,
+      registrationNoSet: false,
+    });
+
     const again = await newClient().auth.verifyOtp({ token_hash: mail.token, type: "signup" });
     expect(again.error).not.toBeNull();
   });
 
   it("sign-up returns a session when the project does not require confirmation", async () => {
-    const email = `auto.student.${stamp}@local.test`;
+    const email = `auto.student.${stamp}@student.cinec.edu`;
     const client = newClient(autoConfirmLocal);
 
     const { data, error } = await client.auth.signUp({
@@ -99,7 +109,7 @@ describe("Day 1 auth: sign-up and email confirmation", () => {
   });
 
   it("refuses a short password and a second sign-up for the same address", async () => {
-    const email = `weak.${stamp}@local.test`;
+    const email = `weak.${stamp}@student.cinec.edu`;
     const short = await newClient().auth.signUp({ email, password: "short" });
     expect(short.error?.message).toMatch(/at least 8 characters/i);
 

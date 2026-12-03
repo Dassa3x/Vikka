@@ -39,6 +39,51 @@ const idOf = (label: string) => identities.find((item) => item.label === label)!
 const pngFile = (name: string, rgb: [number, number, number]) =>
   new File([makePng(48, 48, rgb)], name, { type: "image/png" });
 
+/** A new confirmed account, signed in, with its own services. */
+const freshAccount = async (label: string, domain = "student.cinec.edu") => {
+  const email = `${label}.${Date.now()}@${domain}`;
+  const password = "day1-fresh-password";
+  const user = await local.auth.createConfirmedUser(email, password, { full_name: `Fresh ${label}` });
+  const client = newClient();
+  const { error } = await client.auth.signInWithPassword({ email, password });
+  if (error) throw new Error(`${label}: ${error.message}`);
+  return { id: user.id, email, client, services: createServices(client) };
+};
+
+/**
+ * A guest client that records the listing ids of every photo-link request.
+ * With `failBatchSize`, a request for exactly that many ids gets a 503, like
+ * an Edge Function that is briefly unavailable.
+ */
+const guestRecordingPhotoRequests = (failBatchSize?: number) => {
+  const sizes: number[] = [];
+  const recordingFetch: typeof fetch = async (input, init) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    if (url.includes("/functions/v1/listing-photo-urls")) {
+      const body = JSON.parse(String(init?.body ?? "{}")) as { listingIds?: string[] };
+      const size = body.listingIds?.length ?? 0;
+      sizes.push(size);
+      if (failBatchSize !== undefined && size === failBatchSize) {
+        return new Response(JSON.stringify({ message: "function unavailable" }), {
+          status: 503,
+          headers: { "content-type": "application/json" },
+        });
+      }
+    }
+    return fetch(input as RequestInfo, init);
+  };
+
+  return {
+    sizes,
+    services: createServices(
+      createClient(local.url, local.keys.publishable, {
+        auth: { persistSession: false, autoRefreshToken: false },
+        global: { fetch: recordingFetch },
+      }),
+    ),
+  };
+};
+
 const colomboDate = (offset: number) =>
   new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Colombo" }).format(
     new Date(Date.now() + offset * 86_400_000),
@@ -123,7 +168,8 @@ describe("Day 1: seller saves an item with photos, admin approves, guest sees it
 
     const photos = await sellerA.listings.fetchOwnListingPhotos([listingA]);
     expect(photos.error).toBeNull();
-    expect(photos.data![listingA]).toHaveLength(2);
+    expect(photos.data.photos[listingA]).toHaveLength(2);
+    expect(photos.data.failedListingIds).toEqual([]);
   });
 
   it("rejects a fourth photo, an oversized photo, a wrong format and a renamed file", async () => {
@@ -196,7 +242,8 @@ describe("Day 1: seller saves an item with photos, admin approves, guest sees it
     expect(detail.error?.code).toBe("not_found");
 
     const photos = await userB.listings.fetchOwnListingPhotos([listingA]);
-    expect(photos.data).toEqual({});
+    expect(photos.data.photos).toEqual({});
+    expect(photos.data.failedListingIds).toEqual([]);
 
     const guestPhotos = await guest.listings.fetchOwnListingPhotos([listingA]);
     expect(guestPhotos.error?.code).toBe("not_authenticated");
@@ -231,8 +278,10 @@ describe("Day 1: seller saves an item with photos, admin approves, guest sees it
   it("admin approves; a new guest session sees the listing and can load the photos", async () => {
     const queue = await admin.moderation.fetchPendingListings();
     expect(queue.error).toBeNull();
-    expect(queue.data!.map((item) => item.id)).toContain(listingA);
-    expect(queue.data!.find((item) => item.id === listingA)!.photos).toHaveLength(2);
+    expect(queue.data!.photoError).toBeNull();
+    expect(queue.data!.listings.map((item) => item.id)).toContain(listingA);
+    expect(queue.data!.listings.find((item) => item.id === listingA)!.photos).toHaveLength(2);
+    expect(queue.data!.listings.every((item) => item.photosFailed === false)).toBe(true);
 
     const approved = await admin.moderation.approveListing(listingA);
     expect(approved.error).toBeNull();
@@ -244,11 +293,18 @@ describe("Day 1: seller saves an item with photos, admin approves, guest sees it
 
     const detail = await freshGuest.marketplace.fetchListingById(listingA);
     expect(detail.error).toBeNull();
-    expect(detail.data!.title).toBe(sellDraft.title);
-    expect(detail.data!.categoryName).toBe("Electronics & Accessories");
-    expect(detail.data!.photos).toHaveLength(2);
+    expect(detail.data!.photoError).toBeNull();
+    expect(detail.data!.listing.title).toBe(sellDraft.title);
+    expect(detail.data!.listing.categoryName).toBe("Electronics & Accessories");
+    expect(detail.data!.listing.photos).toHaveLength(2);
+    expect(detail.data!.listing.photosFailed).toBe(false);
+    expect(detail.data!.sellerConfirmedStudent).toBe(true);
 
-    const response = await fetch(detail.data!.photos[0].url);
+    // Only approved listings get an answer, and only about their own seller.
+    const sellers = await freshGuest.marketplace.fetchConfirmedStudentSellers([listingA, listingC]);
+    expect(sellers.data).toEqual({ [listingA]: true });
+
+    const response = await fetch(detail.data!.listing.photos[0].url);
     const bytes = new Uint8Array(await response.arrayBuffer());
     expect(response.ok).toBe(true);
     expect(Array.from(bytes.slice(0, 4))).toEqual([0x89, 0x50, 0x4e, 0x47]);
@@ -383,18 +439,195 @@ describe("Day 1: seller saves an item with photos, admin approves, guest sees it
   });
 
   it("registration number is stored once, normalised, and never exposed to others", async () => {
-    const stored = await sellerA.profile.setRegistrationNumber("  cin/2023/0042 ");
-    expect(stored.error).toBeNull();
-    expect(stored.data).toBe("CIN/2023/0042");
+    // Seller A's number was saved by the seed and cannot be changed.
+    const seeded = await sellerA.profile.fetchMyProfile();
+    expect(seeded.data!.registrationNo).toBe("CIN/2023/0001");
+    expect(seeded.data!.fullName).toBe("Seller A");
 
     const again = await sellerA.profile.setRegistrationNumber("CIN/2023/9999");
     expect(again.error?.code).toBe("permission_denied");
 
-    const profile = await sellerA.profile.fetchMyProfile();
-    expect(profile.data!.registrationNo).toBe("CIN/2023/0042");
-    expect(profile.data!.fullName).toBe("Seller A");
+    const fresh = await freshAccount("number");
+    const stored = await fresh.services.profile.setRegistrationNumber("  cin/2023/0042 ");
+    expect(stored.error).toBeNull();
+    expect(stored.data).toBe("CIN/2023/0042");
 
-    const other = await (await signIn("User B")).from("profiles").select("id").eq("id", idOf("Seller A"));
+    const changed = await fresh.services.profile.setRegistrationNumber("CIN/2023/9999");
+    expect(changed.error?.code).toBe("permission_denied");
+
+    const profile = await fresh.services.profile.fetchMyProfile();
+    expect(profile.data!.registrationNo).toBe("CIN/2023/0042");
+    expect(profile.data!.fullName).toBe("Fresh number");
+
+    const other = await (await signIn("User B")).from("profiles").select("id").eq("id", fresh.id);
     expect(other.data).toEqual([]);
+  });
+});
+
+describe("Day 1: only confirmed students with a registration number may act", () => {
+  it("reads the database verdict for a seeded student and for the admin", async () => {
+    const student = await sellerA.profile.fetchMarketplaceEligibility();
+    expect(student.error).toBeNull();
+    expect(student.data).toEqual({
+      eligible: true,
+      studentEligible: true,
+      adminExempt: false,
+      role: "buyer",
+      email: identities.find((item) => item.label === "Seller A")!.email,
+      emailConfirmed: true,
+      studentEmail: true,
+      registrationNoSet: true,
+    });
+
+    const staff = await admin.profile.fetchMarketplaceEligibility();
+    expect(staff.data).toMatchObject({ eligible: true, studentEligible: false, adminExempt: true, role: "admin" });
+
+    const anonymous = await guest.profile.fetchMarketplaceEligibility();
+    expect(anonymous.error?.code).toBe("permission_denied");
+  });
+
+  it("refuses every write for a confirmed student without a registration number", async () => {
+    const fresh = await freshAccount("no-number");
+
+    const state = await fresh.services.profile.fetchMarketplaceEligibility();
+    expect(state.data).toMatchObject({
+      eligible: false,
+      studentEligible: false,
+      studentEmail: true,
+      emailConfirmed: true,
+      registrationNoSet: false,
+    });
+
+    const draft = await fresh.services.listings.createDraftListing(sellDraft);
+    expect(draft.error?.code).toBe("student_eligibility");
+    expect(draft.error?.message).toMatch(/confirmed student\.cinec\.edu email and a saved registration number/);
+
+    const upload = await fresh.client.storage
+      .from("listing-review")
+      .upload(`${fresh.id}/${crypto.randomUUID()}/front.png`, pngFile("front.png", [1, 2, 3]), {
+        contentType: "image/png",
+      });
+    expect(upload.error).not.toBeNull();
+
+    const sent = await fresh.services.requests.submitRequest(listingA, { message: "Can I collect it?" });
+    expect(sent.error?.code).toBe("permission_denied");
+    expect(sent.error?.message).toMatch(/registration number/);
+
+    // Saving the number through the protected flow opens the same account.
+    const saved = await fresh.services.profile.setRegistrationNumber("cin/2024/0007");
+    expect(saved.data).toBe("CIN/2024/0007");
+
+    const after = await fresh.services.profile.fetchMarketplaceEligibility();
+    expect(after.data!.eligible).toBe(true);
+
+    const allowed = await fresh.services.listings.createDraftListing(sellDraft);
+    expect(allowed.error).toBeNull();
+  });
+
+  it("refuses a personal email address, including the registration number", async () => {
+    const fresh = await freshAccount("personal", "gmail.com");
+
+    const state = await fresh.services.profile.fetchMarketplaceEligibility();
+    expect(state.data).toMatchObject({ eligible: false, studentEmail: false, emailConfirmed: true });
+
+    const number = await fresh.services.profile.setRegistrationNumber("CIN/2024/0008");
+    expect(number.error?.code).toBe("permission_denied");
+    expect(number.error?.message).toMatch(/Confirm a student\.cinec\.edu email address/);
+
+    const draft = await fresh.services.listings.createDraftListing(sellDraft);
+    expect(draft.error?.code).toBe("student_eligibility");
+
+    const sent = await fresh.services.requests.submitRequest(listingA, { message: "Hello" });
+    expect(sent.error?.code).toBe("permission_denied");
+  });
+
+  it("refuses a lookalike domain", async () => {
+    const fresh = await freshAccount("lookalike", "student.cinec.edu.lk");
+
+    const state = await fresh.services.profile.fetchMarketplaceEligibility();
+    expect(state.data).toMatchObject({ eligible: false, studentEmail: false });
+
+    const draft = await fresh.services.listings.createDraftListing(sellDraft);
+    expect(draft.error?.code).toBe("student_eligibility");
+  });
+});
+
+describe("Day 1: photo links", () => {
+  it("never signs a photo row whose path does not belong to the listing", async () => {
+    const foreign = `${idOf("Seller B")}/${listingC}/foreign.jpg`;
+
+    await local.runner.superuser(async (tx) => {
+      await tx.exec("alter table public.listing_images disable trigger listing_images_validate_path");
+      await tx.query(
+        "insert into public.listing_images (listing_id, storage_path, sort_order) values ($1, $2, 9)",
+        [listingA, foreign],
+      );
+      await tx.exec("alter table public.listing_images enable trigger listing_images_validate_path");
+    });
+
+    // Adding or removing an image can move the listing back to review; make
+    // it approved again so the listing is visible to a guest.
+    const ensureApproved = async () => {
+      const { data: row } = await adminClient.from("listings").select("status").eq("id", listingA).single();
+      if ((row as { status: string }).status !== "approved") {
+        expect((await admin.moderation.approveListing(listingA)).error).toBeNull();
+      }
+    };
+    await ensureApproved();
+
+    const detail = await guest.marketplace.fetchListingById(listingA);
+    expect(detail.data!.listing.photos).toHaveLength(2);
+
+    const own = await sellerA.listings.fetchOwnListingPhotos([listingA]);
+    expect(own.data.photos[listingA]).toHaveLength(2);
+
+    // The row itself is kept, and its owner can still remove it.
+    const { data: rows } = await sellerAClient.from("listing_images").select("id").eq("storage_path", foreign);
+    expect(rows).toHaveLength(1);
+    const removed = await sellerAClient.from("listing_images").delete().eq("id", (rows![0] as { id: string }).id);
+    expect(removed.error).toBeNull();
+    await ensureApproved();
+  });
+
+  it("asks for links in batches of at most 50 ids and merges the answers", async () => {
+    for (let index = 0; index < 60; index += 1) {
+      const created = await sellerA.listings.createDraftListing({ ...sellDraft, title: `Batch listing ${index}` });
+      expect(created.error).toBeNull();
+      expect((await sellerA.listings.submitListingForReview(created.data!.id)).error).toBeNull();
+      expect((await admin.moderation.approveListing(created.data!.id)).error).toBeNull();
+    }
+
+    const { sizes, services } = guestRecordingPhotoRequests();
+    const result = await services.marketplace.fetchApprovedListings();
+
+    expect(result.error).toBeNull();
+    expect(result.data!.listings).toHaveLength(60);
+    expect(sizes).toEqual([50, 10]);
+    expect(result.data!.photoError).toBeNull();
+    expect(result.data!.listings.some((item) => item.photosFailed)).toBe(false);
+
+    // The same listing is never requested twice: 60 listings, 60 ids.
+    expect(sizes.reduce((total, size) => total + size, 0)).toBe(60);
+  });
+
+  it("reports a failed batch without hiding the listings", async () => {
+    const { sizes, services } = guestRecordingPhotoRequests(50);
+    const result = await services.marketplace.fetchApprovedListings();
+
+    expect(sizes).toEqual([50, 10]);
+    expect(result.error).toBeNull();
+    expect(result.data!.listings).toHaveLength(60);
+    expect(result.data!.photoError?.message).toBe("Some photos could not be loaded.");
+    expect(result.data!.listings.filter((item) => item.photosFailed)).toHaveLength(50);
+    expect(result.data!.listings.filter((item) => !item.photosFailed)).toHaveLength(10);
+
+    // The only batch failed: the listing is still returned and marked.
+    const single = guestRecordingPhotoRequests(1);
+    const failed = await single.services.marketplace.fetchListingById(listingA);
+    expect(failed.error).toBeNull();
+    expect(failed.data!.listing.title).toBe(sellDraft.title);
+    expect(failed.data!.listing.photos).toEqual([]);
+    expect(failed.data!.listing.photosFailed).toBe(true);
+    expect(failed.data!.photoError?.message).toBe("Photos are temporarily unavailable.");
   });
 });

@@ -25,10 +25,14 @@ const API = process.env.E2E_API_URL || `${BASE}/sb`;
 const KEY = process.env.E2E_PUBLISHABLE_KEY || "local-publishable-key";
 const SHOTS = process.env.E2E_SCREENSHOT_DIR || "docs/day1/screenshots";
 
+const SELLER_A = "seller.a@student.cinec.edu";
+const USER_B = "user.b@student.cinec.edu";
+const ADMIN = "admin@local.test";
+
 const PASSWORDS = {
-  "seller.a@local.test": process.env.E2E_SELLER_A_PASSWORD,
-  "user.b@local.test": process.env.E2E_USER_B_PASSWORD,
-  "admin@local.test": process.env.E2E_ADMIN_PASSWORD,
+  [SELLER_A]: process.env.E2E_SELLER_A_PASSWORD,
+  [USER_B]: process.env.E2E_USER_B_PASSWORD,
+  [ADMIN]: process.env.E2E_ADMIN_PASSWORD,
 };
 
 for (const [email, password] of Object.entries(PASSWORDS)) {
@@ -86,6 +90,9 @@ const check = (name, pass, detail = "") => {
 
 const pageErrors = [];
 const serverErrors = [];
+/** True while the run itself makes the photo function answer 503 on purpose. */
+let photoFailuresExpected = false;
+const PHOTO_ENDPOINT = "**/functions/v1/listing-photo-urls";
 
 const watch = (page) => {
   // A local run must never sit and wait: fail fast instead.
@@ -93,7 +100,8 @@ const watch = (page) => {
   page.setDefaultNavigationTimeout(20_000);
   page.on("pageerror", (error) => pageErrors.push(error.message));
   page.on("response", (response) => {
-    if (response.status() >= 500) serverErrors.push(`${response.status()} ${response.url()}`);
+    const expected = photoFailuresExpected && response.url().includes("/functions/v1/listing-photo-urls");
+    if (response.status() >= 500 && !expected) serverErrors.push(`${response.status()} ${response.url()}`);
   });
 };
 
@@ -198,8 +206,12 @@ try {
   watch(page);
   current = page;
 
-  await login(page, "seller.a@local.test");
+  await login(page, SELLER_A);
   check("seller A logs in", (await page.locator(".portal-top h1").innerText()) === "Overview");
+  check(
+    "seller A is shown as a verified student",
+    (await page.locator(".portal-profile small").innerText()) === "Verified student",
+  );
 
   // ---- first listing, with the wizard validation checks
   await page.getByRole("button", { name: "Post an item" }).click();
@@ -304,7 +316,7 @@ try {
   await logout(page);
 
   // ---------------------------------------------------------------- admin
-  await login(page, "admin@local.test");
+  await login(page, ADMIN);
   await page.getByRole("button", { name: "Back to marketplace" }).click();
   await page.getByRole("button", { name: "Admin portal" }).click();
   await page.waitForSelector(".approval-row", { timeout: 20_000 });
@@ -383,6 +395,29 @@ try {
   check("guest browse shows the approved listing", (await guestPage.locator(".results .listing-card", { hasText: TITLE }).count()) === 1);
   await shot(guestPage, "02-browse-guest");
 
+  // A failed photo request is reported as such, never as "no photos".
+  const failPhotos = (route) =>
+    route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ message: "unavailable" }) });
+  photoFailuresExpected = true;
+  await guestPage.route(PHOTO_ENDPOINT, failPhotos);
+  await guestPage.reload();
+  await guestPage.waitForSelector(".results .listing-card");
+  const failedBrowse = await guestPage.locator(".results").innerText();
+  check(
+    "a failed photo request shows a retry, not “No photo”",
+    failedBrowse.includes("Photos are temporarily unavailable") &&
+      failedBrowse.includes("Photo unavailable") &&
+      !failedBrowse.includes("No photo") &&
+      (await guestPage.locator(".results .listing-card", { hasText: TITLE }).count()) === 1,
+    failedBrowse.slice(0, 400),
+  );
+
+  await guestPage.unroute(PHOTO_ENDPOINT, failPhotos);
+  photoFailuresExpected = false;
+  await guestPage.locator(".photo-load-notice button", { hasText: "Try again" }).click();
+  await guestPage.waitForSelector(`.results .listing-card img[alt="${TITLE}"]`, { timeout: 15_000 });
+  check("Try again loads the photos", await imagesLoaded(guestPage, ".results .listing-card img"));
+
   await guestPage.locator(".results .listing-card", { hasText: TITLE }).getByRole("button", { name: `View ${TITLE}` }).click();
   await guestPage.waitForSelector(".detail-copy h1");
   check(
@@ -391,7 +426,29 @@ try {
       (await guestPage.locator(".detail-price").innerText()) === "Rs. 2,500" &&
       (await imagesLoaded(guestPage, ".main-photo img")),
   );
+  check(
+    "guest detail describes the seller as a confirmed student",
+    (await guestPage.locator(".owner-card strong").innerText()) === "Confirmed CINEC student",
+  );
   await shot(guestPage, "03-detail-guest");
+
+  photoFailuresExpected = true;
+  await guestPage.route(PHOTO_ENDPOINT, failPhotos);
+  await guestPage.reload();
+  await guestPage.waitForSelector(".detail-copy h1");
+  const failedDetail = await guestPage.locator(".gallery").innerText();
+  check(
+    "a failed photo request on the detail page does not claim there are no photos",
+    failedDetail.includes("Photos are temporarily unavailable") &&
+      !failedDetail.includes("No photos were added") &&
+      (await guestPage.locator(".detail-copy h1").innerText()) === TITLE,
+    failedDetail.slice(0, 400),
+  );
+  await guestPage.unroute(PHOTO_ENDPOINT, failPhotos);
+  photoFailuresExpected = false;
+  await guestPage.locator(".gallery button", { hasText: "Try again" }).click();
+  await guestPage.waitForSelector(".main-photo img", { timeout: 15_000 });
+  check("detail Try again loads the photos", await imagesLoaded(guestPage, ".main-photo img"));
 
   await guestPage.reload();
   await guestPage.waitForSelector(".detail-copy h1");
@@ -408,16 +465,26 @@ try {
   const signupContext = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   const signupPage = await signupContext.newPage();
   watch(signupPage);
-  const signupEmail = `e2e.student.${STAMP}@local.test`;
+  const signupEmail = `e2e.student.${STAMP}@student.cinec.edu`;
   const signupPassword = `E2e-${STAMP}-pass`;
   await ready(signupPage);
   await signupPage.getByRole("button", { name: "Log in", exact: true }).click();
   await signupPage.getByRole("button", { name: "Create an account" }).click();
   await signupPage.getByLabel("Full name").fill("E2E Student");
-  await signupPage.getByLabel("Email address").fill(signupEmail);
   await signupPage.getByLabel("Password", { exact: true }).fill(signupPassword);
   await signupPage.getByLabel("Confirm password").fill(signupPassword);
   await signupPage.getByRole("checkbox").check();
+
+  // A personal address is refused before any account is created.
+  await signupPage.getByLabel("Student email").fill(`e2e.personal.${STAMP}@gmail.com`);
+  await signupPage.getByRole("button", { name: "Create account" }).click();
+  check(
+    "a personal email address cannot create an account",
+    (await signupPage.getByText("Use your CINEC student email address (name@student.cinec.edu).").isVisible()) &&
+      (await signupPage.locator(".portal").count()) === 0,
+  );
+
+  await signupPage.getByLabel("Student email").fill(signupEmail);
   await signupPage.getByRole("button", { name: "Create account" }).click();
   await signupPage.waitForSelector(".portal", { timeout: 20_000 });
   check(
@@ -425,6 +492,35 @@ try {
     (await signupPage.locator(".portal-top h1").innerText()) === "Overview" &&
       (await signupPage.locator(".portal-profile strong").innerText()) === "E2E Student",
   );
+
+  // The account exists but cannot act until the registration number is saved.
+  check(
+    "the new account is not shown as verified",
+    (await signupPage.locator(".portal-profile small").innerText()) === "Verification incomplete",
+  );
+  await signupPage.getByRole("button", { name: "Post an item" }).click();
+  await signupPage.waitForSelector(".eligibility-notice");
+  check(
+    "a student without a registration number cannot post a listing",
+    (await signupPage.getByText("You cannot post a listing yet").isVisible()) &&
+      (await signupPage.locator(".type-grid").count()) === 0,
+  );
+
+  await signupPage.getByRole("button", { name: "Open account settings" }).click();
+  await signupPage.getByLabel("CINEC registration number").fill(`e2e/${STAMP}`);
+  await signupPage.getByRole("button", { name: "Save registration number" }).click();
+  await signupPage.getByText(`E2E/${STAMP}`, { exact: true }).waitFor({ timeout: 15_000 });
+  await signupPage.waitForFunction(
+    () => document.querySelector(".portal-profile small")?.textContent === "Verified student",
+    undefined,
+    { timeout: 15_000 },
+  );
+  check("saving the registration number verifies the account", true);
+
+  await signupPage.getByRole("button", { name: "Post an item" }).click();
+  await signupPage.waitForSelector(".type-grid");
+  check("after verification the listing wizard opens", true);
+
   await logout(signupPage);
   await login(signupPage, signupEmail, signupPassword);
   check("the new account can log in again", (await signupPage.locator(".portal-top h1").innerText()) === "Overview");
@@ -465,7 +561,7 @@ try {
   await mobileContext.close();
 
   // --------------------------------------------------------------- user B
-  await login(page, "user.b@local.test");
+  await login(page, USER_B);
   await page.getByRole("button", { name: "Back to marketplace" }).click();
   await page.getByRole("button", { name: "See all listings" }).click();
   await page.locator(".results .listing-card", { hasText: TITLE }).getByRole("button", { name: `View ${TITLE}` }).click();
@@ -483,7 +579,7 @@ try {
   await logout(page);
 
   // ------------------------------------------------- seller A responds
-  await login(page, "seller.a@local.test");
+  await login(page, SELLER_A);
   await page.getByRole("button", { name: "Requests Received" }).click();
   await page.waitForSelector(".request-card");
   await page.locator(".request-card", { hasText: TITLE }).getByRole("button", { name: "Accept" }).click();

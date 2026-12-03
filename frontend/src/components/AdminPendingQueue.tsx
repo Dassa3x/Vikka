@@ -15,7 +15,7 @@ import {
   type ModerationService,
   type PendingListing,
 } from "../services/moderation";
-import { ErrorBlock, LoadingBlock } from "./Feedback";
+import { ErrorBlock, LoadingBlock, PhotoLoadNotice } from "./Feedback";
 
 function relativeTime(iso: string): string {
   const minutes = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60_000));
@@ -51,6 +51,7 @@ export function AdminPendingQueue({
   const [items, setItems] = useState<PendingListing[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
+  const [photoError, setPhotoError] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [reason, setReason] = useState("");
   const [actionError, setActionError] = useState("");
@@ -64,8 +65,10 @@ export function AdminPendingQueue({
     if (result.error) {
       setLoadError(result.error.message);
       setItems([]);
+      setPhotoError("");
     } else {
-      setItems(result.data);
+      setItems(result.data.listings);
+      setPhotoError(result.data.photoError?.message ?? "");
     }
     setLoading(false);
   }, [service]);
@@ -131,6 +134,11 @@ export function AdminPendingQueue({
                 <img key={photo.id} src={photo.url} alt={`Submitted photo of ${selected.title}`} />
               ))}
             </div>
+          ) : selected.photosFailed ? (
+            <ErrorBlock
+              message={`${photoError || "The photos could not be loaded."} This listing is not shown as submitted without photos.`}
+              onRetry={() => void load()}
+            />
           ) : (
             <p className="error-text">This listing was submitted without photos.</p>
           )}
@@ -176,6 +184,12 @@ export function AdminPendingQueue({
               </p>
             )}
 
+            {selected.photosFailed && (
+              <p className="error-text" role="alert">
+                The photos could not be loaded, so this listing cannot be reviewed yet. Load them first.
+              </p>
+            )}
+
             <label>
               Reason (required to reject)
               <textarea
@@ -197,7 +211,7 @@ export function AdminPendingQueue({
               type="button"
               className="btn btn-primary full"
               onClick={() => void decide("approved")}
-              disabled={isOwnListing || busy !== null}
+              disabled={isOwnListing || busy !== null || selected.photosFailed}
             >
               {busy === "approved" ? "Approving…" : "Approve listing"}
             </button>
@@ -205,7 +219,7 @@ export function AdminPendingQueue({
               type="button"
               className="btn btn-danger full"
               onClick={() => void decide("rejected")}
-              disabled={isOwnListing || busy !== null || reason.trim().length === 0}
+              disabled={isOwnListing || busy !== null || selected.photosFailed || reason.trim().length === 0}
             >
               {busy === "rejected" ? "Rejecting…" : "Reject listing"}
             </button>
@@ -230,6 +244,13 @@ export function AdminPendingQueue({
         </div>
       )}
 
+      {photoError && (
+        <PhotoLoadNotice
+          message={`${photoError} Listings whose photos are missing are marked “Photo unavailable”.`}
+          onRetry={() => void load()}
+        />
+      )}
+
       {items.length === 0 ? (
         <p className="request-filter-empty">Nothing is waiting for approval.</p>
       ) : (
@@ -239,7 +260,7 @@ export function AdminPendingQueue({
               <img src={item.photos[0].url} alt="" />
             ) : (
               <span className="approval-thumb-empty" aria-hidden="true">
-                No photo
+                {item.photosFailed ? "Photo unavailable" : "No photo"}
               </span>
             )}
             <div>

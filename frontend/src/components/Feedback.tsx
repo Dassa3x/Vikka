@@ -25,6 +25,26 @@ export function ErrorBlock({ message, onRetry }: { message: string; onRetry?: ()
   );
 }
 
+/**
+ * Photos could not be loaded, shown beside content that did load. The message
+ * must not be confused with "this listing has no photos".
+ */
+export function PhotoLoadNotice({ message, onRetry }: { message: string; onRetry?: () => void }) {
+  return (
+    <div className="photo-load-notice" role="alert">
+      <span className="state-icon" aria-hidden="true">
+        !
+      </span>
+      <p>{message}</p>
+      {onRetry && (
+        <button type="button" className="btn btn-secondary" onClick={onRetry}>
+          Try again
+        </button>
+      )}
+    </div>
+  );
+}
+
 export function EmptyBlock({
   title,
   message,
