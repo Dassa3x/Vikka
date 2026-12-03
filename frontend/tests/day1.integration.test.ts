@@ -598,10 +598,14 @@ describe("Day 1: photo links", () => {
     }
 
     const { sizes, services } = guestRecordingPhotoRequests();
-    const result = await services.marketplace.fetchApprovedListings();
+    // One page of the largest size the database allows, so all 60 are signed.
+    const result = await services.marketplace.fetchApprovedListings({ pageSize: 60 });
 
     expect(result.error).toBeNull();
     expect(result.data!.listings).toHaveLength(60);
+    // Two listings were approved by earlier tests, so the full set is larger
+    // than the page: the total is no longer capped at the page size.
+    expect(result.data!.total).toBe(62);
     expect(sizes).toEqual([50, 10]);
     expect(result.data!.photoError).toBeNull();
     expect(result.data!.listings.some((item) => item.photosFailed)).toBe(false);
@@ -612,7 +616,7 @@ describe("Day 1: photo links", () => {
 
   it("reports a failed batch without hiding the listings", async () => {
     const { sizes, services } = guestRecordingPhotoRequests(50);
-    const result = await services.marketplace.fetchApprovedListings();
+    const result = await services.marketplace.fetchApprovedListings({ pageSize: 60 });
 
     expect(sizes).toEqual([50, 10]);
     expect(result.error).toBeNull();

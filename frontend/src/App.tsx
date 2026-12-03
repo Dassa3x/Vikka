@@ -32,7 +32,7 @@ import {
   type ListingType as DbListingType,
   type ListingValidationErrors,
 } from "./services/listings";
-import { formatPrice, type CategoryRecord, type ListingSummary } from "./services/marketplace";
+import { BROWSE_PAGE_SIZE, BROWSE_SORTS, formatPrice, type BrowseSort, type CategoryRecord, type ListingSummary } from "./services/marketplace";
 import type { ListingPhoto } from "./services/photos";
 import type { MarketplaceEligibility } from "./services/profile";
 import type { RequestRecord } from "./services/requests";
@@ -47,7 +47,16 @@ const recoveryLinkInUrl =
 
 type Page = "home" | "browse" | "detail" | "auth" | "dashboard" | "post" | "admin" | "info";
 type AuthMode = "register" | "login" | "forgot" | "sent" | "reset";
-type BrowseState = { tab: string; query: string; categoryId: number | null };
+type BrowseState = {
+  tab: string;
+  query: string;
+  categoryId: number | null;
+  minPrice: string;
+  maxPrice: string;
+  conditions: string[];
+  sort: BrowseSort;
+  page: number;
+};
 type RouteState = {
   vikka: true;
   index: number;
@@ -60,7 +69,41 @@ type RouteState = {
   browse?: BrowseState;
 };
 
-const defaultBrowse: BrowseState = { tab: "All", query: "", categoryId: null };
+const BROWSE_TABS = ["All", "Rent", "Buy", "Exchange", "Donate"];
+const defaultBrowse: BrowseState = { tab: "All", query: "", categoryId: null, minPrice: "", maxPrice: "", conditions: [], sort: "newest", page: 1 };
+
+/** The browse filters as a query string, so a filtered page survives a refresh and can be shared. */
+function browseQuery(browse: BrowseState): string {
+  const params = new URLSearchParams();
+  if (browse.tab !== "All") params.set("type", browse.tab);
+  if (browse.query.trim()) params.set("q", browse.query.trim());
+  if (browse.categoryId) params.set("category", String(browse.categoryId));
+  if (browse.minPrice) params.set("min", browse.minPrice);
+  if (browse.maxPrice) params.set("max", browse.maxPrice);
+  if (browse.conditions.length > 0) params.set("condition", browse.conditions.join(","));
+  if (browse.sort !== "newest") params.set("sort", browse.sort);
+  if (browse.page > 1) params.set("page", String(browse.page));
+  const text = params.toString();
+  return text ? `?${text}` : "";
+}
+
+function browseFromQuery(query: string): BrowseState {
+  const params = new URLSearchParams(query);
+  const amount = (value: string | null) => (value && /^\d+(\.\d{1,2})?$/.test(value) ? value : "");
+  const page = Number(params.get("page"));
+  const sort = params.get("sort");
+  const category = Number(params.get("category"));
+  return {
+    tab: BROWSE_TABS.includes(params.get("type") ?? "") ? (params.get("type") as string) : "All",
+    query: params.get("q") ?? "",
+    categoryId: Number.isInteger(category) && category > 0 ? category : null,
+    minPrice: amount(params.get("min")),
+    maxPrice: amount(params.get("max")),
+    conditions: (params.get("condition") ?? "").split(",").filter((value) => (LISTING_CONDITIONS as readonly string[]).includes(value)),
+    sort: BROWSE_SORTS.includes(sort as BrowseSort) ? (sort as BrowseSort) : "newest",
+    page: Number.isInteger(page) && page > 0 ? page : 1,
+  };
+}
 
 /**
  * The only address domain that can create an account. The database repeats
@@ -73,14 +116,17 @@ const PAGES: Page[] = ["home", "browse", "detail", "auth", "dashboard", "post", 
 /** URL hash for a route, so a page or a listing can be opened and refreshed directly. */
 function hashFor(route: RouteState): string {
   if ((route.page === "detail" || route.page === "post") && route.listingId) return `#/${route.page}/${route.listingId}`;
+  if (route.page === "browse") return `#/browse${browseQuery(route.browse ?? defaultBrowse)}`;
   return `#/${route.page}`;
 }
 
 function routeFromHash(): RouteState | null {
-  const [page, param] = window.location.hash.replace(/^#\/?/, "").split("/");
+  const [pathPart, queryPart = ""] = window.location.hash.replace(/^#\/?/, "").split("?");
+  const [page, param] = pathPart.split("/");
   if (!PAGES.includes(page as Page)) return null;
   const route: RouteState = { vikka: true, index: 0, page: page as Page, browse: defaultBrowse };
   if ((page === "detail" || page === "post") && param) route.listingId = param;
+  if (page === "browse") route.browse = browseFromQuery(queryPart);
   return route;
 }
 
@@ -248,7 +294,7 @@ function ListingCard({ item, onOpen }: { item: ListingSummary; onOpen: (item: Li
   </article>;
 }
 
-function Home({ navigate, openBrowse, openItem }: { navigate: (p: Page, state?: Partial<RouteState>) => void; openBrowse: (tab?: string, categoryId?: number | null) => void; openItem: (item: ListingSummary) => void }) {
+function Home({ navigate, openBrowse, openItem }: { navigate: (p: Page, state?: Partial<RouteState>) => void; openBrowse: (tab?: string, categoryId?: number | null, query?: string) => void; openItem: (item: ListingSummary) => void }) {
   const services = useServices();
   const [fresh, setFresh] = useState<ListingSummary[]>([]);
   const [freshLoading, setFreshLoading] = useState(true);
@@ -257,6 +303,7 @@ function Home({ navigate, openBrowse, openItem }: { navigate: (p: Page, state?: 
   const [reloadKey, reload] = useReload();
   const waysRef = useRef<HTMLElement>(null);
   const [waysVisible, setWaysVisible] = useState(false);
+  const [heroQuery, setHeroQuery] = useState("");
 
   useEffect(() => {
     if (!services) return;
@@ -327,8 +374,8 @@ function Home({ navigate, openBrowse, openItem }: { navigate: (p: Page, state?: 
         <Badge tone="verified"><Icon name="shield" size={14} /> Built for CINEC students</Badge>
         <h1>Good things deserve a <em>second story.</em></h1>
         <p>Rent, buy, exchange or share what you need—within a campus community you can trust.</p>
-        <form className="hero-search" onSubmit={(e) => { e.preventDefault(); openBrowse(); }}>
-          <Icon name="search" /><input aria-label="Search items" placeholder="Search cameras, calculators, books and more" /><Button type="submit">Search</Button>
+        <form className="hero-search" onSubmit={(e) => { e.preventDefault(); openBrowse("All", null, heroQuery); }}>
+          <Icon name="search" /><input aria-label="Search items" placeholder="Search cameras, calculators, books and more" value={heroQuery} onChange={(e) => setHeroQuery(e.target.value)} /><Button type="submit">Search</Button>
         </form>
         <div className="hero-actions"><Button onClick={() => openBrowse()}>Browse items <Icon name="arrow" /></Button><Button variant="secondary" onClick={() => navigate("auth", { authMode: "register" })}>Post an item</Button></div>
         <div className="trust-row"><span><Icon name="check" /> CINEC students only</span><span><Icon name="check" /> No hidden fees</span><span><Icon name="check" /> Contact stays private</span></div>
@@ -483,94 +530,104 @@ function Home({ navigate, openBrowse, openItem }: { navigate: (p: Page, state?: 
   </main>;
 }
 
+const PRICE_PATTERN = /^\d+(\.\d{1,2})?$/;
+
 function Browse({ openItem, state, setState, categories }: { openItem: (item: ListingSummary) => void; state: BrowseState; setState: (state: BrowseState) => void; categories: CategoryRecord[] }) {
   const services = useServices();
-  const { tab, query, categoryId } = state;
+  const { tab, query, categoryId, minPrice, maxPrice, conditions, sort, page } = state;
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [items, setItems] = useState<ListingSummary[]>([]);
+  const [total, setTotal] = useState(0);
+  const [pageSize, setPageSize] = useState(BROWSE_PAGE_SIZE);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [photoError, setPhotoError] = useState("");
   const [reloadKey, reload] = useReload();
-  const [minPrice, setMinPrice] = useState("");
-  const [maxPrice, setMaxPrice] = useState("");
-  const [conditions, setConditions] = useState<string[]>([]);
-  const [sort, setSort] = useState("newest");
 
-  const update = (next: Partial<BrowseState>) => setState({ ...state, ...next });
+  /** Changing a filter starts again on the first page. */
+  const update = (next: Partial<BrowseState>) => setState({ ...state, ...next, page: 1 });
 
   const typeFilter = tab === "Rent" ? "rent" : tab === "Buy" ? "sell" : tab === "Exchange" ? "exchange" : tab === "Donate" ? "donate" : "all";
   const activeCategory = categories.find((category) => category.id === categoryId);
+  const priceInvalid = (minPrice !== "" && !PRICE_PATTERN.test(minPrice)) || (maxPrice !== "" && !PRICE_PATTERN.test(maxPrice));
+  const min = minPrice === "" ? null : Number(minPrice);
+  const max = maxPrice === "" ? null : Number(maxPrice);
+  const priceReversed = min !== null && max !== null && max < min;
+  const pageCount = Math.max(1, Math.ceil(total / pageSize));
 
   useEffect(() => {
     if (!services) return;
     let active = true;
     setLoading(true);
     setError("");
+
+    if (priceInvalid || priceReversed) {
+      setError(priceInvalid ? "Enter price amounts with up to two decimals." : "The maximum price cannot be below the minimum price.");
+      setItems([]);
+      setTotal(0);
+      setPhotoError("");
+      setLoading(false);
+      return;
+    }
+
     const timer = window.setTimeout(() => {
-      void services.marketplace.fetchApprovedListings({ type: typeFilter, categoryId, search: query }).then((result) => {
+      void services.marketplace.fetchApprovedListings({
+        type: typeFilter,
+        categoryId,
+        search: query,
+        minPrice: min,
+        maxPrice: max,
+        conditions,
+        sort,
+        page,
+      }).then((result) => {
         if (!active) return;
         if (result.error) {
           setError(result.error.message);
           setItems([]);
+          setTotal(0);
           setPhotoError("");
         } else {
           setItems(result.data.listings);
+          setTotal(result.data.total);
+          setPageSize(result.data.pageSize);
           setPhotoError(result.data.photoError?.message ?? "");
         }
         setLoading(false);
       });
-    }, query.trim() ? 250 : 0);
+    }, 200);
+
     return () => {
       active = false;
       window.clearTimeout(timer);
     };
-  }, [services, typeFilter, categoryId, query, reloadKey]);
+  }, [services, typeFilter, categoryId, query, minPrice, maxPrice, conditions, sort, page, reloadKey, priceInvalid, priceReversed]);
 
-  const shown = useMemo(() => {
-    const min = minPrice === "" ? null : Number(minPrice);
-    const max = maxPrice === "" ? null : Number(maxPrice);
-    const filtered = items.filter((item) => {
-      if (min !== null && item.price < min) return false;
-      if (max !== null && item.price > max) return false;
-      if (conditions.length > 0 && !conditions.includes(item.condition)) return false;
-      return true;
-    });
-    if (sort === "price-asc") return [...filtered].sort((a, b) => a.price - b.price);
-    if (sort === "price-desc") return [...filtered].sort((a, b) => b.price - a.price);
-    return filtered;
-  }, [items, minPrice, maxPrice, conditions, sort]);
-
-  const clearAll = () => {
-    setMinPrice("");
-    setMaxPrice("");
-    setConditions([]);
-    setSort("newest");
-    setState(defaultBrowse);
-  };
+  const clearAll = () => setState(defaultBrowse);
 
   const toggleCondition = (value: string) =>
-    setConditions((current) => current.includes(value) ? current.filter((item) => item !== value) : [...current, value]);
+    update({ conditions: conditions.includes(value) ? conditions.filter((item) => item !== value) : [...conditions, value] });
 
   return <main className="browse-page">
     <div className="browse-head section">
       <Badge tone="neutral">CINEC marketplace</Badge><h1>Find something useful</h1><p>Browse approved listings from students around campus.</p>
       <form className="wide-search" onSubmit={(event) => { event.preventDefault(); reload(); }}><Icon name="search" /><input value={query} onChange={(e) => update({ query: e.target.value })} placeholder="Search by item, category or keyword" aria-label="Search listings" /><Button type="submit">Search</Button></form>
-      <div className="tabs" role="tablist">{["All", "Rent", "Buy", "Exchange", "Donate"].map((t) => <button role="tab" aria-selected={tab === t} className={tab === t ? "active" : ""} onClick={() => update({ tab: t })} key={t}>{t}</button>)}</div>
+      <div className="tabs" role="tablist">{BROWSE_TABS.map((t) => <button role="tab" aria-selected={tab === t} className={tab === t ? "active" : ""} onClick={() => update({ tab: t })} key={t}>{t}</button>)}</div>
       {activeCategory && <div className="active-category" role="status"><span>Category</span><strong>{activeCategory.name}</strong><button onClick={() => update({ categoryId: null })} aria-label={`Clear ${activeCategory.name} category filter`}><Icon name="close" size={15} /></button></div>}
     </div>
     <div className="browse-layout section">
       <aside className={`filters ${filtersOpen ? "open" : ""}`}><div className="filter-title"><strong>Filters</strong><button onClick={() => setFiltersOpen(false)} aria-label="Close filters"><Icon name="close" /></button></div>
         <label>Category<select value={categoryId ?? ""} onChange={(e) => update({ categoryId: e.target.value ? Number(e.target.value) : null })}><option value="">All categories</option>{categories.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}</select></label>
-        <fieldset><legend>Price range</legend><div className="price-fields"><input placeholder="Min" aria-label="Minimum price" inputMode="decimal" value={minPrice} onChange={(e) => setMinPrice(e.target.value.replace(/[^0-9.]/g, ""))} /><span>—</span><input placeholder="Max" aria-label="Maximum price" inputMode="decimal" value={maxPrice} onChange={(e) => setMaxPrice(e.target.value.replace(/[^0-9.]/g, ""))} /></div></fieldset>
+        <fieldset><legend>Price range</legend><div className="price-fields"><input placeholder="Min" aria-label="Minimum price" inputMode="decimal" value={minPrice} onChange={(e) => update({ minPrice: e.target.value.replace(/[^0-9.]/g, "") })} /><span>—</span><input placeholder="Max" aria-label="Maximum price" inputMode="decimal" value={maxPrice} onChange={(e) => update({ maxPrice: e.target.value.replace(/[^0-9.]/g, "") })} /></div>{priceInvalid && <small className="error-text" role="alert">Enter amounts with up to two decimals.</small>}{priceReversed && <small className="error-text" role="alert">The maximum cannot be below the minimum.</small>}<small className="helper">An exchange without a cash amount has no price and is left out when a price is set.</small></fieldset>
         <fieldset><legend>Condition</legend>{LISTING_CONDITIONS.map((x) => <label className="check-row" key={x}><input type="checkbox" checked={conditions.includes(x)} onChange={() => toggleCondition(x)} />{x}</label>)}</fieldset>
         <Button className="full" onClick={() => setFiltersOpen(false)}>Apply filters</Button><Button variant="ghost" className="full" onClick={clearAll}>Clear all</Button>
       </aside>
-      <section className="results"><div className="results-bar"><div><strong>{loading ? "…" : shown.length} listings</strong><span> near CINEC Campus</span></div><div><Button variant="secondary" className="mobile-filter" onClick={() => setFiltersOpen(true)}>Filters</Button><select aria-label="Sort listings" value={sort} onChange={(e) => setSort(e.target.value)}><option value="newest">Newest first</option><option value="price-asc">Price: low to high</option><option value="price-desc">Price: high to low</option></select></div></div>
-        {!services ? <NotConfigured /> : loading ? <LoadingBlock label="Loading listings…" /> : error ? <ErrorBlock message={error} onRetry={reload} /> : shown.length === 0 ? <EmptyBlock title="No listings found" message="Try a broader search or clear a few filters. New items are added every day." action={{ label: "Clear search", onClick: clearAll }} /> :
+      <section className="results"><div className="results-bar"><div><strong>{loading ? "…" : `${total} ${total === 1 ? "listing" : "listings"}`}</strong><span> matching your filters</span></div><div><Button variant="secondary" className="mobile-filter" onClick={() => setFiltersOpen(true)}>Filters</Button><select aria-label="Sort listings" value={sort} onChange={(e) => update({ sort: e.target.value as BrowseSort })}><option value="newest">Newest first</option><option value="oldest">Oldest first</option><option value="price_asc">Price: low to high</option><option value="price_desc">Price: high to low</option><option value="title">Title: A to Z</option></select></div></div>
+        {!services ? <NotConfigured /> : loading ? <LoadingBlock label="Loading listings…" /> : error ? <ErrorBlock message={error} onRetry={priceInvalid || priceReversed ? undefined : reload} /> : items.length === 0 ? <EmptyBlock title="No listings found" message="Try a broader search or clear a few filters." action={{ label: "Clear all filters", onClick: clearAll }} /> :
           <>
             {photoError && <PhotoLoadNotice message={`${photoError} Listings are shown without their photos.`} onRetry={reload} />}
-            <div className="listing-grid three">{shown.map((item) => <ListingCard item={item} key={item.id} onOpen={openItem} />)}</div>
+            <div className="listing-grid three">{items.map((item) => <ListingCard item={item} key={item.id} onOpen={openItem} />)}</div>
+            {total > pageSize && <nav className="pagination" aria-label="Listing pages"><button type="button" className="btn btn-secondary" disabled={page <= 1} onClick={() => setState({ ...state, page: page - 1 })}>Previous</button><span>Page {page} of {pageCount}</span><button type="button" className="btn btn-secondary" disabled={page >= pageCount} onClick={() => setState({ ...state, page: page + 1 })}>Next</button></nav>}
           </>}
       </section>
     </div>
@@ -2424,7 +2481,7 @@ export default function App() {
     };
   }, []);
 
-  const openBrowse = (tab = "All", categoryId?: number | null) => { const next: BrowseState = { ...browseState, tab, categoryId: categoryId === undefined ? browseState.categoryId : categoryId }; setBrowseState(next); navigate("browse", { browse: next }); };
+  const openBrowse = (tab = "All", categoryId?: number | null, query?: string) => { const next: BrowseState = { ...browseState, tab, categoryId: categoryId === undefined ? browseState.categoryId : categoryId, page: 1, query: query === undefined ? browseState.query : query }; setBrowseState(next); navigate("browse", { browse: next }); };
   const openItem = (item: ListingSummary) => navigate("detail", { listingId: item.id });
   const requestListing = (listing: ListingSummary) => {
     if (!loggedIn) {

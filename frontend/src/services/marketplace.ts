@@ -49,17 +49,34 @@ export type ListingSummary = {
   photosFailed: boolean;
 };
 
+export const BROWSE_SORTS = ["newest", "oldest", "price_asc", "price_desc", "title"] as const;
+export type BrowseSort = (typeof BROWSE_SORTS)[number];
+
+/** Rows per page. The database caps a request at BROWSE_MAX_PAGE_SIZE. */
+export const BROWSE_PAGE_SIZE = 12;
+export const BROWSE_MAX_PAGE_SIZE = 60;
+
 export type BrowseFilter = {
   search?: string;
   type?: "all" | ListingType;
   categoryId?: number | null;
+  /** Rupees; a listing without a price (an exchange without an amount) is excluded when set. */
+  minPrice?: number | null;
+  maxPrice?: number | null;
+  conditions?: string[];
+  sort?: BrowseSort;
+  /** 1-based page number. */
+  page?: number;
+  pageSize?: number;
 };
-
-export const BROWSE_LIMIT = 60;
 
 export type BrowseResult = {
   listings: ListingSummary[];
   categories: CategoryRecord[];
+  /** Number of listings that match the filters, across all pages. */
+  total: number;
+  page: number;
+  pageSize: number;
   /**
    * Non-null when the photo links of some listings could not be loaded. The
    * listings themselves are returned either way; `photosFailed` says which
@@ -81,6 +98,8 @@ export type ListingDetail = {
 
 const LISTING_COLUMNS =
   "id, seller_id, title, description, category_id, listing_type, price, price_period, location, condition, status, rejection_reason, guarantee_options, created_at, updated_at";
+
+type BrowseRow = Omit<ListingRecord, "rejection_reason" | "deactivated_at"> & { total_count: number | string };
 
 export function formatPrice(listing: Pick<ListingSummary, "type" | "price" | "pricePeriod">): string {
   if (listing.type === "donate") return "Free";
@@ -117,7 +136,7 @@ export function createMarketplaceService(client: SupabaseClient) {
   }
 
   function toSummary(
-    listing: ListingRecord,
+    listing: Omit<ListingRecord, "rejection_reason" | "deactivated_at">,
     names: Map<number, string>,
     photos: ListingPhoto[],
     photosFailed = false,
@@ -138,39 +157,45 @@ export function createMarketplaceService(client: SupabaseClient) {
       sellerId: listing.seller_id,
       guaranteeOptions: listing.guarantee_options ?? [],
       createdAt: listing.created_at,
-      rejectionReason: listing.rejection_reason,
+      rejectionReason: null,
       photos,
       photosFailed,
     };
   }
 
-  /** Approved listings, newest first, with their signed photos. */
+  /**
+   * Approved listings for the browse screen. Search, every filter, the sort
+   * order and the page are applied by the database (public.browse_listings);
+   * the browser only sends what the user chose.
+   */
   async function fetchApprovedListings(filter: BrowseFilter = {}): Promise<ServiceResult<BrowseResult>> {
+    const pageSize = Math.min(Math.max(1, Math.trunc(filter.pageSize ?? BROWSE_PAGE_SIZE)), BROWSE_MAX_PAGE_SIZE);
+    const page = Math.max(1, Math.trunc(filter.page ?? 1));
+    const sort = BROWSE_SORTS.includes(filter.sort as BrowseSort) ? (filter.sort as BrowseSort) : "newest";
+    const minPrice = Number.isFinite(filter.minPrice) ? (filter.minPrice as number) : null;
+    const maxPrice = Number.isFinite(filter.maxPrice) ? (filter.maxPrice as number) : null;
+    const conditions = (filter.conditions ?? []).map((value) => value.trim()).filter(Boolean);
+
     try {
       const categoriesResult = await fetchCategories();
       const names = new Map<number, string>();
       for (const category of categoriesResult.data ?? []) names.set(category.id, category.name);
 
-      let query = client
-        .from("listings")
-        .select(LISTING_COLUMNS)
-        .eq("status", "approved")
-        .order("created_at", { ascending: false })
-        .limit(BROWSE_LIMIT);
-
-      if (filter.type && filter.type !== "all") query = query.eq("listing_type", filter.type);
-      if (filter.categoryId) query = query.eq("category_id", filter.categoryId);
-
-      const search = filter.search?.trim();
-      if (search) {
-        const escaped = search.replace(/[%,()]/g, " ");
-        query = query.or(`title.ilike.%${escaped}%,description.ilike.%${escaped}%`);
-      }
-
-      const { data, error } = await query;
+      const { data, error } = await client.rpc("browse_listings", {
+        p_search: filter.search?.trim() || null,
+        p_type: filter.type && filter.type !== "all" ? filter.type : null,
+        p_category_id: filter.categoryId ?? null,
+        p_min_price: minPrice,
+        p_max_price: maxPrice,
+        p_conditions: conditions.length > 0 ? conditions : null,
+        p_sort: sort,
+        p_limit: pageSize,
+        p_offset: (page - 1) * pageSize,
+      });
       if (error) return fail(toServiceError(error, "Listings could not be loaded."));
 
-      const rows = ((data ?? []) as ListingRecord[]).filter((row) => row.status === "approved");
+      const rows = (data ?? []) as BrowseRow[];
+      const total = rows.length > 0 ? Number(rows[0].total_count) : 0;
       const photosResult = await fetchSignedPhotos(client, rows.map((row) => row.id));
       const { photos, failedListingIds } = photosResult.data;
       const failed = new Set(failedListingIds);
@@ -178,6 +203,9 @@ export function createMarketplaceService(client: SupabaseClient) {
       return ok({
         listings: rows.map((row) => toSummary(row, names, photos[row.id] ?? [], failed.has(row.id))),
         categories: categoriesResult.data ?? [],
+        total,
+        page,
+        pageSize,
         photoError: photosResult.error,
       });
     } catch (error) {

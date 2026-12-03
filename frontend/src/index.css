@@ -1688,3 +1688,7 @@ section.handoff {
 .eligibility-notice p { margin: 0; }
 .eligibility-notice ul { margin: 0; padding-left: 20px; }
 .signin-dialog .eligibility-notice { width: 100%; margin-bottom: 0; }
+
+.pagination { display: flex; align-items: center; justify-content: center; gap: 16px; margin-top: 28px; }
+.pagination span { color: var(--muted); font-size: .9rem; }
+.filters .helper { display: block; margin-top: 6px; }
