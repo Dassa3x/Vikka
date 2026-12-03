@@ -13,6 +13,7 @@ import { AdminPendingQueue } from "./components/AdminPendingQueue";
 import { AdminAuditLog } from "./components/AdminAuditLog";
 import { AdminReportsQueue } from "./components/AdminReportsQueue";
 import { NotificationsPanel } from "./components/NotificationsPanel";
+import { OnboardingChecklist } from "./components/OnboardingChecklist";
 import { ReportDialog } from "./components/ReportDialog";
 import { RequestDialog } from "./components/RequestDialog";
 import { ReviewsPanel } from "./components/ReviewsPanel";
@@ -1494,7 +1495,7 @@ function Dashboard({
         </div>
 
         {section === "Overview" ? (
-          <Overview setSection={onSection} eligibility={eligibility} />
+          <Overview setSection={onSection} eligibility={eligibility} onPost={onPost} onBrowse={() => navigate("browse")} />
         ) : section === "My Listings" ? (
           <MyListings onEdit={onEditListing} />
         ) : section === "Account Settings" ? (
@@ -1540,7 +1541,7 @@ const activitySections: Record<
   "Donation Requests": { type: "donate", direction: "all", title: "Donation requests", empty: "You have no donation request yet." },
 };
 
-function Overview({ setSection, eligibility }: { setSection: (v: string) => void; eligibility: MarketplaceEligibility | null }) {
+function Overview({ setSection, eligibility, onPost, onBrowse }: { setSection: (v: string) => void; eligibility: MarketplaceEligibility | null; onPost: () => void; onBrowse: () => void }) {
   const services = useServices();
   const [data, setData] = useState<{ listings: ListingRecord[]; sent: RequestRecord[]; received: RequestRecord[] } | null>(null);
   const [loading, setLoading] = useState(true);
@@ -1588,8 +1589,15 @@ function Overview({ setSection, eligibility }: { setSection: (v: string) => void
 
   return (
     <>
-      {eligibility && !eligibility.eligible && (
-        <EligibilityNotice eligibility={eligibility} onAction={() => setSection("Account Settings")} />
+      {eligibility && (
+        <OnboardingChecklist
+          eligibility={eligibility}
+          hasListings={data.listings.length > 0}
+          hasRequests={data.sent.length + data.received.length > 0}
+          onOpenSettings={() => setSection("Account Settings")}
+          onPost={onPost}
+          onBrowse={onBrowse}
+        />
       )}
 
       <div className="stat-grid">
