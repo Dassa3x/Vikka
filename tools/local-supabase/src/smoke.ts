@@ -428,7 +428,7 @@ try {
     !sentError && sentRow?.status === "pending" && sentRow.owner_id === sellerAId && sentRow.request_type === "sell",
     sentError?.message ?? JSON.stringify(sentRow),
   );
-  record("response says overlap is not protected yet", sentRow?.overlap_protected === false, String(sentRow?.overlap_protected));
+  record("response says overlap is protected", sentRow?.overlap_protected === true, String(sentRow?.overlap_protected));
 
   const requestId = sentRow!.id;
   const { error: bRespond } = await userB.rpc("respond_to_request", {
@@ -453,6 +453,50 @@ try {
     p_decision: "rejected",
   });
   expectError("a decided request cannot be decided again", again, "22023");
+
+  // Contact details are shared after acceptance, and only with the two participants.
+  const { data: contact, error: contactError } = await sellerA.rpc("request_contact_details", {
+    p_request_id: requestId,
+  });
+  const contactRow = contact as Record<string, unknown> | null;
+  record(
+    "owner reads the requester's name and account email after acceptance",
+    !contactError &&
+      contactRow?.email === byLabel("User B").email &&
+      typeof contactRow?.full_name === "string" &&
+      contactRow.full_name.length > 0 &&
+      !("registration_no" in contactRow) &&
+      !("phone" in contactRow),
+    contactError?.message ?? JSON.stringify(contactRow),
+  );
+  const { error: outsiderContact } = await sellerC.rpc("request_contact_details", {
+    p_request_id: requestId,
+  });
+  expectError("a third party cannot read the contact details", outsiderContact, "42501");
+
+  // The read model that the dashboard uses.
+  const { data: received, error: receivedError } = await sellerA.rpc("list_my_requests", {
+    p_direction: "received",
+  });
+  const receivedRow = (received as Array<Record<string, unknown>> | null)?.find((row) => row.id === requestId);
+  record(
+    "the owner sees the accepted request with the requester's name",
+    !receivedError &&
+      receivedRow !== undefined &&
+      receivedRow.status === "accepted" &&
+      receivedRow.requester_name === contactRow?.full_name &&
+      receivedRow.agreed_price !== null,
+    receivedError?.message ?? JSON.stringify(receivedRow),
+  );
+  const { data: bSentList, error: bSentError } = await userB.rpc("list_my_requests", { p_direction: "sent" });
+  record(
+    "the requester sees the same request in their sent list",
+    !bSentError &&
+      (bSentList as Array<Record<string, unknown>> | null)?.some(
+        (row) => row.id === requestId && row.owner_name === byLabel("Seller A").label,
+      ) === true,
+    bSentError?.message ?? JSON.stringify(bSentList),
+  );
 
   const { error: selfRequest } = await sellerA.rpc("submit_request", { p_listing_id: listingA });
   expectError("owner cannot request their own listing", selfRequest, "42501");
@@ -510,19 +554,33 @@ try {
   const { error: duplicate } = await rent(colomboDate(5), colomboDate(6));
   expectError("second pending request for the same listing is refused", duplicate, "23505");
 
-  const { data: cancelled, error: cancelError } = await userB.rpc("cancel_request", {
-    p_request_id: (rentSent as { id: string }).id,
+  const rentRequestId = (rentSent as { id: string }).id;
+
+  const { error: earlyContact } = await userB.rpc("request_contact_details", { p_request_id: rentRequestId });
+  expectError("contact details are refused before acceptance", earlyContact, "42501");
+
+  const { error: ownerCancel } = await sellerA.rpc("cancel_request", { p_request_id: rentRequestId });
+  expectError("owner cannot cancel a pending request of the requester", ownerCancel, "22023");
+
+  const { data: booked, error: bookedError } = await guest.rpc("listing_booked_ranges", {
+    p_listing_id: rentListing,
   });
   record(
-    "requester cancels the pending request",
-    !cancelError && (cancelled as { status: string }).status === "cancelled",
-    cancelError?.message ?? JSON.stringify(cancelled),
+    "a guest sees no booked dates while nothing is accepted",
+    !bookedError && Array.isArray(booked) && booked.length === 0,
+    bookedError?.message ?? JSON.stringify(booked),
   );
 
-  const { error: ownerCancel } = await sellerA.rpc("cancel_request", {
-    p_request_id: (rentSent as { id: string }).id,
+  const { data: cancelled, error: cancelError } = await userB.rpc("cancel_request", {
+    p_request_id: rentRequestId,
+    p_reason: "My plans changed",
   });
-  expectError("owner cannot cancel the requester's request", ownerCancel, "42501");
+  const cancelledRow = cancelled as { status: string; cancellation_reason?: string | null } | null;
+  record(
+    "requester cancels the pending request with a reason",
+    !cancelError && cancelledRow?.status === "cancelled" && cancelledRow.cancellation_reason === "My plans changed",
+    cancelError?.message ?? JSON.stringify(cancelledRow),
+  );
 
   // ------------------------------------------------------ photo path rule
   group = "Photo paths belong to their listing";

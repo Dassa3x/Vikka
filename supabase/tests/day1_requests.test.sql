@@ -2,7 +2,7 @@ begin;
 
 -- Day 1 - Minura: request submit, reads and owner decisions.
 
-select plan(34);
+select plan(35);
 
 -- ===== Fixture (as superuser) =====
 -- Seller A and User B are confirmed students with a registration number, so
@@ -33,7 +33,7 @@ values
 select ok(
   has_function_privilege('anon', 'public.submit_request(uuid,date,date,text)', 'EXECUTE') = false
   and has_function_privilege('anon', 'public.respond_to_request(uuid,text,text)', 'EXECUTE') = false
-  and has_function_privilege('anon', 'public.cancel_request(uuid)', 'EXECUTE') = false,
+  and has_function_privilege('anon', 'public.cancel_request(uuid,text)', 'EXECUTE') = false,
   'A guest cannot execute the request functions'
 );
 
@@ -245,8 +245,8 @@ select is(
   (select (public.respond_to_request(
             (select id from public.requests where listing_id = 'b5000000-0000-4000-8000-000000000002'),
             'rejected', 'Sold already') ->> 'overlap_protected')),
-  'false',
-  'The response states that overlap protection is not active yet'
+  'true',
+  'The response states that overlap protection is active (migration 20261203102000)'
 );
 
 select throws_ok(
@@ -262,8 +262,8 @@ select throws_ok(
   $sql$select public.cancel_request(
          (select id from public.requests where listing_id = 'b5000000-0000-4000-8000-000000000002')
        )$sql$,
-  '42501',
-  'The owner cannot cancel the requester''s request'
+  '22023',
+  'The owner cannot cancel a pending request of the requester; they reject it'
 );
 
 -- ===== User B cancels a pending request =====
@@ -292,12 +292,18 @@ select is(
   'The cancelled request is recorded with a decision time'
 );
 
-select throws_ok(
+select lives_ok(
   $sql$select public.cancel_request(
          (select id from public.requests where listing_id = 'b5000000-0000-4000-8000-000000000001')
        )$sql$,
-  '22023',
-  'An accepted request cannot be cancelled by the requester'
+  'The requester can cancel an accepted request before the handover is confirmed (20261203102000)'
+);
+
+select is(
+  (select status || '|' || (cancelled_by = 'a5000000-0000-4000-8000-00000000000b')::text
+     from public.requests where listing_id = 'b5000000-0000-4000-8000-000000000001'),
+  'cancelled|true',
+  'The cancellation records who cancelled'
 );
 
 -- ===== Admin sees nothing =====

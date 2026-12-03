@@ -1,4 +1,5 @@
-import { PGlite } from "@electric-sql/pglite";
+import { PGlite, types } from "@electric-sql/pglite";
+import { btree_gist } from "@electric-sql/pglite/contrib/btree_gist";
 import { readFile, readdir } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -102,7 +103,15 @@ export type CreateDatabaseOptions = {
 export async function createDatabase(
   options: CreateDatabaseOptions = {},
 ): Promise<LocalDatabase> {
-  const db = options.dataDir ? new PGlite(options.dataDir) : new PGlite();
+  const config = {
+    // btree_gist is the only extension the migrations create; PGlite has to be
+    // told to load it before "create extension" can succeed.
+    extensions: { btree_gist },
+    // PostgREST sends a date column as "2026-12-06". PGlite would parse it
+    // into a Date object, which JSON.stringify turns into a full timestamp.
+    parsers: { [types.DATE]: (value: string) => value },
+  };
+  const db = options.dataDir ? new PGlite(options.dataDir, config) : new PGlite(config);
 
   await db.exec(await readFile(path.join(here, "shims.sql"), "utf8"));
 

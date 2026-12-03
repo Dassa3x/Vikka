@@ -17,6 +17,7 @@ Run from this directory:
     npm start -- [options]     # the server
     npm run test:sql           # every file in supabase/tests
     npx tsx src/smoke.ts       # HTTP run through supabase-js
+    npm run test:concurrency   # real PostgreSQL, simultaneous accepts
 
 `npm run test:sql` accepts a filter, for example `npm run test:sql -- day1`.
 
@@ -56,9 +57,27 @@ Or start the server with `--base-path /sb` and set `VITE_SUPABASE_URL=/sb`.
 The Vite dev and preview servers proxy `/sb` to `127.0.0.1:54321`, so the
 browser only talks to the frontend's own origin.
 
+## Concurrency test
+
+`npm run test:concurrency` starts a real PostgreSQL 17 server with
+`embedded-postgres`, applies `src/shims.sql` and every migration, and lets
+eight independent connections accept overlapping rental requests at the same
+moment. It checks that exactly one accept succeeds and that the others are
+refused with "Those rental dates are already booked", for five rounds and for a
+sale. A control round drops the exclusion constraint and accepts without the
+lock to show that the same race then stores overlapping rentals.
+
+The first run downloads the PostgreSQL binaries into `node_modules`; later runs
+use them. The server listens on a random port on `127.0.0.1` with a password
+generated for the run and is removed afterwards.
+
 ## Differences from the hosted platform
 
-- PGlite 0.6.1 is PostgreSQL 19, while `supabase/config.toml` targets 17.
+- PGlite 0.6.1 is PostgreSQL 19, while `supabase/config.toml` targets 17. The
+  concurrency test runs the migrations on PostgreSQL 17.12.
+- PGlite has one connection and answers requests one after the other, so it
+  cannot show what happens when two requests overlap in time; the concurrency
+  test covers that on real PostgreSQL.
 - There is no pgTAP extension. `src/pgtap-shim.sql` provides the functions the
   tests in `supabase/tests` use.
 - Tokens are signed with a local key. The publishable key is

@@ -19,6 +19,12 @@ $$;
 
 grant usage on schema public to anon, authenticated, service_role;
 
+-- ===== extensions =====
+-- Supabase installs extensions in their own schema. The migrations create
+-- btree_gist there; on a hosted project the schema already exists.
+create schema if not exists extensions;
+grant usage on schema extensions to anon, authenticated, service_role;
+
 -- ===== auth =====
 create schema if not exists auth;
 grant usage on schema auth to anon, authenticated, service_role;
