@@ -181,3 +181,64 @@ resolving the report.
 
 Hosted Supabase was still not available, so nothing in "Not verified here" has
 changed.
+
+## Bug-fix pass (03 Dec 2026, later the same day)
+
+Three reproduced bugs were fixed on this branch after the table above. Every
+number below is from a run in this checkout on 03 Dec 2026; the commands are
+the ones a reviewer can repeat.
+
+| Layer | Command | Result |
+| --- | --- | --- |
+| Migrations and SQL tests | `cd tools/local-supabase && npm run test:sql` | 696 passed, 0 failed, 25 files |
+| Server smoke test | `cd tools/local-supabase && npx tsx src/smoke.ts` | 153 passed, 0 failed, 153 checks |
+| Concurrent accepts on real PostgreSQL | `cd tools/local-supabase && npm run test:concurrency` | all checks passed (exit 0); embedded PostgreSQL 17.12.0-beta.19, 5 rounds × 8 simultaneous accepts + control |
+| Frontend types | `cd frontend && npm run typecheck` | no errors |
+| Frontend unit, component and integration tests | `cd frontend && npm test` | 22 files, 183 tests passed |
+| Frontend build | `cd frontend && npm run build` | succeeded in 414 ms; app 162.16 kB, Supabase 214.38 kB, React 218.74 kB (gzip 42.31 / 55.16 / 68.27 kB) |
+
+Regression proof (each new test file run with its fix migration removed, then
+restored):
+
+- `cancel_authorization.test.sql`: 32 passed / 1 failed without
+  `20261203110000_request_action_authorization.sql` (the failing check is the
+  outsider reading a cancelled request's private state), 33/0 with it.
+- `completed_item_availability.test.sql`: 37 passed / 22 failed without
+  `20261203111000_completed_item_availability.sql`, 59/0 with it.
+- Smoke: 147 passed / 6 failed with both fix migrations removed — exactly the
+  new "Request actions authorise the caller" and "Completed items are
+  terminal" checks — 153/0 with them.
+
+What each fix covers:
+
+1. **P1, cancelled-request privacy leak.** `cancel_request` now authenticates
+   and authorises before every return path; only the requester and the owner
+   receive state, and their repeat cancels are side-effect-free. The migration
+   header records the audit of every other request-action function.
+2. **P2, completed items transactable again.** A completed non-rent request
+   moves its listing to the new terminal `transferred` status (trigger
+   `requests_mark_listing_transferred`); browse, detail, RLS and the photo
+   function show only `approved`; new requests, accepts of stale pending
+   requests and every owner write are refused with `22023`; rentals are
+   excluded so returned items stay reusable; an idempotent backfill migrates
+   existing completed transactions. Frontend: status label, filter, badge,
+   hidden Edit/Delete and a wizard guard.
+3. **P2, cancellation after one handover confirmation — NOT fixed.** No
+   partial-handover rule exists in the decisions, so the behaviour is left as
+   is and documented (`requirements-and-decisions.md` decision #13 asks the
+   team to choose option A or B). The inventory marks the feature Partial; no
+   test asserts the broken behaviour as correct.
+
+Not run here, with the exact blocker:
+
+- **Hosted Supabase**: the project is paused; everything above is the local
+  harness (PGlite with the real migrations) plus embedded PostgreSQL 17. None
+  of it is a hosted result.
+- **Browser e2e** (`frontend npm run test:e2e`): Playwright browsers are not
+  installed and `npx playwright install chromium` fails — the download host
+  `cdn.playwright.dev` refuses the connection ("Client network socket
+  disconnected before secure TLS connection was established"); the sandbox
+  egress allow list does not include it.
+- **Git LFS images**: retrieval blocked; details and evidence in
+  `feature-inventory.md` section 8 and `requirements-and-decisions.md`
+  decision #10. The build bundles the pointer files as 0.13 kB images.
