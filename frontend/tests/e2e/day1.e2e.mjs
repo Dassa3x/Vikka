@@ -618,6 +618,80 @@ try {
   );
   await shot(page, "13-requests-sent-completed");
 
+  // ------------------------------------- user B: rating and notifications
+  await sentCard.getByRole("button", { name: "Leave a rating" }).click();
+  await page.getByRole("heading", { name: "Rate this exchange" }).waitFor({ timeout: 20_000 });
+  await page.getByRole("radio", { name: "5" }).check();
+  await page.getByRole("button", { name: "Save rating" }).click();
+  await page.getByText("Your rating was saved.").waitFor({ timeout: 20_000 });
+  check("user B rates the completed exchange", true);
+  await sentCard.getByRole("button", { name: "Close" }).click();
+  await sentCard.getByText("You rated this exchange 5 / 5.").waitFor({ timeout: 20_000 });
+  check("the request shows the rating user B gave", true);
+
+  await page.locator(".portal-nav-group button", { hasText: "Reviews" }).click();
+  await page.getByRole("button", { name: "Given" }).click();
+  await page.locator(".request-card", { hasText: TITLE }).first().waitFor({ timeout: 20_000 });
+  check(
+    "Reviews lists the rating user B gave",
+    (await page.locator(".request-card", { hasText: TITLE }).first().innerText()).includes("5 / 5"),
+  );
+
+  await page.locator(".portal-nav-group button", { hasText: "Notifications" }).click();
+  await page.locator(".request-card", { hasText: TITLE }).first().waitFor({ timeout: 20_000 });
+  const notificationText = await page.locator(".portal-main").innerText();
+  check(
+    "Notifications lists the acceptance and the completion for user B",
+    notificationText.includes("Your request was accepted") && notificationText.includes("Exchange completed"),
+    notificationText,
+  );
+  await page.getByRole("button", { name: "Mark all as read" }).click();
+  await page.waitForFunction(() => document.querySelectorAll(".nav-count").length === 0, null, { timeout: 20_000 });
+  check("marking all notifications as read clears the unread count", true);
+  await shot(page, "14-notifications");
+
+  // --------------------------------------- user B: wishlist and a report
+  await page.getByRole("button", { name: "Back to marketplace" }).click();
+  await page.getByRole("button", { name: "See all listings" }).click();
+  await page.locator(".results .listing-card", { hasText: TITLE }).getByRole("button", { name: `View ${TITLE}` }).click();
+  await page.waitForSelector(".detail-copy h1");
+  await page.getByRole("button", { name: "Save to wishlist" }).click();
+  await page.getByRole("button", { name: "Saved in wishlist" }).waitFor({ timeout: 20_000 });
+  check("user B saves the listing to the wishlist", true);
+
+  await page.getByRole("button", { name: "Report this listing" }).click();
+  await page.getByRole("heading", { name: "Report this listing" }).waitFor({ timeout: 20_000 });
+  await page.getByLabel("Reason").selectOption("misleading");
+  await page.getByLabel(/Short description/).fill("The photo shows a different lamp.");
+  await page.getByRole("button", { name: "Send report" }).click();
+  await page.getByText("Your report was sent.").waitFor({ timeout: 20_000 });
+  check("user B reports the listing", true);
+  await page.locator(".modal .form-card").getByRole("button", { name: "Close" }).click();
+
+  await ready(page, "/#/dashboard");
+  await page.locator(".portal-nav-group button", { hasText: "Wishlist" }).click();
+  await page.locator(".request-card", { hasText: TITLE }).first().waitFor({ timeout: 20_000 });
+  check("the wishlist lists the saved listing", true);
+
+  // ------------------------------------------------- admin closes the report
+  await logout(page);
+  await login(page, ADMIN);
+  await page.getByRole("button", { name: "Back to marketplace" }).click();
+  await page.getByRole("button", { name: "Admin portal" }).click();
+  await page.getByRole("button", { name: "Reports" }).click();
+  const reportCard = page.locator(".request-card", { hasText: TITLE }).first();
+  await reportCard.waitFor({ timeout: 20_000 });
+  const reportText = await reportCard.innerText();
+  check(
+    "the admin sees the report with the reason and the reporter",
+    reportText.includes("Misleading description or photos") && reportText.includes("User B"),
+    reportText,
+  );
+  await shot(page, "15-admin-reports");
+  await reportCard.getByRole("button", { name: "Mark resolved" }).click();
+  await reportCard.waitFor({ state: "detached", timeout: 20_000 });
+  check("the admin resolves the report and it leaves the open queue", true);
+
   await sellerContext.close();
   await guestContext.close();
 } catch (error) {

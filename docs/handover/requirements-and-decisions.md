@@ -8,7 +8,7 @@
 | Product owner instructions for this branch (handover scope, priorities, testing and security rules) | 03 Dec 2026 | Agreed, latest |
 | `docs/day1/*.md` (photo path contract, email change, hosted checklist, test evidence) | 02–03 Dec 2026 | Agreed contracts of the Day 1 work |
 | `docs/listings-schema-draft.md`, `docs/moderation-contract.md`, `docs/admin-qa-matrix.md`, `docs/supabase-auth-rls-test-evidence.md` | Oct 2026 | Old drafts and staging notes, **not** requirements |
-| Root `README.md` | – | Outdated; describes a stack that is not in this repository |
+| Root `README.md` | 03 Dec 2026 | Rewritten on this branch: describes the real stack, how to run it, the tests and the verification status |
 
 The team plan states that its author reviewed sources only and did not verify
 the live Supabase or Cloudflare state.
@@ -48,7 +48,9 @@ the live Supabase or Cloudflare state.
 - Not to be added: online payments, chat, AI recommendations, advanced
   statistics, a new redesign, a mobile app, delivery tracking.
 - Wishlist, ratings and notification polish come only after the core flow
-  passes.
+  passes. The core flow passed locally on 03 Dec 2026, so this branch
+  implements a private wishlist, one rating per participant of a completed
+  request, and in-app notifications written by the database.
 - Fee automation and advanced dispute handling are pending and must be listed
   clearly as handover limitations.
 - Migrations are added, never edited. No destructive reset of a database that
@@ -65,20 +67,20 @@ the live Supabase or Cloudflare state.
   has these three values, but only `admin` changes behaviour. The staging
   evidence in `docs/supabase-auth-rls-test-evidence.md` is from 18 Oct 2026 and
   predates the student-eligibility and photo-path migrations.
-- The root `README.md` describes React Native / Expo, Express and MySQL on a
-  `dev` branch and points to `docs/requirements/`, which does not exist. The
-  real build is React + Vite + Supabase (Postgres, RLS, Storage, Edge
-  Functions).
+- The root `README.md` described React Native / Expo, Express and MySQL on a
+  `dev` branch and pointed to `docs/requirements/`, which does not exist. It
+  has been rewritten; the real build is React + Vite + Supabase (Postgres,
+  RLS, Storage, Edge Functions).
 
 ## 4. Statements in the product that contradict the implementation
 
 | Statement | Reality |
 | --- | --- |
 | "Your phone number is shared after you accept a request" (home page, detail page) | Removed. No phone number exists anywhere in the schema; the pages now say that the name and account email are shared after acceptance |
-| "Reviews after exchange", "Complete and leave a rating" (home page) | Replaced. No ratings exist; the home page says that ratings are not available yet and the fourth step is the handover confirmation |
+| "Reviews after exchange", "Complete and leave a rating" (home page) | Replaced. Ratings now exist for completed requests only; the home page says that both participants can rate once the exchange is completed |
 | "Kasun's student profile: ★ 4.9 from 12 reviews, 8 completed campus exchanges" | Removed. The page with invented numbers is gone |
 | "This prototype action is ready for backend integration" (toast) | Removed. No button showed it any more; the fallback and the toast were deleted |
-| "Account and listing notifications are sent in-app and by email" (Contact page) | Replaced. No notifications exist; the page says so |
+| "Account and listing notifications are sent in-app and by email" (Contact page) | Replaced. In-app notifications for request changes exist; no email or push notification is sent, and the page says so |
 | "Contact details appear only after a request is accepted" | True. `request_contact_details` returns the other participant's full name and account email only after acceptance, and only to the two participants |
 
 ## 5. Open decisions
@@ -96,6 +98,8 @@ locally; nothing in this table is presented to users as an agreed rule.
 | 5 | **Other pending requests when one is accepted** (sell, exchange, donate). | A second acceptance is refused while one accepted request is open. The other requests stay pending until the owner rejects them. | Auto-rejection would be a small change in the accept function. |
 | 6 | **Rental returned early.** | A completed (returned) rental releases its dates. A cancelled request releases its dates. | Keeping the dates blocked needs the completed status in the overlap rule. |
 | 7 | **Editing a listing after requests exist.** | An owner may edit an own listing; an approved listing returns to review. A request stores the terms at the time it was sent, and acceptance is refused if the price, type, location, title or guarantees changed since then. Accepted requests keep their own agreed terms. | – |
-| 8 | **Deleting a listing.** | Deletion is refused when the listing has any request or moderation history. Deactivation is the way to remove a listing from the marketplace. | – |
-| 9 | **Wishlist, ratings, notifications.** | Only after the core flows pass locally (team plan). | – |
+| 8 | **Deleting a listing.** | Deletion is refused when the listing has any request, moderation history, report or rating. Deactivation is the way to remove a listing from the marketplace. | – |
+| 9 | **Wishlist, ratings, notifications.** | Implemented after the core flows passed locally: a private wishlist; one rating per participant of a completed request, which cannot be changed or removed; in-app notifications written by the database when a request changes. The public sees only the average score and the number of ratings of a seller, never who rated. | Public reviews with names, rating edits or email notifications need a new decision and a migration. |
+| 11 | **Reports.** | A signed-in student reports a published listing with a reason and an optional description; one open report per student and listing. An admin resolves or dismisses it with an optional note; the decision is final. The seller never sees the report. No automatic action is taken against the listing. | Removing a listing automatically on a report needs a decision and a change in the admin functions. |
+| 12 | **Overdue rentals.** | Overdue is derived when the request list is read: a handed-over rental whose return day has passed, counted in the Colombo time zone. Nothing is stored, no penalty is calculated and no notification is sent. | A penalty or reminder needs an agreed rule and a scheduled job. |
 | 10 | **Git LFS assets.** | `git lfs pull` was not run in this checkout, so the pointer files were not replaced and the real images were not checked. | – |

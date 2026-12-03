@@ -1,7 +1,8 @@
 # Vikka.lk feature inventory
 
 Branch `arena/7e77686a-vikka`, base `main` at `5e066fb`. Updated on 03 Dec 2026
-at commit `801f97e`. The first version of this inventory was a read-only
+after the reports, overdue, ratings, wishlist, notifications and onboarding
+work. The first version of this inventory was a read-only
 inventory taken before the handover work; the rows below were re-read from the
 code, the migrations and the tests after the listing, discovery and request
 work landed. Nothing here is a plan.
@@ -28,7 +29,7 @@ Supabase result.
 | Student-only marketplace writes (confirmed `student.cinec.edu` email + saved registration number, or admin) | Implemented | `20261203091000_student_eligibility.sql`, `day1_student_eligibility.test.sql` (77 tests) |
 | Registration number: set once, never changed by the student | Implemented | `20261202092000_registration_number_contract.sql` |
 | Change the account email to a student address | Partial by decision | Hosted GoTrue needs two confirmations and has no in-app form; see `docs/day1/email-change-to-student.md` |
-| Guided onboarding for a new account | Partial | Account Settings explains what is missing; there is no step-by-step onboarding |
+| Guided onboarding for a new account | Implemented | `OnboardingChecklist` on the dashboard: four steps derived from the database, each with the action that completes it |
 
 ## 2. Listings
 
@@ -44,7 +45,7 @@ Supabase result.
 | Correct and resubmit a rejected listing | Implemented | status moves `rejected → draft / pending`; "Submit for review" in `My Listings` |
 | Replace or remove photos with re-review | Implemented | adding or removing a photo on an approved listing returns it to `pending`; removal in the wizard |
 | Deactivate a listing without destroying transaction history | Implemented | `deactivated` status and `deactivated_at`; `My Listings` actions |
-| Protect transaction history against listing deletion | Implemented | `ON DELETE RESTRICT` on requests and moderation log, trigger `listings_prevent_history_loss()` |
+| Protect transaction history against listing deletion | Implemented | `ON DELETE RESTRICT` on requests, moderation log, reports and ratings; trigger `listings_prevent_history_loss()` |
 
 ## 3. Discovery
 
@@ -74,6 +75,7 @@ Supabase result.
 | Collection / handover and return confirmations | Implemented | `confirm_handover`, `confirm_return`; both participants confirm; a sale completes at handover |
 | Cancellation after acceptance | Implemented | either participant, until the handover is confirmed; reason, who and when are stored |
 | Requests that existed before the lifecycle migration | Implemented | never changed by the migration; they can be cancelled and replaced by a new request |
+| Overdue rental detection and reporting | Implemented | `20261203104000_overdue_rentals.sql`: derived in `list_my_requests` in the Colombo time zone; shown on the request; `overdue_rentals.test.sql` (14 tests). No penalty and no reminder |
 | "24-hour" cancellation rule | Unresolved | no such rule exists in the repository or in the team plan; see `requirements-and-decisions.md` |
 
 ## 5. Student dashboard
@@ -82,32 +84,36 @@ Supabase result.
 | --- | --- | --- |
 | Own listings with status, rejection reason and actions | Implemented | `MyListings`: Edit, Submit for review, Deactivate, Reactivate, Delete |
 | Requests sent and received with the full lifecycle | Implemented | `RequestsPanel`, `requests.lifecycle.integration.test.ts`, e2e |
-| Bookings (rentals) with dates and status | Missing | navigation entry only; the same requests are shown under Requests Sent / Received |
-| Wishlist, Reviews, Notifications | Missing | navigation entries that open a "later release" placeholder |
-| Purchases, Exchange Offers, Donation Requests | Missing | navigation entries only |
-| Invented statistics and misleading messages | Removed | the member-profile page with invented numbers, the phone-number claims, the rating claims and the "ready for backend integration" toast were removed; see `requirements-and-decisions.md` section 4 |
+| Rental Bookings, Purchases, Exchange Offers, Donation Requests | Implemented | views of the same requests filtered by listing type; they imply no payment, shipment or delivery |
+| Wishlist | Implemented | `20261203106000_wishlist.sql`; private; a listing that stops being published stays in the list, marked; `wishlist.test.sql` (17 tests) |
+| Reviews | Implemented | `20261203105000_ratings.sql`; one rating per participant of a completed request; cannot be changed or removed; `ratings.test.sql` (29 tests) |
+| Notifications | Implemented | `20261203107000_notifications.sql`; written by the trigger on requests; unread count in the dashboard; `notifications.test.sql` (32 tests). No email or push notification |
+| Invented statistics and misleading messages | Removed | the member-profile page with invented numbers, the phone-number claims and the "ready for backend integration" toast were removed; see `requirements-and-decisions.md` section 4 |
 
 ## 6. Admin
 
 | Feature | Status | Evidence |
 | --- | --- | --- |
 | Pending queue, approve / reject, audit log | Implemented | `AdminPendingQueue`, `AdminAuditLog` |
-| Report and dispute handling with permission and audit checks | Missing | "Report this listing" opens a form that is not stored |
+| Listing reports with permission and audit checks | Implemented | `20261203103000_listing_reports.sql`; the report row keeps the reason, the description, the decision, the admin and the time; `listing_reports.test.sql` (33 tests) |
+| Dispute handling between the two participants of a request | Missing | a cancellation records who cancelled and why; there is no dispute process |
 
 ## 7. Priority 2 items
 
-| Feature | Status |
-| --- | --- |
-| Ratings and reviews limited to completed transactions | Missing |
-| Overdue detection and owner reporting | Missing |
-| Wishlist | Missing |
-| In-app notifications | Missing |
+| Feature | Status | Evidence |
+| --- | --- | --- |
+| Ratings limited to completed transactions | Implemented | `ratings.test.sql` (29 tests), `ratings.integration.test.ts` |
+| Overdue detection and owner reporting | Implemented | `overdue_rentals.test.sql` (14 tests); derived, with no penalty and no reminder |
+| Wishlist | Implemented | `wishlist.test.sql` (17 tests), `wishlist-notifications.integration.test.ts` |
+| In-app notifications | Implemented | `notifications.test.sql` (32 tests), `wishlist-notifications.integration.test.ts` |
+| Public reviews with the reviewer's name | Missing | the listing page shows only the seller's average score and the number of ratings |
+| Email or push notifications | Missing | out of scope on this branch |
 
 ## 8. Handover material
 
 | Item | Status |
 | --- | --- |
-| Root `README.md` | Outdated: describes React Native / Expo, Express, MySQL and a `dev` branch, and links to `docs/requirements/`, which does not exist |
+| Root `README.md` | Rewritten: real stack, how to run it, tests, verification status |
 | `docs/listings-schema-draft.md`, `docs/moderation-contract.md`, `docs/admin-qa-matrix.md`, `docs/supabase-auth-rls-test-evidence.md` | October drafts and staging notes; several rules were superseded (student eligibility, photo path, storage folder depth) |
 | `docs/day1/hosted-verification-checklist.md` | Maintained; nothing on it has been run against hosted Supabase |
 | Git LFS assets | Pointer files in this checkout; `git lfs pull` was not run, so the real images were not checked |

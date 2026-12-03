@@ -58,7 +58,7 @@ describe("OnboardingChecklist", () => {
     expect(screen.getByText("Send or answer a request")).toBeTruthy();
     expect(screen.queryByText("Save your CINEC registration number")).toBeTruthy();
 
-    await userEvent.click(screen.getByRole("button", { name: "Post an item" }));
+    await userEvent.click(screen.getByRole("button", { name: "Create a listing" }));
     await userEvent.click(screen.getByRole("button", { name: "Browse listings" }));
     expect(onPost).toHaveBeenCalledTimes(1);
     expect(onBrowse).toHaveBeenCalledTimes(1);
@@ -86,6 +86,6 @@ describe("OnboardingChecklist", () => {
     );
     expect(document.querySelectorAll("li.is-done")).toHaveLength(2);
     expect(screen.queryByRole("button", { name: "Open account settings" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Post an item" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Create a listing" })).toBeTruthy();
   });
 });

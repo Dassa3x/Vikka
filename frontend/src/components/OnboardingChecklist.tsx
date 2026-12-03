@@ -50,7 +50,7 @@ export function OnboardingChecklist({
       label: "Post your first listing",
       done: hasListings,
       note: hasListings ? "" : "An admin approves it before it is public.",
-      action: "Post an item",
+      action: "Create a listing",
       onClick: onPost,
     },
     {
