@@ -93,7 +93,7 @@ export function NotificationsPanel({
         </button>
       </div>
 
-      <div className="filters">
+      <div className="filter-tabs">
         <button type="button" className={!unreadOnly ? "active" : ""} onClick={() => setUnreadOnly(false)}>
           All
         </button>

@@ -91,7 +91,7 @@ export function AdminReportsQueue({ service }: { service: ReportsService }) {
         </button>
       </div>
 
-      <div className="filters">
+      <div className="filter-tabs">
         {FILTERS.map((option) => (
           <button
             type="button"

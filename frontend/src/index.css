@@ -1775,3 +1775,30 @@ section.handoff {
 .onboarding li p {
   margin: 0.25rem 0;
 }
+
+.filter-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 0 18px;
+}
+
+.filter-tabs button {
+  min-height: 40px;
+  padding: 0 16px;
+  border: 1px solid var(--line);
+  border-radius: 99px;
+  background: var(--white);
+  font-weight: 700;
+}
+
+.filter-tabs button.active {
+  color: var(--white);
+  background: var(--ink);
+  border-color: var(--ink);
+}
+
+.filter-tabs button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}

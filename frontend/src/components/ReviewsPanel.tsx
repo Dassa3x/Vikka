@@ -56,7 +56,7 @@ export function ReviewsPanel({ service }: { service: RatingsService }) {
         </button>
       </div>
 
-      <div className="filters">
+      <div className="filter-tabs">
         {TABS.map((tab) => (
           <button
             type="button"
