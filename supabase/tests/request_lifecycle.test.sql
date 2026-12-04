@@ -3,7 +3,7 @@ begin;
 -- Day 2 (03 Dec 2026) - request lifecycle: state machine, overlap protection,
 -- agreed terms, contact privacy, handover and return (migration 20261203102000).
 
-select plan(75);
+select plan(76);
 
 -- ===== Fixture (as superuser) =====
 insert into auth.users (id, email, email_confirmed_at, raw_user_meta_data)
@@ -73,14 +73,34 @@ select is(
   'The request stores the listing terms as they are when it is sent'
 );
 
-select throws_ok(
-  $sql$select public.request_contact_details(
-         (select id from public.requests
-           where listing_id = 'bc000000-0000-4000-8000-000000000001'
-             and requester_id = 'ac000000-0000-4000-8000-00000000000b')
-       )$sql$,
-  '42501',
-  'Contact details are refused before acceptance'
+-- The product decision of 03 Dec 2026 replaced the acceptance-only rule: the
+-- two participants see each other's contact details from the moment the
+-- request is sent. The list view still hides the names until acceptance
+-- (the next check); only the protected function shares them.
+select is(
+  (select (public.request_contact_details(
+            (select id from public.requests
+              where listing_id = 'bc000000-0000-4000-8000-000000000001'
+                and requester_id = 'ac000000-0000-4000-8000-00000000000b')
+          ) ->> 'participant')),
+  'owner',
+  'The requester sees the owner contact details as soon as the request is sent'
+);
+
+select is(
+  (select ((public.request_contact_details(
+              (select id from public.requests
+                where listing_id = 'bc000000-0000-4000-8000-000000000001'
+                  and requester_id = 'ac000000-0000-4000-8000-00000000000b')
+            ) ->> 'phone_verified')
+          || '/'
+          || (public.request_contact_details(
+              (select id from public.requests
+                where listing_id = 'bc000000-0000-4000-8000-000000000001'
+                  and requester_id = 'ac000000-0000-4000-8000-00000000000b')
+            ) ? 'registration_no')::text)),
+  'false/false',
+  'The phone is flagged unverified and the registration number is never returned'
 );
 
 select is(
@@ -264,8 +284,8 @@ select is(
                 and requester_id = 'ac000000-0000-4000-8000-00000000000b'),
             'My plans changed'
           ) ->> 'cancellation_policy')),
-  'pending_confirmation',
-  'The cancellation response says that the cancellation policy is not confirmed yet'
+  '24h_from_acceptance_before_handover',
+  'The cancellation response states the implemented cancellation policy'
 );
 
 select is(
@@ -293,8 +313,9 @@ select throws_ok(
            where listing_id = 'bc000000-0000-4000-8000-000000000001'
              and requester_id = 'ac000000-0000-4000-8000-00000000000b')
        )$sql$,
-  '42501',
-  'Contact details are no longer available after a cancellation'
+  '22023',
+  'no longer shared because this request was cancelled',
+  'Contact details are refused again after a cancellation, with a clear message'
 );
 
 select is(
