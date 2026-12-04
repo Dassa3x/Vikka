@@ -7,6 +7,15 @@ against `tools/local-supabase` (real migrations on PGlite, the same roles and
 row-level security, the same Edge Function handler), plus real PostgreSQL 17
 for the concurrency test.
 
+> **04 Dec 2026 update.** The project reference is now known
+> (`fywxlfuusftsqbosxdzq`, `vikka-staging`) but the hosted database is still
+> unreachable from the agent sandbox, so the steps below are still unrun.
+> `docs/day1/staging-readiness-2026-12-04.md` records what was re-verified
+> (842 SQL / 216 frontend / 154 smoke at `39dbd72`), the current blockers and
+> the exact operator actions. After a `supabase db push`, run
+> `docs/day1/scripts/verify-staging.sh` to check the objects of sections 2, 4,
+> 7 and 8 of this checklist automatically.
+
 Run this list, in order, when the project is available. Tick a step only after
 the stated check returned the stated result.
 
