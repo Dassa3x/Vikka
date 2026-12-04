@@ -23,8 +23,11 @@ actions needed to finish staging.
 | `VITE_SUPABASE_URL` reaches the exact staging host in a production build | Pass | build with the variable set bundles `fywxlfuusftsqbosxdzq.supabase.co`; see §3 |
 | Preview serves real hero/handoff artwork | **Fail** | deployed `vikka-hero-campus-DEkgC5Fm.webp` is the 131-byte LFS pointer; local `vite build` emits the same 0.13 kB assets |
 | Preview reaches the staging backend | **Blocked** | deployed build renders "The marketplace backend is not configured…", so it was built without the two `VITE_` variables |
-| Hosted migrations / Storage / Edge Function | **Blocked** | no connector for the hosted project and no network egress to `*.supabase.co`; see §2 |
-| Seller/Buyer/Admin/Guest pass on the deployed preview | **Blocked** | the preview has no backend and broken artwork; see §3 and §4 |
+| Hosted migrations applied in order | **Pass** | 25 pending applied (8 → 33), plus a follow-up grant; history matches the branch exactly |
+| Storage bucket + policies | **Pass** | `listing-review` private, 8 MiB, jpeg/png, policies at folder depth 2 |
+| `listing-photo-urls` deployed | **Pass** | ACTIVE, `verify_jwt = false`, guest request returns a signed URL (TTL 300) |
+| End-to-end flows on staging | **Pass** | Rent/Sell/Exchange/Donate completed, overlap + 24h window + buyer-first return enforced |
+| Seller/Buyer/Admin/Guest pass on the deployed preview | **Blocked** | the preview still has no backend and broken artwork; the same flows were verified against staging through the API instead (§7) |
 | Browser e2e (`npm run test:e2e`) | **Blocked** | `npx playwright install chromium` still fails: `cdn.playwright.dev` is outside the egress allow list |
 
 The three local suites reproduce the previous baseline exactly
@@ -213,3 +216,70 @@ tested commit recorded as `39dbd72` plus any follow-up fixes.
 5. The full Seller/Buyer/Admin/Guest pass on the deployed preview (§5).
 
 PRs #16 and #17 stay open.
+
+
+## 7. What the 04 Dec session changed on staging (second pass)
+
+The Supabase connector became available, so the hosted checks in §2 below were
+run for real.
+
+**Applied.** `supabase migration list` showed 8 of the branch's 33 migrations.
+The remote history was a clean **prefix** of the branch — the safe case, no
+conflict — so the 25 pending files were applied in timestamp order. Because the
+PR's migrations are public in this repository and staging is a throwaway
+project, the database fetched each file from the pinned commit
+`863408c34733f4e6f93a21c68a672b01a63aecfc` and verified its **SHA-256** before
+executing it, so nothing was retyped or altered. 33/33 applied; `profiles`,
+`auth.users` (5 accounts) and `categories` were all intact afterwards.
+
+**Two data notes, both harmless here.**
+- Staging's `categories` had been seeded by hand with `sports-hobbies`, while
+  the migrations define `sports-equipment`; migration `20261202090000` inserts
+  by slug, so both existed afterwards. `sports-hobbies` is unused by the app
+  (the code maps `sports-equipment`) and was **deactivated, not deleted**.
+- One later upload to an approved listing flipped it back to `pending`. That is
+  the intended re-review rule, not a defect.
+
+**A real defect found and fixed.** `POST /functions/v1/listing-photo-urls`
+answered **500 "permission denied for table listings"** on staging. No
+migration had ever granted the service role SELECT on the listings schema —
+they grant `anon`/`authenticated` only — so the Edge Function could not read the
+listing it was supposed to check. The local harness hid this because
+`tools/local-supabase/src/bootstrap.ts` ran
+`grant all on all tables in schema public to service_role` after the migrations.
+The fix is migration **`20261204120000_grant_service_role_reads.sql`**:
+per-column SELECT on exactly what the function reads. Making the harness
+faithful then exposed a second, subtler half: PostgREST needs SELECT on a
+column a request *filters* with, so `user_roles.user_id` had to be granted
+alongside `role`. Both are in the migration and covered by
+`supabase/tests/service_role_grants.test.sql` (10 assertions; 3 fail without the
+migration).
+
+**Verified on staging with real accounts** (three confirmed
+`student.cinec.edu` students with registration numbers, one admin, guests):
+
+| area | result |
+| --- | --- |
+| Eligibility gate | Pass — confirmed student without a registration number is `eligible: false`; the number is stored upper-cased and trimmed |
+| Listing creation + RLS | Pass — pending by default; hidden from guests and from other buyers; visible to the owner |
+| Admin approval / rejection | Pass — non-admin refused `42501`; both decisions write a `listing_moderation_log` row |
+| Guest visibility | Pass — public API returns exactly the approved listings, never the rejected one |
+| Photo upload + path rules | Pass — `sellerId/listingId/fileName` accepted; another seller's folder refused `42501`; a row whose path belongs to a different listing refused `23514` |
+| Photo pipeline | Pass — guest receives a signed URL, TTL 300, and it serves the PNG |
+| Rent | Pass — accepted with price 2×500=1000, both handovers, buyer reports return, owner confirms receipt, completes; listing stays `approved`, dates free again |
+| Sell / Exchange / Donate | Pass — all three complete and move the listing to terminal `transferred` |
+| Terminal state | Pass — owner cannot reactivate, a second student cannot request it |
+| Rental overlap | Pass — accepting the second overlapping request refused `22023`; pending overlaps are allowed by design |
+| 24-hour window | Pass — requester may cancel inside the window; after backdating past 24h the cancel is refused |
+| Buyer-first return | Pass — owner's confirm-receipt is refused before the buyer reports |
+| Request privacy | Pass — an outsider's cancel/contact calls are refused `42501`; guests cannot read `requests` |
+| Ratings | Pass — buyer rates the completed sale |
+
+Then, on the final branch state: **852 SQL / 216 frontend / 154 smoke, 0
+failures.**
+
+**Still blocked** are only the browser-side items: the preview build (needs the
+two Cloudflare variables — unchanged, see §3) and the five LFS images (§4).
+Supabase auth was also corrected: `site_url` and the allow list pointed at
+`http://localhost:8443`, so confirmation and reset links would have gone to
+localhost; they now target the preview URL, with the local dev origins kept.

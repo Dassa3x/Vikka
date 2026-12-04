@@ -144,10 +144,16 @@ export async function createDatabase(
     await db.query("insert into public._local_migrations (name) values ($1)", [file]);
   }
 
-  // Supabase grants the service role everything in public; the migrations
-  // only grant the anon/authenticated roles, so mirror the platform default.
+  // Supabase only grants the service role what a migration or the dashboard
+  // granted it: a role created by the platform starts with no table
+  // privileges, and the listings migrations grant anon/authenticated only.
+  // This harness used to "grant all ... to service_role" here, which hid a
+  // real defect: on staging the listing-photo-urls Edge Function (which uses
+  // the service key) failed with "permission denied for table listings" until
+  // migration 20261204120000 granted the columns it needs. Do not reintroduce
+  // a blanket grant; add the specific grant to a migration instead.
   await db.exec(`
-    grant all on all tables in schema public to service_role;
+    grant usage on schema public to service_role;
     grant all on all sequences in schema public to service_role;
     grant all on all functions in schema public to service_role;
   `);

@@ -7,14 +7,25 @@ against `tools/local-supabase` (real migrations on PGlite, the same roles and
 row-level security, the same Edge Function handler), plus real PostgreSQL 17
 for the concurrency test.
 
-> **04 Dec 2026 update.** The project reference is now known
-> (`fywxlfuusftsqbosxdzq`, `vikka-staging`) but the hosted database is still
-> unreachable from the agent sandbox, so the steps below are still unrun.
-> `docs/day1/staging-readiness-2026-12-04.md` records what was re-verified
-> (842 SQL / 216 frontend / 154 smoke at `39dbd72`), the current blockers and
-> the exact operator actions. After a `supabase db push`, run
-> `docs/day1/scripts/verify-staging.sh` to check the objects of sections 2, 4,
-> 7 and 8 of this checklist automatically.
+> **04 Dec 2026 update — this list has now been run against staging.** The
+> Supabase connector became available and the hosted project
+> (`fywxlfuusftsqbosxdzq`, `vikka-staging`) was brought up in order:
+> 8 → 33 migrations applied (25 pending, each fetched from the pinned commit
+> `863408c` and SHA-256 verified before execution), the objects of section 2
+> checked, the `listing-review` bucket confirmed private, and
+> `listing-photo-urls` deployed with `verify_jwt = false`. The flows of
+> section 6 were walked through with real accounts.
+>
+> That pass found and fixed a real defect: nothing granted the service role
+> SELECT on the listings schema, so the photo function answered 500 on any
+> hosted project. Migration `20261204120000_grant_service_role_reads.sql`
+> adds the per-column grants and
+> `supabase/tests/service_role_grants.test.sql` pins them.
+>
+> `docs/day1/staging-readiness-2026-12-04.md` §7 is the record of what passed,
+> what changed and what is still blocked (the Cloudflare Preview build and the
+> five LFS images). `docs/day1/scripts/verify-staging.sh` re-checks sections 2,
+> 4, 7 and 8 automatically against any rebuilt staging project.
 
 Run this list, in order, when the project is available. Tick a step only after
 the stated check returned the stated result.
