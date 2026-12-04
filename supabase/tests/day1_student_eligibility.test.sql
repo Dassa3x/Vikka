@@ -121,7 +121,7 @@ set local role authenticated;
 
 select is(
   public.my_marketplace_eligibility(),
-  '{"eligible": true, "student_eligible": true, "admin_exempt": false, "role": "buyer",
+  '{"eligible": true, "student_eligible": true, "demo_access": false, "demo_admin": false, "admin_exempt": false, "role": "buyer",
     "email": "el.ok@student.cinec.edu", "email_confirmed": true, "student_email": true,
     "registration_no_set": true}'::jsonb,
   'The eligible student sees their full state'
@@ -185,7 +185,7 @@ set local role authenticated;
 
 select is(
   public.my_marketplace_eligibility(),
-  '{"eligible": false, "student_eligible": false, "admin_exempt": false, "role": "buyer",
+  '{"eligible": false, "student_eligible": false, "demo_access": false, "demo_admin": false, "admin_exempt": false, "role": "buyer",
     "email": "el.noreg@student.cinec.edu", "email_confirmed": true, "student_email": true,
     "registration_no_set": false}'::jsonb,
   'A student without a number sees what is missing'
@@ -356,7 +356,7 @@ select throws_ok(
 
 select is(
   public.my_marketplace_eligibility(),
-  '{"eligible": false, "student_eligible": false, "admin_exempt": false, "role": "buyer",
+  '{"eligible": false, "student_eligible": false, "demo_access": false, "demo_admin": false, "admin_exempt": false, "role": "buyer",
     "email": "el.personal@gmail.com", "email_confirmed": true, "student_email": false,
     "registration_no_set": true}'::jsonb,
   'The personal account is told its address is not a student address'
@@ -382,7 +382,7 @@ set local role authenticated;
 
 select is(
   public.my_marketplace_eligibility(),
-  '{"eligible": true, "student_eligible": false, "admin_exempt": true, "role": "admin",
+  '{"eligible": true, "student_eligible": false, "demo_access": false, "demo_admin": false, "admin_exempt": true, "role": "admin",
     "email": "el.admin@local.test", "email_confirmed": true, "student_email": false,
     "registration_no_set": false}'::jsonb,
   'The staff admin is eligible through the admin role, not through student status'

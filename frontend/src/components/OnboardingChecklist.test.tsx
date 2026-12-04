@@ -8,6 +8,8 @@ const base: MarketplaceEligibility = {
   eligible: true,
   studentEligible: true,
   adminExempt: false,
+  demoAccess: false,
+  demoAdmin: false,
   role: "buyer",
   email: "a@student.cinec.edu",
   emailConfirmed: true,
@@ -87,5 +89,17 @@ describe("OnboardingChecklist", () => {
     expect(document.querySelectorAll("li.is-done")).toHaveLength(2);
     expect(screen.queryByRole("button", { name: "Open account settings" })).toBeNull();
     expect(screen.getByRole("button", { name: "Create a listing" })).toBeTruthy();
+  });
+
+  it("does not ask an approved demo account for student verification", () => {
+    renderChecklist(
+      { ...base, demoAccess: true, demoAdmin: true, eligible: true, studentEligible: false, studentEmail: false, emailConfirmed: false, registrationNoSet: false },
+      false,
+      false,
+    );
+    expect(document.querySelectorAll("li.is-done")).toHaveLength(2);
+    expect(screen.queryByRole("button", { name: "Open account settings" })).toBeNull();
+    expect(screen.queryByText(/Change the account email in Account Settings/)).toBeNull();
+    expect(screen.queryByText(/cannot be changed later/)).toBeNull();
   });
 });

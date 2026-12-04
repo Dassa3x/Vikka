@@ -8,6 +8,8 @@ const base: MarketplaceEligibility = {
   eligible: false,
   studentEligible: false,
   adminExempt: false,
+  demoAccess: false,
+  demoAdmin: false,
   role: "buyer",
   email: "name@student.cinec.edu",
   emailConfirmed: true,
@@ -32,6 +34,12 @@ describe("eligibilityProblems", () => {
   it("has nothing to ask once the number is saved", () => {
     expect(eligibilityProblems({ ...base, eligible: true, studentEligible: true, registrationNoSet: true })).toEqual([]);
   });
+
+  it("never asks an approved demo account for a student address", () => {
+    expect(
+      eligibilityProblems({ ...base, eligible: true, demoAccess: true, studentEmail: false, emailConfirmed: false }),
+    ).toEqual([]);
+  });
 });
 
 describe("eligibilityLabel", () => {
@@ -44,6 +52,12 @@ describe("eligibilityLabel", () => {
     expect(
       eligibilityLabel({ ...base, eligible: true, adminExempt: true, role: "admin", studentEmail: false }),
     ).toBe("Admin");
+  });
+
+  it("labels an approved demo account as a campus demo, not a verified student", () => {
+    expect(
+      eligibilityLabel({ ...base, eligible: true, demoAccess: true, demoAdmin: true, studentEmail: false, role: "admin" }),
+    ).toBe("Campus demo");
   });
 });
 
@@ -58,6 +72,18 @@ describe("EligibilityNotice", () => {
 
     await user.click(screen.getByRole("button", { name: "Open account settings" }));
     expect(onAction).toHaveBeenCalledTimes(1);
+  });
+
+  it("explains demo access instead of asking for a student address", () => {
+    render(
+      <EligibilityNotice
+        eligibility={{ ...base, eligible: true, demoAccess: true, studentEmail: false, emailConfirmed: false }}
+      />,
+    );
+
+    expect(screen.getByRole("status")).toHaveTextContent("This account has campus demo access.");
+    expect(screen.queryByText(/student.cinec.edu email and a saved registration number./)).not.toBeInTheDocument();
+    expect(screen.queryByRole("listitem")).not.toBeInTheDocument();
   });
 
   it("uses the title it is given and works without an action", () => {

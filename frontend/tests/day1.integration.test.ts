@@ -474,6 +474,8 @@ describe("Day 1: only confirmed students with a registration number may act", ()
       eligible: true,
       studentEligible: true,
       adminExempt: false,
+      demoAccess: false,
+      demoAdmin: false,
       role: "buyer",
       email: identities.find((item) => item.label === "Seller A")!.email,
       emailConfirmed: true,

@@ -25,13 +25,18 @@ export function OnboardingChecklist({
   onBrowse: () => void;
 }) {
   const studentDone = eligibility.studentEmail && eligibility.emailConfirmed;
+  // A demo account was let in on purpose, so the two student-verification steps
+  // are already settled for it and must not ask for anything it cannot do.
+  const verificationDone = studentDone || eligibility.adminExempt || eligibility.demoAccess;
   const steps = [
     {
       label: "Use a confirmed student.cinec.edu email address",
-      done: studentDone || eligibility.adminExempt,
-      note: eligibility.adminExempt
-        ? "Admin accounts do not need student verification."
-        : studentDone
+      done: verificationDone,
+      note: eligibility.demoAccess
+        ? "Campus demo accounts do not need student verification."
+        : eligibility.adminExempt
+          ? "Admin accounts do not need student verification."
+          : studentDone
           ? ""
           : eligibility.studentEmail
             ? "Confirm the address with the link we sent."
@@ -41,8 +46,8 @@ export function OnboardingChecklist({
     },
     {
       label: "Save your CINEC registration number",
-      done: eligibility.registrationNoSet || eligibility.adminExempt,
-      note: eligibility.registrationNoSet || eligibility.adminExempt ? "" : "It is saved once and cannot be changed later.",
+      done: eligibility.registrationNoSet || verificationDone,
+      note: eligibility.registrationNoSet || verificationDone ? "" : "It is saved once and cannot be changed later.",
       action: "Open account settings",
       onClick: onOpenSettings,
     },

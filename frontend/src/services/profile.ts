@@ -35,6 +35,10 @@ export type MarketplaceEligibility = {
   studentEligible: boolean;
   /** Allowed through the admin role instead. */
   adminExempt: boolean;
+  /** Allowed through the campus-demo grant instead of a student address. */
+  demoAccess: boolean;
+  /** A demo account that also holds the admin role: the only demo moderator. */
+  demoAdmin: boolean;
   role: UserRole;
   email: string;
   emailConfirmed: boolean;
@@ -175,6 +179,8 @@ export function createProfileService(client: SupabaseClient) {
             eligible: boolean;
             student_eligible: boolean;
             admin_exempt: boolean;
+            demo_access: boolean;
+            demo_admin: boolean;
             role: UserRole;
             email: string;
             email_confirmed: boolean;
@@ -190,6 +196,8 @@ export function createProfileService(client: SupabaseClient) {
         eligible: row.eligible === true,
         studentEligible: row.student_eligible === true,
         adminExempt: row.admin_exempt === true,
+        demoAccess: row.demo_access === true,
+        demoAdmin: row.demo_admin === true,
         role: row.role,
         email: row.email ?? "",
         emailConfirmed: row.email_confirmed === true,

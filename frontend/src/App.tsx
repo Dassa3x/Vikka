@@ -1859,7 +1859,12 @@ function AccountSettings({ accountName, accountEmail, onNameSaved, eligibility, 
 
       <section className="panel">
         {!services ? <NotConfigured /> : !profileLoaded ? <LoadingBlock label="Loading your profile…" /> :
-          eligibility && !eligibility.studentEmail ? (
+          eligibility && !eligibility.studentEmail && eligibility.demoAccess ? (
+            <div className="form-stack">
+              <h2>Registration number</h2>
+              <p>Campus demo accounts post without a student.cinec.edu address, so no registration number is needed for this account.</p>
+            </div>
+          ) : eligibility && !eligibility.studentEmail ? (
             <div className="form-stack">
               <h2>Registration number</h2>
               <p className="error-text" role="alert">This account must use a student.cinec.edu email address before a registration number can be saved.</p>
