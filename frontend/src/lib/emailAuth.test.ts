@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
   MAX_FULL_NAME,
+  callbackTypeOf,
   isUnconfirmed,
   loginMessage,
   newPasswordMessage,
@@ -147,7 +148,63 @@ describe("resendConfirmation", () => {
       auth: { resend: vi.fn().mockRejectedValue(new Error("network down")) },
     } as unknown as SupabaseClient;
     await expect(resendConfirmation(client, "nimal@example.com", "https://vikka.test/")).resolves.toMatch(
-      /network down/i,
+      /could not reach the server/i,
     );
+  });
+});
+
+describe("resendConfirmation wording", () => {
+  const client = (resend: () => Promise<{ error: unknown }>) =>
+    ({ auth: { resend } } as unknown as SupabaseClient);
+
+  it("points an already-confirmed address at the login form", async () => {
+    const message = await resendConfirmation(
+      client(async () => ({ error: { message: "Email address is already confirmed", code: "email_confirmed" } })),
+      "a@example.com",
+      "https://x/"
+    );
+    expect(message).toContain("already confirmed");
+  });
+
+  it("does not echo a raw server failure", async () => {
+    const message = await resendConfirmation(
+      client(async () => ({ error: { message: "PGRST302 unexpected" } })),
+      "a@example.com",
+      "https://x/"
+    );
+    expect(message).toBe("The confirmation email could not be sent just now. Please try again.");
+  });
+
+  it("turns a thrown network error into a next step", async () => {
+    const message = await resendConfirmation(
+      client(async () => { throw new Error("Failed to fetch"); }),
+      "a@example.com",
+      "https://x/"
+    );
+    expect(message).toContain("Could not reach the server");
+  });
+});
+
+describe("callbackTypeOf", () => {
+  it("reads a recovery link", () => {
+    expect(callbackTypeOf("#access_token=abc&type=recovery&expires_in=3600")).toBe("recovery");
+  });
+
+  it("reads a sign-up confirmation link", () => {
+    expect(callbackTypeOf("#access_token=abc&type=signup")).toBe("signup");
+  });
+
+  it("reads a link whose tokens only arrive in the query string", () => {
+    expect(callbackTypeOf("", "?type=signup&code=xyz")).toBe("signup");
+  });
+
+  it("ignores anything that is not a one-time link we handle", () => {
+    expect(callbackTypeOf("")).toBeNull();
+    expect(callbackTypeOf("#/browse?type=rent")).toBeNull();
+    expect(callbackTypeOf("#access_token=abc&type=magiclink")).toBeNull();
+  });
+
+  it("never returns the tokens themselves", () => {
+    expect(callbackTypeOf("#access_token=secret&refresh_token=other&type=recovery")).toBe("recovery");
   });
 });

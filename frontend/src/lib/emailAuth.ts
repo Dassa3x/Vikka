@@ -21,6 +21,20 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 /** Matches the database constraint on profiles.full_name. */
+/**
+ * Which one-time link, if any, the page was opened from. Read only the type:
+ * the URL also carries session tokens, which must never be stored or logged.
+ * Parse it before creating the Supabase client, since that consumes the tokens.
+ */
+export type CallbackType = "recovery" | "signup" | null;
+
+export function callbackTypeOf(hash: string, search = ""): CallbackType {
+  const fromHash = new URLSearchParams(hash.replace(/^#/, "")).get("type");
+  const fromSearch = new URLSearchParams(search.replace(/^\?/, "")).get("type");
+  const type = fromHash ?? fromSearch;
+  return type === "recovery" || type === "signup" ? type : null;
+}
+
 export const MAX_FULL_NAME = 100;
 export const MIN_PASSWORD = 8;
 
@@ -117,9 +131,19 @@ export async function resendConfirmation(client: SupabaseClient, email: string, 
     if (error.status === 429 || text.includes("rate limit") || text.includes("security purposes")) {
       return "A confirmation email was sent a moment ago. Please wait a minute before asking for another.";
     }
-    return error.message;
+    if (text.includes("already confirmed") || text.includes("email_confirmed")) {
+      return "This address is already confirmed. Log in instead.";
+    }
+    if (text.includes("failed to fetch") || text.includes("network")) {
+      return "Could not reach the server. Check your connection and try again.";
+    }
+    return "The confirmation email could not be sent just now. Please try again.";
   } catch (error) {
-    return (error as Error).message || "The confirmation email could not be sent. Please try again.";
+    const text = ((error as Error)?.message ?? "").toLowerCase();
+    if (text.includes("failed to fetch") || text.includes("network")) {
+      return "Could not reach the server. Check your connection and try again.";
+    }
+    return "The confirmation email could not be sent. Please try again.";
   }
 }
 

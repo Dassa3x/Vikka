@@ -8,6 +8,7 @@ import vikkaLogoLight from "./assets/vikka-logo-light.svg";
 import { getSupabase } from "./lib/supabase";
 import {
   RESEND_COOLDOWN_SECONDS,
+  callbackTypeOf,
   isUnconfirmed,
   loginMessage,
   newPasswordMessage,
@@ -54,13 +55,15 @@ import type { ListingPhoto } from "./services/photos";
 import type { MarketplaceEligibility } from "./services/profile";
 import type { BookedRange, RequestRecord } from "./services/requests";
 
+// Capture the callback before Supabase removes its one-time URL tokens. This
+// must run before the client is created, because creating the client consumes
+// the tokens in the URL. Read only the type; never store or print the tokens.
+const callbackType = callbackTypeOf(window.location.hash, window.location.search);
+const recoveryLinkInUrl = callbackType === "recovery";
+const confirmationLinkInUrl = callbackType === "signup";
+
 // Created once. null means the backend environment variables are not set.
 const supabase = getSupabase();
-
-// Capture the callback before Supabase removes its one-time URL tokens.
-// Read only the type; never store the tokens or print the callback URL.
-const recoveryLinkInUrl =
-  new URLSearchParams(window.location.hash.slice(1)).get("type") === "recovery";
 
 type Page = "home" | "browse" | "detail" | "auth" | "dashboard" | "post" | "admin" | "info";
 type AuthMode = "register" | "login" | "forgot" | "sent" | "reset";
@@ -1037,8 +1040,8 @@ function AuthFlow({
       }
 
       setMode("sent");
-    } catch {
-      setError("Could not send the reset link. Please try again.");
+    } catch (thrown) {
+      setError(recoveryMessage(thrown as { message?: string }));
     } finally {
       setRecoveryBusy(false);
     }
@@ -1067,7 +1070,7 @@ function AuthFlow({
       });
 
       if (changeError) {
-        setError(changeError.message);
+        setError(newPasswordMessage(changeError));
         return;
       }
 
@@ -2454,7 +2457,7 @@ export default function App() {
     return client ? createServices(client) : null;
   }, []);
   const initialRoute: RouteState = window.history.state?.vikka ? window.history.state : routeFromHash() ?? { vikka: true, index: 0, page: "home", browse: defaultBrowse };
-  const [route, setRoute] = useState<RouteState>(initialRoute); const [browseState, setBrowseState] = useState<BrowseState>(initialRoute.browse ?? defaultBrowse); const [feedback, setFeedback] = useState(""); const [requestTarget, setRequestTarget] = useState<ListingSummary | null>(null); const [loggedIn, setLoggedIn] = useState(false); const [signIn, setSignIn] = useState(false); 
+  const [route, setRoute] = useState<RouteState>(initialRoute); const [browseState, setBrowseState] = useState<BrowseState>(initialRoute.browse ?? defaultBrowse); const [feedback, setFeedback] = useState(""); const [feedbackTone, setFeedbackTone] = useState<"success" | "notice">("success"); const [requestTarget, setRequestTarget] = useState<ListingSummary | null>(null); const [loggedIn, setLoggedIn] = useState(false); const [signIn, setSignIn] = useState(false); 
   const [categories, setCategories] = useState<CategoryRecord[]>([]);
   const [accountId, setAccountId] = useState<string | null>(null);
   const [accountEmail, setAccountEmail] = useState("");
@@ -2506,6 +2509,22 @@ export default function App() {
         setAccountEmail(session?.user.email ?? "");
         setAccountName(String(session?.user.user_metadata?.full_name ?? ""));
 
+        // A confirmation link lands with a session already in the URL, so the
+        // person is signed in. Send them to the dashboard and say what happened,
+        // instead of dropping them on a home page that looks untouched.
+        if (confirmationLinkInUrl && !recoveryLinkInUrl) {
+          window.history.replaceState({}, document.title, `${window.location.pathname}#/dashboard`);
+          if (session) {
+            setRoute((current) => ({ ...current, page: "dashboard", dashboardSection: "Overview" }));
+            setFeedbackTone("success");
+            setFeedback("Your email is confirmed. You are signed in.");
+          } else {
+            setRoute((current) => ({ ...current, page: "auth", authMode: "login" }));
+            setFeedbackTone("notice");
+            setFeedback("That confirmation link has expired or was already used. Log in, or request a new link.");
+          }
+        }
+
         if (recoveryLinkInUrl) {
           setRoute((current) => ({
             ...current,
@@ -2513,6 +2532,7 @@ export default function App() {
             authMode: session && !error ? "reset" : "forgot",
           }));
           if (!session || error) {
+            setFeedbackTone("notice");
             setFeedback("Reset link expired or invalid. Request a new link.");
           }
         }
@@ -2520,6 +2540,7 @@ export default function App() {
       .catch(() => {
         if (active && recoveryLinkInUrl) {
           setRoute((current) => ({ ...current, page: "auth", authMode: "forgot" }));
+          setFeedbackTone("notice");
           setFeedback("Could not open the reset link. Request a new one.");
         }
       })
@@ -2586,7 +2607,8 @@ export default function App() {
     const { error } = await client.auth.signOut();
 
     if (error) {
-      window.alert(`Could not log out: ${error.message}`);
+      setFeedbackTone("notice");
+      setFeedback("Could not log out just now. Check your connection and try again.");
       return;
     }
 
@@ -2716,7 +2738,7 @@ export default function App() {
     {!standalone && <Header navigate={navigate} openBrowse={openBrowse} loggedIn={loggedIn} accountName={accountName} categories={categories} />}
     {pageContent}
     {!standalone && <Footer navigate={navigate} openBrowse={openBrowse} />}
-    {feedback && <div className="global-toast" role="status"><Icon name="check" />{feedback}</div>}
+    {feedback && <div className={`global-toast ${feedbackTone}`} role="status"><Icon name={feedbackTone === "success" ? "check" : "bell"} />{feedback}</div>}
     {signIn && <Modal onClose={() => setSignIn(false)}><div className="signin-dialog"><span><Icon name="shield" size={30} /></span><h2>Sign in to continue</h2><p>Log in to Vikka.lk to continue.</p><Button className="full" onClick={() => { setSignIn(false); navigate("auth", { authMode: "register" }) }}>Create an account</Button><Button variant="secondary" className="full" onClick={() => { setSignIn(false); navigate("auth", { authMode: "login" }) }}>Log in</Button><small>Guests can browse listings, prices and general locations, but cannot send requests, save items or post listings.</small></div></Modal>}
     {verificationPrompt && eligibility && <Modal onClose={() => setVerificationPrompt(false)}><div className="signin-dialog"><span><Icon name="shield" size={30} /></span><h2>Confirm your email first</h2><p>Your account cannot send requests until the address is confirmed.</p><EligibilityNotice eligibility={eligibility} title="One step left" onAction={() => { setVerificationPrompt(false); navigate("dashboard", { dashboardSection: "Account Settings" }); }} /><Button variant="secondary" className="full" onClick={() => setVerificationPrompt(false)}>Not now</Button></div></Modal>}
     {requestTarget && services && <RequestDialog listing={requestTarget} service={services.requests} onClose={() => setRequestTarget(null)} />}

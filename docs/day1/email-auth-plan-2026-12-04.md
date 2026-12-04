@@ -147,7 +147,7 @@ Committed on `arena/fca991e7-vikka`, nothing destructive:
 
 | Suite | Result |
 | --- | --- |
-| Frontend vitest | **264 passed / 0 failed / 27 files** (was 248) |
+| Frontend vitest | **272 passed / 0 failed / 27 files** (was 248) |
 | SQL suite | **900 passed / 0 failed / 32 files** |
 | Smoke run | **145 passed / 0 failed** |
 | `tsc --noEmit` | clean |
@@ -159,3 +159,71 @@ Delivering confirmation and reset mail to an ordinary address needs SMTP. Until
 that exists, a real visitor can register but cannot confirm, and a forgotten
 password cannot be recovered. `mailer_autoconfirm` is still `false`; I have not
 changed it.
+
+## 7. What the person sees after each link (added this round)
+
+* A confirmation link now lands on the **dashboard**, signed in, with
+  "Your email is confirmed. You are signed in."
+* A confirmation link that is expired or already used lands on the **login
+  form** with "That confirmation link has expired or was already used. Log in,
+  or request a new link."
+* Warning messages in the toast are amber, not the green success colour, and
+  use a bell icon instead of a tick.
+* A failed logout no longer shows a raw browser alert; it shows a readable
+  notice and leaves the session alone.
+* The one-time-link type is read before the Supabase client is created (the
+  client consumes the tokens), through `callbackTypeOf()` in
+  `src/lib/emailAuth.ts`, with 5 tests. Tokens are never stored or printed.
+
+## 8. The one decision only you can make: how mail leaves the project
+
+Confirmation and reset mail are both sent by the Supabase project. Right now the
+project has **no custom SMTP**, so it uses Supabase's built-in sender, which only
+delivers to addresses on the project's own team. An ordinary visitor therefore
+cannot confirm or reset. Everything else in the flow is finished and tested.
+
+Three ways forward, in the order I recommend them:
+
+### A. Custom SMTP (recommended) — a real transactional sender
+
+Needs a verified sending domain, which you said is out of scope for now, so this
+is the option to pick when Vikka gets its own domain.
+
+1. Create the account (Resend free: 3,000/month, 100/day; Brevo free: 300/day;
+   AWS SES: cheapest at volume).
+2. Have the provider verify the sending domain (SPF + DKIM DNS records).
+3. Supabase dashboard → **Authentication → Emails → SMTP Settings** → enable
+   custom SMTP and enter host, port `587`, username, password, sender address,
+   sender name. The password goes into the Supabase dashboard only — never into
+   this chat, a file, or a Cloudflare variable.
+4. Set **Rate limit for sending emails** to a sane value (it unlocks once
+   custom SMTP is on; the built-in sender is capped at 2/hour).
+5. Send a test sign-up and a password reset to a real outside address.
+
+### B. Brevo "single sender" without a domain (works today, deliverability is weaker)
+
+Brevo lets a Gmail address be a verified *single sender*, so mail can go out
+today without owning a domain. Mail sent `From` a free mailbox is more likely to
+land in spam, and it cannot be authenticated with SPF/DKIM for that domain.
+
+Steps are the same as A, except that in Brevo you verify a single sender address
+instead of a domain, and you use Brevo's SMTP relay credentials
+(`smtp-relay.brevo.com`, port `587`) in the Supabase SMTP form.
+
+### C. Auto-confirm every address (`mailer_autoconfirm: true`) — not recommended
+
+Turns confirmation off entirely. Nobody can confirm, so nobody can reset a
+password either, and any address can be claimed. It makes the tests pass and the
+requirement unmet. I will only change this setting if you tell me to in so many
+words.
+
+### What does not change, whichever you pick
+
+* Nothing about the frontend build, the URL allow-list, or the Cloudflare
+  variables. `VITE_SUPABASE_URL` and the publishable key are already correct;
+  the service-role key is still nowhere near the browser.
+* The redirect allow-list already contains the sandbox preview origin
+  (`https://4173-iepjjkqsp0g42g495bxue.e2b.app`). When the app moves to its real
+  Cloudflare Pages hostname, that hostname must be added to **Authentication →
+  URL Configuration → Redirect URLs** and to `site_url`, or the confirmation and
+  reset links will bounce.

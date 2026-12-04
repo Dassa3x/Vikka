@@ -305,6 +305,7 @@ h3 { line-height: 1.25; }
 .info-panel svg { color: var(--primary); }
 .info-page>.btn { margin-top: 20px; }
 .global-toast { position: fixed; z-index: 150; right: 22px; bottom: 22px; max-width: 390px; display: flex; align-items: center; gap: 9px; padding: 14px 18px; border: 1px solid #b9ded0; border-radius: 13px; color: var(--success); background: white; box-shadow: var(--shadow); font-weight: 700; animation: pop .2s ease; }
+.global-toast.notice { border-color: #f0d9b5; color: var(--warning); background: #fffaf0; }
 .category-section { padding-top: 45px; }
 .category-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
 .category-grid button { min-height: 92px; display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 14px; padding: 18px; border: 1px solid var(--line); border-radius: 16px; background: rgba(255,255,255,.7); text-align: left; transition: transform .2s, border-color .2s, background .2s, box-shadow .2s; }
