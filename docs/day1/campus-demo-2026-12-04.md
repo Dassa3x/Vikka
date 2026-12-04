@@ -89,6 +89,9 @@ Verified state in the database:
 
 ### 3.1 Setting the passwords privately
 
+Step-by-step Windows instructions, including a link-based option that never puts
+a password into SQL: **`docs/day1/set-demo-password-windows-2026-12-04.md`**.
+
 The connector cannot hand a password over privately, so set them yourself and
 never paste them into chat, a repository file, or a build variable.
 

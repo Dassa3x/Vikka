@@ -10,12 +10,21 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js";
  */
 
 const rawUrl = import.meta.env.VITE_SUPABASE_URL as string | undefined;
-const publishableKey = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY as string | undefined;
+export const publishableKey = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY as string | undefined;
 
 function resolveUrl(value: string | undefined): string | undefined {
   if (!value) return undefined;
   if (value.startsWith("/")) return `${window.location.origin}${value}`;
   return value;
+}
+
+/** Read a recovery session out of the URL fragment, used only by the tooling page. */
+export function readRecoveryParams(hash: string): { accessToken: string; refreshToken: string } | null {
+  const params = new URLSearchParams(hash.replace(/^#/, ""));
+  const accessToken = params.get("access_token");
+  const refreshToken = params.get("refresh_token");
+  if (!accessToken || !refreshToken) return null;
+  return { accessToken, refreshToken };
 }
 
 export const supabaseUrl = resolveUrl(rawUrl);
