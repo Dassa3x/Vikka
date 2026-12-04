@@ -53,15 +53,6 @@ h3 { line-height: 1.25; }
 .btn:disabled { opacity: .45; cursor: not-allowed; transform: none; }
 .btn.full { width: 100%; }
 
-/* Google sign-in: the button carries Google's own mark, so it keeps a neutral
-   surface and only borrows Vikka's spacing. */
-.google-signin { margin-bottom: 0.9rem; }
-.google-button { display: flex; align-items: center; justify-content: center; gap: 0.6rem; font-weight: 600; }
-.google-button svg { flex: 0 0 auto; }
-.google-note { margin: 0.55rem 0 0; font-size: 0.82rem; line-height: 1.45; color: #667085; }
-.auth-divider { display: flex; align-items: center; gap: 0.75rem; margin: 1rem 0; color: #98a2b3; font-size: 0.82rem; }
-.auth-divider::before, .auth-divider::after { content: ""; flex: 1; height: 1px; background: var(--line); }
-.auth-divider span { white-space: nowrap; }
 .badge { width: max-content; display: inline-flex; align-items: center; gap: 5px; padding: 5px 9px; border-radius: 99px; font-size: .72rem; font-weight: 700; line-height: 1.1; }
 .badge-neutral { color: #51645f; background: #edf2ef; }
 .badge-verified,.badge-success { color: var(--success); background: var(--mint); }
@@ -513,6 +504,12 @@ legend { margin-bottom: 10px; font-weight: 700; }
 .cost-row { display: flex; justify-content: space-between; color: var(--muted); font-size: .86rem; }
 .cost-row.total { padding-top: 14px; border-top: 1px solid var(--line); color: var(--ink); font-size: 1rem; }
 .helper,label small { color: var(--muted); font-size: .75rem; font-weight: 400; }
+
+/* The "send the confirmation email again" control sits under the message that
+   explains why it is useful, so it reads as part of the sentence. */
+.resend-row { margin: .35rem 0 .9rem; }
+.resend-row .text-link { font-size: .85rem; }
+.resend-row .text-link:disabled { color: var(--muted); cursor: default; text-decoration: none; }
 .choice-list { display: grid; gap: 9px; }
 .choice { display: flex; align-items: flex-start; gap: 11px; padding: 15px; border: 1px solid var(--line); border-radius: 13px; }
 .choice.active { border-color: var(--primary); background: var(--mint-soft); }

@@ -95,6 +95,14 @@ const userJson = (user: UserRow) => ({
 /** GoTrue stand-in: only the email/password flows the Vikka app uses. */
 export class LocalAuth {
   private sessions = new Map<string, { userId: string; expiresAt: number }>();
+
+  /**
+   * Session ids that have been signed out. A real Supabase project rejects an
+   * access token whose session was revoked; without this, `signOut()` only
+   * dropped the refresh token and the old access token kept working until it
+   * expired, which is not what users experience.
+   */
+  private revokedSessions = new Set<string>();
   private pendingTokens = new Map<
     string,
     { userId: string; type: "confirmation" | "recovery" | "email_change"; arm?: "current" | "new" }
@@ -219,6 +227,9 @@ export class LocalAuth {
     if (!claims) {
       throw new ApiError(401, { message: "Invalid or expired token", code: "bad_jwt" });
     }
+    if (claims.session_id && this.revokedSessions.has(claims.session_id)) {
+      throw new ApiError(401, { message: "Invalid or expired token", code: "session_not_found" });
+    }
     const user = await this.findById(claims.sub);
     if (!user) {
       throw new ApiError(403, { message: "User from sub claim in JWT does not exist", code: "user_not_found" });
@@ -264,6 +275,7 @@ export class LocalAuth {
         ? verifyJwt(authorization.slice(7), this.options.jwtSecret)
         : null;
       if (claims?.session_id) {
+        this.revokedSessions.add(claims.session_id);
         for (const [token, session] of this.sessions) {
           if (session.userId === claims.sub && token.slice(0, 16) === claims.session_id) {
             this.sessions.delete(token);
@@ -271,6 +283,10 @@ export class LocalAuth {
         }
       }
       return new Response(null, { status: 204 });
+    }
+
+    if (method === "POST" && path === "/resend") {
+      return this.resend(await json(), url.searchParams.get("redirect_to"));
     }
 
     if (method === "POST" && path === "/recover") {
@@ -446,6 +462,36 @@ export class LocalAuth {
       const token = randomBytes(24).toString("hex");
       this.pendingTokens.set(token, { userId: user.id, type: "recovery" });
       this.sendMail(email, "recovery", token, redirectTo, user);
+    }
+
+    return Response.json({});
+  }
+
+  /**
+   * POST /resend — the confirmation email again.
+   *
+   * Only a signup confirmation is supported here, which is the only one the
+   * app asks for. Like the hosted API, an unknown or already-confirmed address
+   * is answered the same way, so the endpoint cannot be used to discover who
+   * has an account.
+   */
+  private async resend(body: Record<string, unknown>, redirectParam: string | null): Promise<Response> {
+    const type = String(body.type ?? "signup");
+    const email = String(body.email ?? "").trim().toLowerCase();
+    const redirectTo = String(body.redirectTo ?? body.redirect_to ?? redirectParam ?? "http://localhost/");
+
+    if (type !== "signup") {
+      throw new ApiError(422, { code: "validation_failed", message: `Resend does not support type ${type}` });
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      throw new ApiError(422, { code: "validation_failed", message: "Unable to validate email address: invalid format" });
+    }
+
+    const user = await this.findByEmail(email);
+    if (user && !user.email_confirmed_at) {
+      const token = randomBytes(24).toString("hex");
+      this.pendingTokens.set(token, { userId: user.id, type: "signup" });
+      this.sendMail(email, "confirmation", token, redirectTo, user);
     }
 
     return Response.json({});

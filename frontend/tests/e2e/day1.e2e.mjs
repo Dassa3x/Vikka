@@ -135,7 +135,7 @@ const imagesLoaded = async (page, selector) => {
 const login = async (page, email, password = PASSWORDS[email]) => {
   await ready(page);
   await page.getByRole("button", { name: "Log in", exact: true }).click();
-  await page.getByLabel("Student email").fill(email);
+  await page.getByLabel("Email", { exact: true }).fill(email);
   await page.getByLabel("Password", { exact: true }).fill(password);
   await page.locator('form button[type="submit"]').click();
   await page.waitForSelector(".portal", { timeout: 20_000 });
@@ -458,39 +458,42 @@ try {
   check("guest is asked to sign in before sending a request", await guestPage.getByText("Sign in to continue").isVisible());
 
   await ready(guestPage, "/#/dashboard");
-  check("guest cannot open the dashboard", await guestPage.getByLabel("Student email").isVisible());
+  check("guest cannot open the dashboard", await guestPage.getByLabel("Email", { exact: true }).isVisible());
 
-  // A new student registers. With email confirmation switched off the account
-  // is signed in straight away.
+  // A new person registers. The server runs with --auto-confirm, so there is no
+  // mail to open and sign-up lands in the dashboard; with confirmation switched
+  // on the same form stops at the "Check your email" step instead.
   const signupContext = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   const signupPage = await signupContext.newPage();
   watch(signupPage);
-  const signupEmail = `e2e.student.${STAMP}@student.cinec.edu`;
+  const signupEmail = `e2e.person.${STAMP}@example.com`;
   const signupPassword = `E2e-${STAMP}-pass`;
   await ready(signupPage);
   await signupPage.getByRole("button", { name: "Log in", exact: true }).click();
   await signupPage.getByRole("button", { name: "Create an account" }).click();
-  await signupPage.getByLabel("Full name").fill("E2E Student");
+  await signupPage.getByLabel("Full name").fill("E2E Person");
   await signupPage.getByLabel("Password", { exact: true }).fill(signupPassword);
   await signupPage.getByLabel("Confirm password").fill(signupPassword);
   await signupPage.getByRole("checkbox").check();
 
-  // A personal address is refused before any account is created.
-  await signupPage.getByLabel("Student email").fill(`e2e.personal.${STAMP}@gmail.com`);
+  // The full name is required before anything is sent.
+  await signupPage.getByLabel("Full name").fill("   ");
+  await signupPage.getByLabel("Email", { exact: true }).fill(signupEmail);
   await signupPage.getByRole("button", { name: "Create account" }).click();
   check(
-    "a personal email address cannot create an account",
-    (await signupPage.getByText("Use your CINEC student email address (name@student.cinec.edu).").isVisible()) &&
+    "a registration without a full name is refused before it is sent",
+    (await signupPage.getByText("Enter your full name.").isVisible()) &&
       (await signupPage.locator(".portal").count()) === 0,
   );
 
-  await signupPage.getByLabel("Student email").fill(signupEmail);
+  await signupPage.getByLabel("Full name").fill("E2E Person");
+  await signupPage.getByLabel("Email", { exact: true }).fill(signupEmail);
   await signupPage.getByRole("button", { name: "Create account" }).click();
   await signupPage.waitForSelector(".portal", { timeout: 20_000 });
   check(
-    "a new student registers and lands in the dashboard with their name",
+    "a new person registers and lands in the dashboard with their name",
     (await signupPage.locator(".portal-top h1").innerText()) === "Overview" &&
-      (await signupPage.locator(".portal-profile strong").innerText()) === "E2E Student",
+      (await signupPage.locator(".portal-profile strong").innerText()) === "E2E Person",
   );
 
   // The account exists but cannot act until the registration number is saved.

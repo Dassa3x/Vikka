@@ -6,7 +6,16 @@ import heroCampus from "./assets/vikka-hero-campus.webp";
 import vikkaLogo from "./assets/vikka-logo.svg";
 import vikkaLogoLight from "./assets/vikka-logo-light.svg";
 import { getSupabase } from "./lib/supabase";
-import { clearOAuthParams, googleMessage, oauthResultFromUrl, startGoogleSignIn } from "./lib/google";
+import {
+  RESEND_COOLDOWN_SECONDS,
+  isUnconfirmed,
+  loginMessage,
+  newPasswordMessage,
+  recoveryMessage,
+  resendConfirmation,
+  signupMessage,
+  validateRegistration,
+} from "./lib/emailAuth";
 import { EmptyBlock, ErrorBlock, LoadingBlock, NotConfigured, PhotoLoadNotice } from "./components/Feedback";
 import { EligibilityNotice, eligibilityLabel } from "./components/EligibilityNotice";
 import { PhotoPicker } from "./components/PhotoPicker";
@@ -868,6 +877,12 @@ function AuthFlow({
   const [signupEmail, setSignupEmail] = useState("");
   const [signupBusy, setSignupBusy] = useState(false);
 
+  // The address whose confirmation email may be sent again, and the cooldown
+  // that keeps one person from using up the project's hourly mail allowance.
+  const [unconfirmedAddress, setUnconfirmedAddress] = useState("");
+  const [resendBusy, setResendBusy] = useState(false);
+  const [resendWait, setResendWait] = useState(0);
+
   const [recoveryEmail, setRecoveryEmail] = useState("");
   const [recoveryBusy, setRecoveryBusy] = useState(false);
 
@@ -875,60 +890,7 @@ function AuthFlow({
   const [confirmNewPassword, setConfirmNewPassword] = useState("");
   const [resetBusy, setResetBusy] = useState(false);
 
-  const [googleBusy, setGoogleBusy] = useState(false);
-
-  // A failed or cancelled Google handshake comes back to this page as query
-  // parameters. Say what happened once, then clean the URL.
-  useEffect(() => {
-    const result = oauthResultFromUrl(window.location.search, window.location.hash);
-    if (!result) return;
-    setError(result.error);
-    clearOAuthParams();
-  }, []);
-
   if (!supabase) return <NotConfigured />;
-
-  const handleGoogle = async () => {
-    if (googleBusy) return;
-    setError("");
-    setNotice("");
-    setGoogleBusy(true);
-    try {
-      const message = await startGoogleSignIn(supabase);
-      if (message) {
-        setError(message);
-        setGoogleBusy(false);
-      }
-      // Otherwise the browser is on its way to Google; the button stays busy
-      // so it cannot be pressed twice.
-    } catch (error) {
-      setError(googleMessage(error));
-      setGoogleBusy(false);
-    }
-  };
-
-  const googleButton = (
-    <div className="google-signin">
-      <button
-        type="button"
-        className="btn btn-secondary full google-button"
-        onClick={() => void handleGoogle()}
-        disabled={googleBusy || loginBusy || signupBusy}
-      >
-        <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
-          <path fill="#4285F4" d="M23.5 12.3c0-.8-.1-1.6-.2-2.3H12v4.5h6.4a5.5 5.5 0 0 1-2.4 3.6v3h3.9c2.3-2.1 3.6-5.2 3.6-8.8Z" />
-          <path fill="#34A853" d="M12 24c3.2 0 5.9-1.1 7.9-2.9l-3.9-3a7.2 7.2 0 0 1-10.7-3.8H1.3v3.1A12 12 0 0 0 12 24Z" />
-          <path fill="#FBBC05" d="M5.3 14.3a7.2 7.2 0 0 1 0-4.6V6.6H1.3a12 12 0 0 0 0 10.8l4-3.1Z" />
-          <path fill="#EA4335" d="M12 4.8c1.8 0 3.4.6 4.6 1.8l3.5-3.5A12 12 0 0 0 1.3 6.6l4 3.1A7.2 7.2 0 0 1 12 4.8Z" />
-        </svg>
-        {googleBusy ? "Taking you to Google…" : "Continue with Google"}
-      </button>
-      <p className="google-note">
-        Google signs you in without a password. If you already have an account
-        with the same email address, you keep it.
-      </p>
-    </div>
-  );
 
   const handleLogin = async () => {
     if (loginBusy) return;
@@ -944,11 +906,13 @@ function AuthFlow({
       });
 
       if (loginError) {
-        setError(loginError.message);
+        setError(loginMessage(loginError, loginEmail.trim()));
+        if (isUnconfirmed(loginError)) setUnconfirmedAddress(loginEmail.trim());
         return;
       }
 
       setLoginPassword("");
+      setUnconfirmedAddress("");
       done();
     } catch {
       setError("Could not log in. Please check your connection and try again.");
@@ -956,6 +920,53 @@ function AuthFlow({
       setLoginBusy(false);
     }
   };
+
+  // Counts the cooldown down once a second while a resend is cooling off.
+  useEffect(() => {
+    if (resendWait <= 0) return;
+    const timer = window.setTimeout(() => setResendWait((seconds) => Math.max(0, seconds - 1)), 1000);
+    return () => window.clearTimeout(timer);
+  }, [resendWait]);
+
+  const resend = async (address: string) => {
+    if (resendBusy || resendWait > 0) return;
+
+    setError("");
+    setNotice("");
+    setResendBusy(true);
+
+    const failure = await resendConfirmation(supabase, address, `${window.location.origin}/`);
+
+    setResendBusy(false);
+
+    if (failure) {
+      setError(failure);
+      return;
+    }
+
+    setUnconfirmedAddress("");
+    setResendWait(RESEND_COOLDOWN_SECONDS);
+    setNotice(`A new confirmation email is on its way to ${address.trim()}. Open the link in it, then log in.`);
+  };
+
+  // The same button in two places: the "check your email" step and a refused
+  // login, so a lost first email never leaves anybody stuck.
+  const resendButton = (address: string) => (
+    <p className="resend-row">
+      <button
+        type="button"
+        className="text-link"
+        onClick={() => void resend(address)}
+        disabled={resendBusy || resendWait > 0}
+      >
+        {resendBusy
+          ? "Sending…"
+          : resendWait > 0
+            ? `Send the confirmation email again in ${resendWait}s`
+            : "Send the confirmation email again"}
+      </button>
+    </p>
+  );
 
   const submitEmail = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -967,8 +978,9 @@ function AuthFlow({
     const password = String(form.get("password") ?? "");
     const confirmPassword = String(form.get("confirmPassword") ?? "");
 
-    if (password !== confirmPassword) {
-      setError("Passwords do not match.");
+    const invalid = validateRegistration({ fullName, email, password, confirmPassword });
+    if (invalid) {
+      setError(invalid);
       return;
     }
 
@@ -986,7 +998,7 @@ function AuthFlow({
       });
 
       if (signupError) {
-        setError(signupError.message);
+        setError(signupMessage(signupError));
         return;
       }
 
@@ -999,8 +1011,8 @@ function AuthFlow({
 
       setSignupEmail(email);
       setStep(2);
-    } catch {
-      setError("Could not create your account. Please try again.");
+    } catch (thrown) {
+      setError(signupMessage(thrown as { message?: string }));
     } finally {
       setSignupBusy(false);
     }
@@ -1020,7 +1032,7 @@ function AuthFlow({
       );
 
       if (resetError) {
-        setError(resetError.message);
+        setError(recoveryMessage(resetError));
         return;
       }
 
@@ -1114,9 +1126,6 @@ function AuthFlow({
           </button>
         </p>
 
-        {googleButton}
-        <p className="auth-divider"><span>or use your email and password</span></p>
-
         <form
           className="form-stack"
           onSubmit={(e) => {
@@ -1160,6 +1169,7 @@ function AuthFlow({
               {error}
             </p>
           )}
+          {unconfirmedAddress && resendButton(unconfirmedAddress)}
 
           <Button type="submit" className="full" disabled={loginBusy}>
             {loginBusy ? "Logging in..." : "Log in"}
@@ -1171,11 +1181,6 @@ function AuthFlow({
         <span className="step-label">Account recovery</span>
         <h2>Reset your password</h2>
         <p>Enter your account email. We’ll send you a password reset link.</p>
-        <p className="google-note">
-          Only accounts with a password can reset one. If you sign in with Google,
-          use “Continue with Google” on the login page instead — there is no
-          password to reset.
-        </p>
 
         <form className="form-stack" onSubmit={requestPasswordReset}>
           <label>
@@ -1292,9 +1297,6 @@ function AuthFlow({
                   </button>
                 </p>
 
-                {googleButton}
-                <p className="auth-divider"><span>or create an account with an email and password</span></p>
-
                 <form onSubmit={submitEmail} className="form-stack">
                   <label>
                     Full name
@@ -1370,6 +1372,17 @@ function AuthFlow({
                   <strong>{signupEmail}</strong>.
                 </p>
                 <p>Open that link, then return here and log in.</p>
+                <p className="helper">
+                  The link confirms the address and signs you in. It can be used once,
+                  and it stops working after a while — ask for a new one if it has.
+                </p>
+                {notice && <p role="status">{notice}</p>}
+                {error && (
+                  <p className="error-text" role="alert">
+                    {error}
+                  </p>
+                )}
+                {resendButton(signupEmail)}
                 <Button className="full" onClick={() => setMode("login")}>
                   Go to log in
                 </Button>
@@ -2478,15 +2491,6 @@ export default function App() {
           }));
         }
 
-        // A Google (or any OAuth) handshake ends with a session on the page
-        // the browser was sent back to. Whoever came back signed in goes to the
-        // dashboard, exactly as after a password login.
-        const cameBackFromOAuth =
-          window.location.search.includes("code=") || window.location.hash.includes("access_token=");
-        if (event === "SIGNED_IN" && session && cameBackFromOAuth) {
-          clearOAuthParams();
-          setRoute((current) => ({ ...current, page: "dashboard", dashboardSection: "Overview" }));
-        }
       }
     );
 
