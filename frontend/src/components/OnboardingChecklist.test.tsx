@@ -6,15 +6,17 @@ import type { MarketplaceEligibility } from "../services/profile";
 
 const base: MarketplaceEligibility = {
   eligible: true,
-  studentEligible: true,
+  studentEligible: false,
+  campusVerified: false,
+  campusComingSoon: true,
   adminExempt: false,
   demoAccess: false,
   demoAdmin: false,
   role: "buyer",
-  email: "a@student.cinec.edu",
+  email: "someone@example.com",
   emailConfirmed: true,
-  studentEmail: true,
-  registrationNoSet: true,
+  studentEmail: false,
+  registrationNoSet: false,
 };
 
 const renderChecklist = (
@@ -58,7 +60,6 @@ describe("OnboardingChecklist", () => {
 
     expect(screen.getByText("Post your first listing")).toBeTruthy();
     expect(screen.getByText("Send or answer a request")).toBeTruthy();
-    expect(screen.queryByText("Save your CINEC registration number")).toBeTruthy();
 
     await userEvent.click(screen.getByRole("button", { name: "Create a listing" }));
     await userEvent.click(screen.getByRole("button", { name: "Browse listings" }));
@@ -66,40 +67,29 @@ describe("OnboardingChecklist", () => {
     expect(onBrowse).toHaveBeenCalledTimes(1);
   });
 
-  it("explains what is missing for an account that cannot use the marketplace yet", async () => {
-    const { onOpenSettings } = renderChecklist(
-      { ...base, eligible: false, studentEligible: false, studentEmail: false, registrationNoSet: false },
-      false,
-      false,
-    );
+  it("asks only for the email confirmation, never for campus details", async () => {
+    const { onOpenSettings } = renderChecklist({ ...base, eligible: false, emailConfirmed: false }, false, false);
 
-    expect(screen.getByText(/Change the account email in Account Settings/)).toBeTruthy();
-    expect(screen.getByText(/cannot be changed later/)).toBeTruthy();
+    expect(screen.getByText("Confirm your email address")).toBeTruthy();
+    expect(screen.getByText(/Open the link we emailed you/)).toBeTruthy();
+    expect(screen.queryByText(/registration number/i)).toBeNull();
+    expect(screen.queryByText(/student\.cinec\.edu/)).toBeNull();
 
-    await userEvent.click(screen.getAllByRole("button", { name: "Open account settings" })[0]);
+    await userEvent.click(screen.getByRole("button", { name: "Resend the link" }));
     expect(onOpenSettings).toHaveBeenCalledTimes(1);
   });
 
-  it("does not ask an admin for student verification", () => {
-    renderChecklist(
-      { ...base, adminExempt: true, studentEligible: false, studentEmail: false, registrationNoSet: false },
-      false,
-      false,
-    );
-    expect(document.querySelectorAll("li.is-done")).toHaveLength(2);
-    expect(screen.queryByRole("button", { name: "Open account settings" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Create a listing" })).toBeTruthy();
+  it("does not ask an admin for campus verification", () => {
+    renderChecklist({ ...base, adminExempt: true, role: "admin" }, false, false);
+    expect(document.querySelectorAll("li.is-done")).toHaveLength(1);
+    expect(screen.queryByText(/registration number/i)).toBeNull();
+    expect(screen.queryByText(/student\.cinec\.edu/)).toBeNull();
   });
 
-  it("does not ask an approved demo account for student verification", () => {
-    renderChecklist(
-      { ...base, demoAccess: true, demoAdmin: true, eligible: true, studentEligible: false, studentEmail: false, emailConfirmed: false, registrationNoSet: false },
-      false,
-      false,
-    );
-    expect(document.querySelectorAll("li.is-done")).toHaveLength(2);
-    expect(screen.queryByRole("button", { name: "Open account settings" })).toBeNull();
-    expect(screen.queryByText(/Change the account email in Account Settings/)).toBeNull();
-    expect(screen.queryByText(/cannot be changed later/)).toBeNull();
+  it("does not ask an approved demo account for campus verification", () => {
+    renderChecklist({ ...base, demoAccess: true, demoAdmin: true }, false, false);
+    expect(document.querySelectorAll("li.is-done")).toHaveLength(1);
+    expect(screen.queryByText(/registration number/i)).toBeNull();
+    expect(screen.queryByText(/Change the account email/)).toBeNull();
   });
 });

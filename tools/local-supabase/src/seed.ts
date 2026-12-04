@@ -47,10 +47,11 @@ const SPECS = [
  * Creates the four local test identities. Passwords are random per run and
  * are only printed to the console, never stored in the repository.
  *
- * The three students are confirmed student.cinec.edu accounts and save a
- * registration number through public.set_my_registration_no, exactly as the
- * app does, so they pass the student-eligibility rule. The admin keeps a
- * non-student address and is allowed by the admin exception.
+ * The three students are confirmed student.cinec.edu accounts. Since the
+ * public-marketplace model (migration 20261204190000) a confirmed address is
+ * all the marketplace requires, so they need no registration number, and
+ * public.set_my_registration_no is closed while campus verification is
+ * "coming soon". The admin keeps a non-student address and moderates.
  */
 export async function seedTestIdentities(local: LocalSupabase): Promise<TestIdentity[]> {
   const identities: TestIdentity[] = [];
@@ -78,10 +79,11 @@ export async function seedTestIdentities(local: LocalSupabase): Promise<TestIden
       const { error } = await client.rpc("set_my_registration_no", {
         p_registration_no: spec.registrationNo,
       });
-      // With a persistent data directory the number is already saved, and
-      // the protected flow refuses a second write.
-      if (error && !/already set/i.test(error.message)) {
-        throw new Error(`${spec.label}: registration number could not be saved: ${error.message}`);
+      // Campus verification is closed while it is "coming soon", so the call
+      // is expected to be refused. It is made only to prove the refusal is
+      // the friendly one and not a crash; anything else is a real failure.
+      if (error && !/Campus verification is not open yet|already set/i.test(error.message)) {
+        throw new Error(`${spec.label}: unexpected answer while saving a registration number: ${error.message}`);
       }
     }
 

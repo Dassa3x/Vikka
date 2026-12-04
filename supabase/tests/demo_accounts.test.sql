@@ -1,6 +1,7 @@
 begin;
 
--- Campus presentation (04 Dec 2026) - demo accounts (migration 20261204180000).
+-- Campus presentation (04 Dec 2026) - demo accounts (migration 20261204180000),
+-- re-read under the public-marketplace model (migration 20261204190000).
 --
 -- The demo grant is an alternative route to marketplace *writes* for a small,
 -- admin-managed allow list. These assertions pin three things:
@@ -13,7 +14,7 @@ begin;
 --      is never an admin, it cannot grant itself or anyone else demo access,
 --      and reading (Home/Browse) stays public.
 
-select plan(30);
+select plan(31);
 
 -- ===== Fixture (as superuser) =====
 
@@ -228,8 +229,14 @@ select public.revoke_demo_access('ad000000-0000-4000-8000-000000000002');
 select is(public.is_demo_account('ad000000-0000-4000-8000-000000000002'), false,
   'A revoked account is no longer a demo account');
 
-select is(public.has_marketplace_access('ad000000-0000-4000-8000-000000000002'), false,
-  'A revoked Gmail account loses marketplace access again');
+-- Marketplace access no longer depends on the demo list, because any confirmed
+-- address may write. The revoke therefore removes the demo flag and nothing
+-- else; the account keeps the access every confirmed account has.
+select is(public.is_demo_account('ad000000-0000-4000-8000-000000000002'), false,
+  'A revoked account is off the demo allow list');
+
+select is(public.has_marketplace_access('ad000000-0000-4000-8000-000000000002'), true,
+  'A revoked account keeps the access every confirmed account has, not more');
 
 select is(public.is_eligible_student('ad000000-0000-4000-8000-000000000005'), true,
   'The student rule is still the student rule');

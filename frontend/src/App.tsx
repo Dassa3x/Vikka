@@ -20,7 +20,6 @@ import { RequestDialog } from "./components/RequestDialog";
 import { ReviewsPanel } from "./components/ReviewsPanel";
 import { WishlistPanel } from "./components/WishlistPanel";
 import { RequestsPanel } from "./components/RequestsPanel";
-import { RegistrationNumberForm } from "./components/RegistrationNumberForm";
 import { ContactPhoneForm } from "./components/ContactPhoneForm";
 import { createServices } from "./services";
 import { ServicesProvider, useServices } from "./services/context";
@@ -112,12 +111,6 @@ function browseFromQuery(query: string): BrowseState {
     page: Number.isInteger(page) && page > 0 ? page : 1,
   };
 }
-
-/**
- * The only address domain that can create an account. The database repeats
- * this rule (public.is_student_email); this check only saves a round trip.
- */
-const STUDENT_EMAIL_PATTERN = /^[^@\s]+@student\.cinec\.edu$/i;
 
 const PAGES: Page[] = ["home", "browse", "detail", "auth", "dashboard", "post", "admin", "info"];
 
@@ -374,14 +367,14 @@ function Home({ navigate, openBrowse, openItem }: { navigate: (p: Page, state?: 
   return <main>
     <section className="hero section">
       <div className="hero-copy reveal">
-        <Badge tone="verified"><Icon name="shield" size={14} /> Built for CINEC students</Badge>
+        <Badge tone="verified"><Icon name="shield" size={14} /> Built for the CINEC community</Badge>
         <h1>Good things deserve a <em>second story.</em></h1>
         <p>Rent, buy, exchange or share what you need—within a campus community you can trust.</p>
         <form className="hero-search" onSubmit={(e) => { e.preventDefault(); openBrowse("All", null, heroQuery); }}>
           <Icon name="search" /><input aria-label="Search items" placeholder="Search cameras, calculators, books and more" value={heroQuery} onChange={(e) => setHeroQuery(e.target.value)} /><Button type="submit">Search</Button>
         </form>
         <div className="hero-actions"><Button onClick={() => openBrowse()}>Browse items <Icon name="arrow" /></Button><Button variant="secondary" onClick={() => navigate("auth", { authMode: "register" })}>Post an item</Button></div>
-        <div className="trust-row"><span><Icon name="check" /> CINEC students only</span><span><Icon name="check" /> No hidden fees</span><span><Icon name="check" /> Contact stays private</span></div>
+        <div className="trust-row"><span><Icon name="check" /> Open to everyone</span><span><Icon name="check" /> No hidden fees</span><span><Icon name="check" /> Contact stays private</span></div>
       </div>
       <div className="hero-collage reveal delay">
         <div className="collage-float collage-main-wrap">
@@ -477,11 +470,11 @@ function Home({ navigate, openBrowse, openItem }: { navigate: (p: Page, state?: 
           <Badge tone="light">Your safety matters</Badge>
           <h2>Share items.<br />Keep your details private.</h2>
           <p>
-            Anyone can browse. Only accounts with a confirmed
-            student.cinec.edu email and a saved registration number can post
-            listings or send requests. The other person’s name and account
-            email are shared with you once a request is sent, and stop being
-            shared when it is cancelled.
+            Anyone can browse. Create a free account with any email address,
+            confirm it, and you can post listings and send requests straight
+            away. The other person’s name and account email are shared with
+            you once a request is sent, and stop being shared when it is
+            cancelled.
           </p>
           <Button
             variant="secondary"
@@ -497,8 +490,8 @@ function Home({ navigate, openBrowse, openItem }: { navigate: (p: Page, state?: 
           {[
             [
               "shield",
-              "Student-only requests",
-              "A confirmed student.cinec.edu account is required to contact an owner.",
+              "Verified accounts",
+              "Every account is tied to a confirmed email address before it can contact an owner.",
             ],
             [
               "check",
@@ -925,11 +918,6 @@ function AuthFlow({
       return;
     }
 
-    if (!STUDENT_EMAIL_PATTERN.test(email)) {
-      setError("Use your CINEC student email address (name@student.cinec.edu). Other addresses cannot join the marketplace.");
-      return;
-    }
-
     setError("");
     setSignupBusy(true);
 
@@ -1080,14 +1068,14 @@ function AuthFlow({
           }}
         >
           <label>
-            Student email
+            Email
             <input
               type="email"
               required
               value={loginEmail}
               onChange={(e) => setLoginEmail(e.target.value)}
               autoComplete="email"
-              placeholder="name@student.cinec.edu"
+              placeholder="you@example.com"
             />
           </label>
 
@@ -1205,7 +1193,7 @@ function AuthFlow({
       <div className="auth-art">
         <Brand onClick={onHome} />
         <div>
-          <Badge tone="light">CINEC student community</Badge>
+          <Badge tone="light">CINEC community marketplace</Badge>
           <h1>Start your next campus exchange.</h1>
           <p>Useful things, trusted people, and a little less waste.</p>
         </div>
@@ -1231,7 +1219,7 @@ function AuthFlow({
             {step === 1 && (
               <>
                 <span className="step-label">Create account</span>
-                <h2>Create your student account</h2>
+                <h2>Create your account</h2>
                 <p>
                   Already a member?{" "}
                   <button
@@ -1253,15 +1241,15 @@ function AuthFlow({
                   </label>
 
                   <label>
-                    Student email
+                    Email
                     <input
                       name="email"
                       type="email"
                       required
-                      placeholder="name@student.cinec.edu"
+                      placeholder="you@example.com"
                       aria-invalid={!!error}
                     />
-                    <small>Only student.cinec.edu addresses can create an account.</small>
+                    <small>Any email address works. You will get a link to confirm it.</small>
                     {error && (
                       <small className="error-text">{error}</small>
                     )}
@@ -1784,7 +1772,6 @@ function AccountSettings({ accountName, accountEmail, onNameSaved, eligibility, 
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
-  const [registrationNo, setRegistrationNo] = useState<string | null>(null);
   const [contactPhone, setContactPhone] = useState<string | null>(null);
   const [profileLoaded, setProfileLoaded] = useState(false);
 
@@ -1798,7 +1785,6 @@ function AccountSettings({ accountName, accountEmail, onNameSaved, eligibility, 
     void services.profile.fetchMyProfile().then((result) => {
       if (!active) return;
       if (!result.error) {
-        setRegistrationNo(result.data.registrationNo);
         setContactPhone(result.data.contactPhone);
         if (result.data.fullName) setName(result.data.fullName);
       }
@@ -1858,25 +1844,21 @@ function AccountSettings({ accountName, accountEmail, onNameSaved, eligibility, 
       </form>
 
       <section className="panel">
-        {!services ? <NotConfigured /> : !profileLoaded ? <LoadingBlock label="Loading your profile…" /> :
-          eligibility && !eligibility.studentEmail && eligibility.demoAccess ? (
-            <div className="form-stack">
-              <h2>Registration number</h2>
-              <p>Campus demo accounts post without a student.cinec.edu address, so no registration number is needed for this account.</p>
-            </div>
-          ) : eligibility && !eligibility.studentEmail ? (
-            <div className="form-stack">
-              <h2>Registration number</h2>
-              <p className="error-text" role="alert">This account must use a student.cinec.edu email address before a registration number can be saved.</p>
-            </div>
-          ) : eligibility && !eligibility.emailConfirmed ? (
-            <div className="form-stack">
-              <h2>Registration number</h2>
-              <p className="error-text" role="alert">Confirm your student.cinec.edu email address before a registration number can be saved.</p>
-            </div>
-          ) : (
-            <RegistrationNumberForm service={services.profile} initialValue={registrationNo} onSaved={() => onEligibilityChanged()} />
+        {/* Campus verification is not open yet. Nothing here asks for a
+            registration number, because no normal action needs one. */}
+        <div className="form-stack">
+          <h2>Campus verification</h2>
+          <p>
+            <Badge tone="neutral">Coming soon</Badge> Later you will be able to add
+            your CINEC student details and get a verified badge. It is not needed to
+            post listings or send requests today, and no account is verified yet.
+          </p>
+          {eligibility && !eligibility.emailConfirmed && (
+            <p className="error-text" role="alert">
+              Confirm your email address with the link we sent, then you can post right away.
+            </p>
           )}
+        </div>
       </section>
 
       <section className="panel">
@@ -2068,7 +2050,7 @@ function ListingWizard({ listingId, close, eligibility, eligibilityLoading, onOp
 
     // The database enforces the same rule; this stops the write before it starts.
     if (eligibility && !eligibility.eligible) {
-      setFormError("Your account cannot post listings yet. Finish your student verification in Account Settings.");
+      setFormError("Your account cannot post yet. Open the confirmation link we emailed you, then try again.");
       return;
     }
 
@@ -2098,7 +2080,7 @@ function ListingWizard({ listingId, close, eligibility, eligibilityLoading, onOp
       setBusy(null);
       setFormError(saved.error.message);
       if (saved.error.fields) setErrors(saved.error.fields as ListingValidationErrors);
-      if (saved.error.code === "student_eligibility") onEligibilityChanged();
+      if (saved.error.code === "email_confirmation") onEligibilityChanged();
       return;
     }
 
@@ -2159,13 +2141,13 @@ function ListingWizard({ listingId, close, eligibility, eligibilityLoading, onOp
 
   if (editError) return <main className="wizard-page"><div className="wizard-shell"><ErrorBlock message={editError} /><div className="wizard-actions"><Button variant="secondary" onClick={close}>Back to dashboard</Button></div></div></main>;
 
-  if (eligibilityLoading) return <main className="wizard-page"><div className="wizard-shell"><LoadingBlock label="Checking your student verification…" /></div></main>;
+  if (eligibilityLoading) return <main className="wizard-page"><div className="wizard-shell"><LoadingBlock label="Checking your account…" /></div></main>;
 
   if (eligibility && !eligibility.eligible) {
     return (
       <main className="wizard-page">
         <div className="wizard-shell">
-          <EligibilityNotice eligibility={eligibility} title="You cannot post a listing yet" onAction={onOpenSettings} />
+          <EligibilityNotice eligibility={eligibility} title="Confirm your email to post" onAction={onOpenSettings} />
           <div className="wizard-actions"><Button variant="secondary" onClick={close}>Back to dashboard</Button></div>
         </div>
       </main>
@@ -2656,8 +2638,8 @@ export default function App() {
     {pageContent}
     {!standalone && <Footer navigate={navigate} openBrowse={openBrowse} />}
     {feedback && <div className="global-toast" role="status"><Icon name="check" />{feedback}</div>}
-    {signIn && <Modal onClose={() => setSignIn(false)}><div className="signin-dialog"><span><Icon name="shield" size={30} /></span><h2>Sign in to continue</h2><p>Log in with your CINEC student account to continue.</p><Button className="full" onClick={() => { setSignIn(false); navigate("auth", { authMode: "register" }) }}>Create student account</Button><Button variant="secondary" className="full" onClick={() => { setSignIn(false); navigate("auth", { authMode: "login" }) }}>Log in</Button><small>Guests can browse listings, prices and general locations, but cannot send requests, save items or post listings.</small></div></Modal>}
-    {verificationPrompt && eligibility && <Modal onClose={() => setVerificationPrompt(false)}><div className="signin-dialog"><span><Icon name="shield" size={30} /></span><h2>Student verification needed</h2><p>Your account cannot send requests yet.</p><EligibilityNotice eligibility={eligibility} title="What is missing" onAction={() => { setVerificationPrompt(false); navigate("dashboard", { dashboardSection: "Account Settings" }); }} /><Button variant="secondary" className="full" onClick={() => setVerificationPrompt(false)}>Not now</Button></div></Modal>}
+    {signIn && <Modal onClose={() => setSignIn(false)}><div className="signin-dialog"><span><Icon name="shield" size={30} /></span><h2>Sign in to continue</h2><p>Log in to Vikka.lk to continue.</p><Button className="full" onClick={() => { setSignIn(false); navigate("auth", { authMode: "register" }) }}>Create an account</Button><Button variant="secondary" className="full" onClick={() => { setSignIn(false); navigate("auth", { authMode: "login" }) }}>Log in</Button><small>Guests can browse listings, prices and general locations, but cannot send requests, save items or post listings.</small></div></Modal>}
+    {verificationPrompt && eligibility && <Modal onClose={() => setVerificationPrompt(false)}><div className="signin-dialog"><span><Icon name="shield" size={30} /></span><h2>Confirm your email first</h2><p>Your account cannot send requests until the address is confirmed.</p><EligibilityNotice eligibility={eligibility} title="One step left" onAction={() => { setVerificationPrompt(false); navigate("dashboard", { dashboardSection: "Account Settings" }); }} /><Button variant="secondary" className="full" onClick={() => setVerificationPrompt(false)}>Not now</Button></div></Modal>}
     {requestTarget && services && <RequestDialog listing={requestTarget} service={services.requests} onClose={() => setRequestTarget(null)} />}
   </div></ServicesProvider>;
 }

@@ -5,9 +5,10 @@
  * - the registration number is written once through set_my_registration_no,
  *   which trims, upper-cases and validates it on the server;
  * - the role is read from user_roles and is never writable by the client;
- * - marketplace access (confirmed student.cinec.edu email plus a saved
- *   registration number, or the admin role) is computed by the database and
- *   only read here through my_marketplace_eligibility.
+ * - marketplace access (a confirmed email address, and nothing else) is
+ *   computed by the database and only read here through
+ *   my_marketplace_eligibility. Campus verification is reported as coming
+ *   soon and is never required.
  */
 
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -31,8 +32,12 @@ export type MyProfile = {
 export type MarketplaceEligibility = {
   /** May create listings, upload photos, send and answer requests. */
   eligible: boolean;
-  /** Confirmed student.cinec.edu email and a saved registration number. */
+  /** Campus verification: a confirmed student.cinec.edu email and a saved
+   *  registration number. Not open yet, so false for every account today. */
   studentEligible: boolean;
+  /** Campus verification exists in the product but is not open to anyone yet. */
+  campusVerified: boolean;
+  campusComingSoon: boolean;
   /** Allowed through the admin role instead. */
   adminExempt: boolean;
   /** Allowed through the campus-demo grant instead of a student address. */
@@ -171,13 +176,15 @@ export function createProfileService(client: SupabaseClient) {
     try {
       const { data, error } = await client.rpc("my_marketplace_eligibility");
       if (error) {
-        return fail(toServiceError(error, "Your student verification could not be checked. Please try again."));
+        return fail(toServiceError(error, "Your account could not be checked. Please try again."));
       }
 
       const row = data as
         | {
             eligible: boolean;
             student_eligible: boolean;
+            campus_verified: boolean;
+            campus_coming_soon: boolean;
             admin_exempt: boolean;
             demo_access: boolean;
             demo_admin: boolean;
@@ -189,12 +196,14 @@ export function createProfileService(client: SupabaseClient) {
           }
         | null;
       if (!row) {
-        return fail({ code: "not_authenticated", message: "Please log in to see your student verification." });
+        return fail({ code: "not_authenticated", message: "Please log in to see your account." });
       }
 
       return ok({
         eligible: row.eligible === true,
         studentEligible: row.student_eligible === true,
+        campusVerified: row.campus_verified === true,
+        campusComingSoon: row.campus_coming_soon === true,
         adminExempt: row.admin_exempt === true,
         demoAccess: row.demo_access === true,
         demoAdmin: row.demo_admin === true,
@@ -205,7 +214,7 @@ export function createProfileService(client: SupabaseClient) {
         registrationNoSet: row.registration_no_set === true,
       });
     } catch (error) {
-      return fail(toServiceError(error, "Your student verification could not be checked. Please try again."));
+      return fail(toServiceError(error, "Your account could not be checked. Please try again."));
     }
   }
 

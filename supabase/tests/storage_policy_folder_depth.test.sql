@@ -10,7 +10,7 @@ begin;
 -- hosted project. The local shim follows the hosted definition, so these
 -- tests fail if either the policies or the shim count the file name again.
 
-select plan(17);
+select plan(19);
 
 -- ===== Fixture (as superuser) =====
 -- Seller A is a confirmed student with a registration number. Seller B has no
@@ -144,23 +144,45 @@ select is(
 );
 
 -- ===== Seller B, no registration number =====
+-- Since migration 20261204190000 a confirmed address is all that is needed, so
+-- this seller may write. The ownership and folder-depth rules still decide the
+-- rest, and are asserted after the upload.
 select set_config('request.jwt.claims', '{"sub":"a9000000-0000-4000-8000-00000000000b","role":"authenticated"}', true);
 set local role authenticated;
 
-select throws_ok(
+select lives_ok(
   $sql$insert into storage.objects (bucket_id, name, owner)
        values ('listing-review',
                'a9000000-0000-4000-8000-00000000000b/b9000000-0000-4000-8000-000000000002/other.jpg',
                'a9000000-0000-4000-8000-00000000000b')$sql$,
+  'A confirmed seller may upload even without a registration number'
+);
+
+select throws_ok(
+  $sql$insert into storage.objects (bucket_id, name, owner)
+       values ('listing-review',
+               'a9000000-0000-4000-8000-0000000000aa/b9000000-0000-4000-8000-000000000002/other.jpg',
+               'a9000000-0000-4000-8000-0000000000aa')$sql$,
   '42501',
-  'A seller without a registration number cannot upload'
+  null,
+  'The same seller still cannot upload into another seller''s folder'
+);
+
+select throws_ok(
+  $sql$insert into storage.objects (bucket_id, name, owner)
+       values ('listing-review',
+               'a9000000-0000-4000-8000-00000000000b/b9000000-0000-4000-8000-000000000002/nested/x.jpg',
+               'a9000000-0000-4000-8000-00000000000b')$sql$,
+  '42501',
+  null,
+  'The same seller still cannot use a nested key'
 );
 
 select lives_ok(
   $sql$delete from storage.objects
        where bucket_id = 'listing-review'
-         and name = 'a9000000-0000-4000-8000-00000000000b/b9000000-0000-4000-8000-000000000002/front.jpg'$sql$,
-  'A delete that no policy allows runs without an error'
+         and name = 'a9000000-0000-4000-8000-00000000000b/b9000000-0000-4000-8000-000000000002/other.jpg'$sql$,
+  'The seller can delete the object it just uploaded'
 );
 
 reset role;
@@ -169,7 +191,7 @@ select is(
   (select count(*)::int from storage.objects
    where name = 'a9000000-0000-4000-8000-00000000000b/b9000000-0000-4000-8000-000000000002/front.jpg'),
   1,
-  'The object of the ineligible seller is still there'
+  'The pre-existing object of that seller is untouched'
 );
 
 select * from finish();

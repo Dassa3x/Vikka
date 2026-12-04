@@ -3,7 +3,7 @@ begin;
 -- Day 2 (03 Dec 2026) - listing management: owner edits, resubmission,
 -- deactivation and delete protection (migration 20261203100000).
 
-select plan(37);
+select plan(39);
 
 -- ===== Fixture (as superuser) =====
 -- Seller A and User B are confirmed students with a registration number.
@@ -296,15 +296,30 @@ select throws_ok(
   'A listing with moderation history cannot be deleted'
 );
 
--- ===== Seller C: an ineligible account cannot edit =====
+-- ===== Seller C: a confirmed account without a registration number may edit =====
+-- Under the public-marketplace rule (migration 20261204190000) the registration
+-- number is no longer a prerequisite. The row policy still decides: only the
+-- seller, and only while the listing is draft, pending, rejected or deactivated.
 reset role;
 select set_config('request.jwt.claims', '{"sub":"aa000000-0000-4000-8000-00000000000d","role":"authenticated"}', true);
 set local role authenticated;
 
-select throws_ok(
+select lives_ok(
   $sql$update public.listings set title = 'Edited without registration number' where id = 'ba000000-0000-4000-8000-00000000000b'$sql$,
-  '42501',
-  'An account without a registration number cannot edit its listing'
+  'An account without a registration number may edit its own draft'
+);
+
+-- Row level security filters the other seller's row out, so the statement
+-- succeeds and changes nothing.
+select lives_ok(
+  $sql$update public.listings set title = 'Not mine' where id = 'ba000000-0000-4000-8000-000000000001'$sql$,
+  'The update of another seller''s listing is filtered by row level security'
+);
+
+select isnt(
+  (select title from public.listings where id = 'ba000000-0000-4000-8000-000000000001'),
+  'Not mine',
+  'The other seller''s listing is unchanged'
 );
 
 reset role;

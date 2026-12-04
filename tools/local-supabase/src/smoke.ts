@@ -76,6 +76,22 @@ const registerConfirmed = async (email: string, password: string, fullName: stri
   return client;
 };
 
+/** Signs a new account up and leaves the confirmation link unopened. */
+const registerUnconfirmed = async (email: string, password: string, fullName: string): Promise<SupabaseClient> => {
+  const client = clientFor();
+  const { error } = await client.auth.signUp({
+    email,
+    password,
+    options: { data: { full_name: fullName } },
+  });
+  if (error) throw new Error(`sign up failed for ${email}: ${error.message}`);
+  if (client.auth.getSession) {
+    const { data } = await client.auth.getSession();
+    if (data.session) throw new Error(`an unconfirmed account must not get a session: ${email}`);
+  }
+  return client;
+};
+
 const eligibility = async (client: SupabaseClient) => {
   const { data, error } = await client.rpc("my_marketplace_eligibility");
   if (error) throw new Error(`eligibility failed: ${error.message}`);
@@ -170,18 +186,19 @@ try {
   );
 
   record(
-    "seeded registration number is on the profile",
-    (profile as { registration_no: string | null }).registration_no === "CIN/2023/0001",
+    "campus verification stores no registration number on the profile",
+    (profile as { registration_no: string | null }).registration_no === null,
     JSON.stringify(profile),
   );
 
   const { error: regAgain } = await sellerA.rpc("set_my_registration_no", {
     p_registration_no: "CIN/2023/9999",
   });
-  expectError("registration number cannot be changed by the student", regAgain, "42501");
-
-  const { error: regBad } = await sellerA.rpc("set_my_registration_no", { p_registration_no: "ab" });
-  expectError("invalid registration number is refused", regBad, "22023");
+  record(
+    "campus verification answers with a coming-soon message",
+    regAgain?.code === "42501" && /Campus verification is not open yet/.test(regAgain.message),
+    regAgain?.message ?? "accepted",
+  );
 
   const listingA = await createListing(sellerA, {
     seller_id: sellerAId,
@@ -861,102 +878,202 @@ try {
   const none = await sellerA.functions.invoke("listing-photo-urls", { body: { listingIds: [] } });
   expectError("the function refuses an empty list", none.error);
 
-  // --------------------------------------------------- student eligibility
-  group = "Student eligibility";
+  // ------------------------------------------------- marketplace eligibility
+  // The public-marketplace rule (migration 20261204190000): a confirmed
+  // address is all a normal account needs. Campus verification grants nothing
+  // today and is reported as coming soon, and no account is badged.
+  group = "Marketplace eligibility";
   const stamp = Date.now();
   const sellerAEligibility = await eligibility(sellerA);
   record(
-    "Seller A is eligible: confirmed student address and a number",
+    "a confirmed account is eligible without a campus address or number",
     sellerAEligibility.eligible &&
-      sellerAEligibility.student_email &&
-      sellerAEligibility.registration_no_set &&
-      !sellerAEligibility.admin_exempt,
+      !sellerAEligibility.admin_exempt &&
+      !sellerAEligibility.campus_verified &&
+      !sellerAEligibility.registration_no_set,
+    JSON.stringify(sellerAEligibility),
+  );
+
+  record(
+    "campus verification is reported as coming soon",
+    (sellerAEligibility as { campus_coming_soon?: boolean }).campus_coming_soon === true,
     JSON.stringify(sellerAEligibility),
   );
 
   const adminEligibility = await eligibility(admin);
   record(
-    "the admin is eligible through the admin role only",
-    adminEligibility.eligible && adminEligibility.admin_exempt && !adminEligibility.student_eligible,
+    "the admin is a regular account too, told apart only by its role",
+    adminEligibility.eligible && adminEligibility.email_confirmed && adminEligibility.admin_exempt,
     JSON.stringify(adminEligibility),
   );
+
+  // No separate branch for admins: an admin whose address is unconfirmed has
+  // no marketplace access, exactly like anybody else.
+  const adminId = (await admin.auth.getUser()).data.user!.id;
+  const adminUnconfirmed = await local.runner.superuser(async (tx) => {
+    await tx.query("update auth.users set email_confirmed_at = null where id = $1", [adminId]);
+    const row = await tx.query<{ access: boolean }>("select public.has_marketplace_access($1) as access", [adminId]);
+    await tx.query("update auth.users set email_confirmed_at = now() where id = $1", [adminId]);
+    return row.rows[0]?.access === false;
+  });
+  record("the admin role grants no access of its own", adminUnconfirmed, String(adminUnconfirmed));
 
   const { error: guestEligibility } = await guest.rpc("my_marketplace_eligibility");
   expectError("a guest cannot read an eligibility state", guestEligibility, "42501");
 
-  const noNumber = await registerConfirmed(`smoke.noreg.${stamp}@student.cinec.edu`, "smoke-password-1", "No Number");
-  const noNumberId = (await noNumber.auth.getUser()).data.user!.id;
-  const noNumberState = await eligibility(noNumber);
+  // A brand-new account on an ordinary address, with no demo grant and no
+  // campus credentials: everything a regular user needs must work.
+  const newcomer = await registerConfirmed(`smoke.newcomer.${stamp}@outlook.com`, "smoke-password-1", "Newcomer");
+  const newcomerId = (await newcomer.auth.getUser()).data.user!.id;
+  const newcomerState = await eligibility(newcomer);
   record(
-    "a student without a number is not eligible yet",
-    !noNumberState.eligible && noNumberState.student_email && !noNumberState.registration_no_set,
-    JSON.stringify(noNumberState),
+    "a new account on an ordinary address is eligible at once",
+    newcomerState.eligible && newcomerState.email_confirmed && !newcomerState.student_email,
+    JSON.stringify(newcomerState),
   );
 
-  const { error: noNumberDraft } = await draftListing(noNumber, noNumberId);
-  expectError("direct API: a draft is refused without a number", noNumberDraft, "42501");
+  const { error: newcomerDraft, data: newcomerDraftRow } = await newcomer
+    .from("listings")
+    .insert({
+      seller_id: newcomerId,
+      title: "Barely used graphing calculator",
+      description: "Bought last semester, all keys work, cover included.",
+      category_id: categoryId,
+      listing_type: "sell",
+      price: 2500,
+      location: "Malabe",
+      condition: "Good",
+      status: "draft",
+    })
+    .select("id")
+    .single();
   record(
-    "the refusal carries the eligibility hint",
-    (noNumberDraft as { hint?: string } | null)?.hint === "student_eligibility",
-    JSON.stringify(noNumberDraft),
+    "the new account can create a listing immediately",
+    !newcomerDraft && Boolean(newcomerDraftRow),
+    newcomerDraft?.message ?? String(newcomerDraftRow?.id),
   );
 
-  const noNumberUpload = await uploadPhoto(
-    noNumber,
-    noNumberId,
-    "00000000-0000-4000-8000-0000000000aa",
-    fileFrom("x.png", "image/png", png(8, [1, 2, 3])),
+  const newcomerListingId = (newcomerDraftRow as { id: string } | null)?.id ?? "";
+  const newcomerUpload = await uploadPhoto(
+    newcomer,
+    newcomerId,
+    newcomerListingId,
+    fileFrom("front.png", "image/png", png(8, [4, 5, 6])),
   );
-  expectError("a photo upload is refused without a number", noNumberUpload.error);
+  record("the new account can upload a photo", !newcomerUpload.error, newcomerUpload.error?.message ?? "");
 
-  const { error: noNumberRequest } = await noNumber.rpc("submit_request", { p_listing_id: listingA });
-  expectError("a request is refused without a number", noNumberRequest, "42501");
+  if (!newcomerUpload.error) {
+    const path = (newcomerUpload.data as { path: string }).path;
+    const { error: imageRow } = await addImageRow(newcomer, newcomerListingId, path, 0);
+    record("the new account can record the photo on the listing", !imageRow, imageRow?.message ?? "");
 
-  const { error: noNumberRespond } = await noNumber.rpc("respond_to_request", {
-    p_request_id: requestId,
-    p_decision: "accepted",
+    const { error: submitNewcomer } = await newcomer
+      .from("listings")
+      .update({ status: "pending" })
+      .eq("id", newcomerListingId);
+    record("the new account can submit the listing for review", !submitNewcomer, submitNewcomer?.message ?? "");
+
+    const { error: approveOwn } = await newcomer.rpc("admin_approve_listing", {
+      p_listing_id: newcomerListingId,
+    });
+    expectError("the new account cannot approve its own listing", approveOwn, "42501");
+
+    const { error: selfAdmin } = await newcomer.rpc("admin_approve_listing", {
+      p_listing_id: listingA,
+    });
+    expectError("the new account cannot approve any listing", selfAdmin, "42501");
+  } else {
+    record("the new account can record the photo on the listing", false, "no upload");
+    record("the new account can submit the listing for review", false, "no upload");
+    record("the new account cannot approve its own listing", false, "no upload");
+    record("the new account cannot approve any listing", false, "no upload");
+  }
+
+  const { error: newcomerRequest } = await newcomer.rpc("submit_request", {
+    p_listing_id: listingA,
+    p_message: "Is this still available?",
   });
-  expectError("answering a request is refused without a number", noNumberRespond, "42501");
+  record("the new account can send a request", !newcomerRequest, newcomerRequest?.message ?? "");
 
-  const { error: noNumberCancel } = await noNumber.rpc("cancel_request", { p_request_id: requestId });
-  expectError("cancelling a request is refused without a number", noNumberCancel, "42501");
+  // The admin role is not reachable from a normal session.
+  const { error: selfRole } = await newcomer
+    .from("user_roles")
+    .update({ role: "admin" })
+    .eq("user_id", newcomerId);
+  record("a normal account cannot make itself an admin", Boolean(selfRole), selfRole?.message ?? "no error");
 
-  const { data: savedNumber, error: savedNumberError } = await noNumber.rpc("set_my_registration_no", {
-    p_registration_no: "  smoke/noreg/001 ",
-  });
+  const newcomerRole = await local.runner.superuser((tx) =>
+    tx.query<{ role: string }>("select role from public.user_roles where user_id = $1", [newcomerId]),
+  );
   record(
-    "saving the number through the protected flow works",
-    !savedNumberError && savedNumber === "SMOKE/NOREG/001",
-    savedNumberError?.message ?? String(savedNumber),
+    "the role is still the default buyer",
+    newcomerRole.rows[0]?.role === "buyer",
+    JSON.stringify(newcomerRole.rows),
   );
 
-  const { error: noNumberDraftAfter } = await draftListing(noNumber, noNumberId);
-  record("the same account may create a draft afterwards", !noNumberDraftAfter, noNumberDraftAfter?.message ?? "");
-
-  const personal = await registerConfirmed(`smoke.personal.${stamp}@gmail.com`, "smoke-password-2", "Personal");
-  const personalId = (await personal.auth.getUser()).data.user!.id;
-  const personalState = await eligibility(personal);
+  const { error: newcomerReg } = await newcomer.rpc("set_my_registration_no", {
+    p_registration_no: "SMOKE/NEWCOMER/001",
+  });
   record(
-    "a personal address is not eligible",
-    !personalState.eligible && !personalState.student_email && personalState.email_confirmed,
-    JSON.stringify(personalState),
+    "the new account is never asked for a registration number",
+    newcomerReg?.code === "42501" && /Campus verification is not open yet/.test(newcomerReg.message),
+    newcomerReg?.message ?? "accepted",
   );
 
-  const { error: personalNumber } = await personal.rpc("set_my_registration_no", {
-    p_registration_no: "SMOKE/PERSONAL/001",
+  // No badge: the seller status of an unverified account is false.
+  const { data: badge } = await guest.rpc("approved_listing_seller_status", {
+    p_listing_ids: [listingA],
   });
-  expectError("a personal address cannot claim a registration number", personalNumber, "42501");
+  record(
+    "an unverified seller is not badged as a campus student",
+    (badge as { seller_confirmed_student: boolean }[] | null)?.[0]?.seller_confirmed_student === false,
+    JSON.stringify(badge),
+  );
 
-  const { error: personalDraft } = await draftListing(personal, personalId);
-  expectError("a personal address cannot create a listing", personalDraft, "42501");
+  // An account that never opened its confirmation link writes nothing,
+  // and Supabase itself refuses to give it a session.
+  const unconfirmed = await registerUnconfirmed(`smoke.unconfirmed.${stamp}@outlook.com`, "smoke-password-6", "Unconfirmed");
+  const { error: unconfirmedSignIn } = await unconfirmed.auth.signInWithPassword({
+    email: `smoke.unconfirmed.${stamp}@outlook.com`,
+    password: "smoke-password-6",
+  });
+  record(
+    "an unconfirmed address cannot sign in",
+    Boolean(unconfirmedSignIn),
+    unconfirmedSignIn?.message ?? "signed in",
+  );
 
-  const { error: personalRequest } = await personal.rpc("submit_request", { p_listing_id: listingA });
-  expectError("a personal address cannot send a request", personalRequest, "42501");
+  const unconfirmedId = await local.runner.superuser(async (tx) => {
+    const row = await tx.query<{ id: string }>("select id::text as id from auth.users where email = $1", [
+      `smoke.unconfirmed.${stamp}@outlook.com`,
+    ]);
+    return row.rows[0]?.id ?? "";
+  });
+  record(
+    "the unconfirmed account has no confirmation timestamp",
+    Boolean(unconfirmedId) &&
+      (
+        await local.runner.superuser(async (tx) => {
+          const row = await tx.query<{ confirmed: boolean }>(
+            "select email_confirmed_at is not null as confirmed from auth.users where id = $1",
+            [unconfirmedId],
+          );
+          return row.rows[0]?.confirmed === false;
+        })
+      ),
+    unconfirmedId || "no user",
+  );
 
-  const lookalike = await registerConfirmed(`smoke.lookalike.${stamp}@student.cinec.edu.lk`, "smoke-password-3", "Lookalike");
-  const lookalikeId = (await lookalike.auth.getUser()).data.user!.id;
-  const { error: lookalikeDraft } = await draftListing(lookalike, lookalikeId);
-  expectError("a lookalike domain cannot create a listing", lookalikeDraft, "42501");
+  // With the mail step skipped, the database rule still holds: an unconfirmed
+  // address has no marketplace access.
+  const unconfirmedAccess = await local.runner.superuser((tx) =>
+    tx.query<{ access: boolean }>("select public.has_marketplace_access($1) as access", [unconfirmedId]),
+  );
+  record(
+    "an unconfirmed address has no marketplace access",
+    unconfirmedAccess.rows[0]?.access === false,
+    JSON.stringify(unconfirmedAccess.rows),
+  );
 
   // ---------------------------------------------- email change is confirmed
   group = "Email change";
@@ -965,184 +1082,93 @@ try {
       .reverse()
       .find((item) => item.type === "email_change" && item.to === address && item.arm === arm);
 
-  // Seller B, a student, changes to a personal address. With "Secure email
-  // change" on, one link goes to each address and both are needed.
-  const sellerBAddress = byLabel("Seller B").email;
-  const personalAddress = `smoke.changed.${stamp}@gmail.com`;
-  const { data: changedUser, error: changeError } = await sellerC.auth.updateUser({ email: personalAddress });
+  // The newcomer changes to another ordinary address. With "Secure email
+  // change" on, one link goes to each address and both are needed. Where the
+  // account sits in the marketplace does not depend on which address it uses,
+  // so these checks are about the change itself and the data behind it.
+  const newcomerLogin = (await newcomer.auth.getUser()).data.user!.email!;
+  const changedAddress = `smoke.changed.${stamp}@gmail.com`;
+  const { data: changedUser, error: changeError } = await newcomer.auth.updateUser({ email: changedAddress });
   record(
     "a requested email change does not change the account yet",
-    !changeError && changedUser.user?.email === sellerBAddress && changedUser.user?.new_email === personalAddress,
+    !changeError && changedUser.user?.email === newcomerLogin && changedUser.user?.new_email === changedAddress,
     changeError?.message ?? `${changedUser.user?.email} -> ${changedUser.user?.new_email}`,
   );
 
-  const toNew = lastChangeMail(personalAddress, "new");
-  const toCurrent = lastChangeMail(sellerBAddress, "current");
+  const toNew = lastChangeMail(changedAddress, "new");
+  const toCurrent = lastChangeMail(newcomerLogin, "current");
   record(
     "one link goes to the new address and one to the current address",
     Boolean(toNew) && Boolean(toCurrent),
     `${toNew?.to ?? "none"} / ${toCurrent?.to ?? "none"}`,
   );
 
-  const stillEligible = await eligibility(sellerC);
+  const stillEligible = await eligibility(newcomer);
   record(
     "the account stays eligible until the new address is confirmed",
-    stillEligible.eligible && stillEligible.email === sellerBAddress,
+    stillEligible.eligible && stillEligible.email === newcomerLogin,
     JSON.stringify(stillEligible),
   );
 
   if (toNew && toCurrent) {
-    const first = await sellerC.auth.verifyOtp({ token_hash: toCurrent.token, type: "email_change" });
+    const first = await newcomer.auth.verifyOtp({ token_hash: toCurrent.token, type: "email_change" });
     record(
       "the first link is accepted but changes nothing",
       !first.error && first.data.user === null && first.data.session === null,
       first.error?.message ?? JSON.stringify(first.data),
     );
 
-    const between = await eligibility(sellerC);
+    const between = await eligibility(newcomer);
     record(
       "the address is unchanged after the first link",
-      between.email === sellerBAddress && between.eligible,
+      between.email === newcomerLogin && between.eligible,
       JSON.stringify(between),
     );
 
-    const second = await sellerC.auth.verifyOtp({ token_hash: toNew.token, type: "email_change" });
+    const second = await newcomer.auth.verifyOtp({ token_hash: toNew.token, type: "email_change" });
     record(
       "the second link confirms the new address",
-      !second.error && second.data.user?.email === personalAddress,
+      !second.error && second.data.user?.email === changedAddress,
       second.error?.message ?? String(second.data.user?.email),
     );
 
-    const afterChange = await eligibility(sellerC);
+    const afterChange = await eligibility(newcomer);
     record(
-      "after the change to a personal address the account is not eligible",
-      !afterChange.eligible && !afterChange.student_email && afterChange.email === personalAddress,
+      "the account is still eligible on the new address",
+      afterChange.eligible && afterChange.email === changedAddress && !afterChange.student_email,
       JSON.stringify(afterChange),
     );
 
-    const { error: afterChangeDraft } = await draftListing(sellerC, sellerBId);
-    expectError("new writes are refused after the change", afterChangeDraft, "42501");
+    const { error: afterChangeDraft } = await draftListing(newcomer, newcomerId);
+    record("writes still work after the change", !afterChangeDraft, afterChangeDraft?.message ?? "");
 
-    const { data: keptListings } = await sellerC.from("listings").select("id").eq("seller_id", sellerBId);
+    const { data: keptListings } = await newcomer.from("listings").select("id").eq("seller_id", newcomerId);
     record("existing listings are left untouched", (keptListings?.length ?? 0) >= 1, `${keptListings?.length ?? 0} rows`);
 
     // Change back so the account can be used again in later runs.
-    const { error: backError } = await sellerC.auth.updateUser({ email: sellerBAddress });
-    const backCurrent = lastChangeMail(personalAddress, "current");
-    const backNew = lastChangeMail(sellerBAddress, "new");
+    const { error: backError } = await newcomer.auth.updateUser({ email: newcomerLogin });
+    const backCurrent = lastChangeMail(changedAddress, "current");
+    const backNew = lastChangeMail(newcomerLogin, "new");
     if (!backError && backCurrent && backNew) {
-      await sellerC.auth.verifyOtp({ token_hash: backCurrent.token, type: "email_change" });
-      await sellerC.auth.verifyOtp({ token_hash: backNew.token, type: "email_change" });
+      await newcomer.auth.verifyOtp({ token_hash: backCurrent.token, type: "email_change" });
+      await newcomer.auth.verifyOtp({ token_hash: backNew.token, type: "email_change" });
     }
-    const restored = await eligibility(sellerC);
-    record("changing back to the student address restores eligibility", restored.eligible, JSON.stringify(restored));
+    const restored = await eligibility(newcomer);
+    record(
+      "changing back restores the original address",
+      restored.eligible && restored.email === newcomerLogin,
+      JSON.stringify(restored),
+    );
   } else {
     record("the first link is accepted but changes nothing", false, "no email change mail");
     record("the address is unchanged after the first link", false, "no email change mail");
     record("the second link confirms the new address", false, "no email change mail");
-    record("after the change to a personal address the account is not eligible", false, "no email change mail");
-    record("new writes are refused after the change", false, "no email change mail");
+    record("the account is still eligible on the new address", false, "no email change mail");
+    record("writes still work after the change", false, "no email change mail");
     record("existing listings are left untouched", false, "no email change mail");
-    record("changing back to the student address restores eligibility", false, "no email change mail");
+    record("changing back restores the original address", false, "no email change mail");
   }
 
-  // The documented way in: a personal address becomes a student address.
-  const personalLogin = (await personal.auth.getUser()).data.user!.email!;
-  const typoAddress = `smoke.typo.${stamp}@student.cinec.edu`;
-  const studentAddress = `smoke.student.${stamp}@student.cinec.edu`;
-
-  const { data: pendingUser, error: pendingError } = await personal.auth.updateUser({ email: typoAddress });
-  record(
-    "a personal account can request a student address",
-    !pendingError && pendingUser.user?.email === personalLogin && pendingUser.user?.new_email === typoAddress,
-    pendingError?.message ?? `${pendingUser.user?.email} -> ${pendingUser.user?.new_email}`,
-  );
-
-  // A second request replaces the first one.
-  const typoNew = lastChangeMail(typoAddress, "new");
-  const { error: secondRequestError } = await personal.auth.updateUser({ email: studentAddress });
-  const replaced = await personal.auth.verifyOtp({ token_hash: typoNew?.token ?? "", type: "email_change" });
-  record(
-    "a second request makes the earlier links stop working",
-    !secondRequestError && Boolean(typoNew) && Boolean(replaced.error),
-    replaced.error?.message ?? "the earlier link was accepted",
-  );
-
-  const wrongState = await eligibility(personal);
-  record(
-    "the personal account is not eligible while the change is pending",
-    !wrongState.eligible && wrongState.email === personalLogin && !wrongState.student_email,
-    JSON.stringify(wrongState),
-  );
-
-  const inCurrent = lastChangeMail(personalLogin, "current");
-  const inNew = lastChangeMail(studentAddress, "new");
-  if (inCurrent && inNew) {
-    const firstIn = await personal.auth.verifyOtp({ token_hash: inCurrent.token, type: "email_change" });
-    const afterFirst = await eligibility(personal);
-    record(
-      "the link sent to the personal address changes nothing on its own",
-      !firstIn.error && firstIn.data.session === null && afterFirst.email === personalLogin,
-      firstIn.error?.message ?? JSON.stringify(afterFirst),
-    );
-
-    const secondIn = await personal.auth.verifyOtp({ token_hash: inNew.token, type: "email_change" });
-    record(
-      "the link sent to the student address completes the change",
-      !secondIn.error && secondIn.data.user?.email === studentAddress,
-      secondIn.error?.message ?? String(secondIn.data.user?.email),
-    );
-
-    const confirmedState = await eligibility(personal);
-    record(
-      "the student address is confirmed but the number is still missing",
-      !confirmedState.eligible &&
-        confirmedState.student_email &&
-        confirmedState.email_confirmed &&
-        !confirmedState.registration_no_set,
-      JSON.stringify(confirmedState),
-    );
-
-    const { data: savedIn, error: savedInError } = await personal.rpc("set_my_registration_no", {
-      p_registration_no: "SMOKE/CHANGED/001",
-    });
-    record(
-      "the registration number can be saved after the change",
-      !savedInError && savedIn === "SMOKE/CHANGED/001",
-      savedInError?.message ?? String(savedIn),
-    );
-
-    const finalState = await eligibility(personal);
-    record(
-      "the account is eligible after the change and the number",
-      finalState.eligible && finalState.student_eligible,
-      JSON.stringify(finalState),
-    );
-
-    const { error: afterInDraft } = await draftListing(personal, personalId);
-    record("the account can create a listing again", !afterInDraft, afterInDraft?.message ?? "");
-
-    const relogin = clientFor();
-    const { data: reloginData, error: reloginError } = await relogin.auth.signInWithPassword({
-      email: studentAddress,
-      password: "smoke-password-2",
-    });
-    record(
-      "the account signs in with the student address",
-      !reloginError && reloginData.user?.id === personalId,
-      reloginError?.message ?? String(reloginData.user?.id),
-    );
-  } else {
-    record("the link sent to the personal address changes nothing on its own", false, "no email change mail");
-    record("the link sent to the student address completes the change", false, "no email change mail");
-    record("the student address is confirmed but the number is still missing", false, "no email change mail");
-    record("the registration number can be saved after the change", false, "no email change mail");
-    record("the account is eligible after the change and the number", false, "no email change mail");
-    record("the account can create a listing again", false, "no email change mail");
-    record("the account signs in with the student address", false, "no email change mail");
-  }
-
-  // ------------------------- email change through the Auth API, no library
   group = "Email change through the Auth API";
   // The two requests of docs/day1/email-change-to-student.md as plain fetch
   // calls: what the browser console sends, without the client library.
@@ -1243,9 +1269,11 @@ try {
 
   // ------------------------------------------------- legacy photo cleanup
   group = "Legacy photo cleanup";
-  // An account that is not eligible owns a listing from before the path rule,
-  // with one row that names another seller's folder and one row with a nested
-  // key in the listing's own folder. Both objects exist.
+  // A seller owns a listing from before the path rule, with one row that names
+  // another seller's folder and one row with a nested key in the listing's own
+  // folder. Both objects exist. Since the public-marketplace rule the seller
+  // may delete its own rows, so the checks are about what still protects the
+  // data: the row/path rule towards clients, and the operator cleanup.
   const legacyOwner = await registerConfirmed(`smoke.legacy.${stamp}@gmail.com`, "smoke-password-4", "Legacy Owner");
   const legacyOwnerId = (await legacyOwner.auth.getUser()).data.user!.id;
   const legacyListing = "c9000000-0000-4000-8000-000000000001";
@@ -1274,12 +1302,9 @@ try {
     );
   });
 
-  const { error: ownerDelete } = await legacyOwner.from("listing_images").delete().eq("id", legacyForeignRow);
-  expectError("the ineligible owner cannot delete the invalid row", ownerDelete, "42501");
-
   const ownerRemove = await legacyOwner.storage.from("listing-review").remove([legacyOwnPath]);
   record(
-    "the ineligible owner cannot delete the object",
+    "an owner cannot delete the object behind an invalid row",
     !ownerRemove.error && ownerRemove.data?.length === 0,
     JSON.stringify(ownerRemove),
   );

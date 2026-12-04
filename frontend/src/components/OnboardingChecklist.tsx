@@ -2,9 +2,13 @@
  * First steps for a new account.
  *
  * Every step is derived from data the database already holds: the eligibility
- * function for the email and the registration number, the student's own
- * listings and requests for the rest. Nothing is stored as "seen" and no step
- * is ticked without the database saying so.
+ * function for the email, the account's own listings and requests for the
+ * rest. Nothing is stored as "seen" and no step is ticked without the
+ * database saying so.
+ *
+ * Campus verification is not part of the checklist. It is not open yet and no
+ * normal action needs it, so asking a new account for a student address or a
+ * registration number would send it looking for something it cannot do.
  */
 
 import type { MarketplaceEligibility } from "../services/profile";
@@ -20,36 +24,18 @@ export function OnboardingChecklist({
   eligibility: MarketplaceEligibility;
   hasListings: boolean;
   hasRequests: boolean;
-  onOpenSettings: () => void;
+  onOpenSettings?: () => void;
   onPost: () => void;
   onBrowse: () => void;
 }) {
-  const studentDone = eligibility.studentEmail && eligibility.emailConfirmed;
-  // A demo account was let in on purpose, so the two student-verification steps
-  // are already settled for it and must not ask for anything it cannot do.
-  const verificationDone = studentDone || eligibility.adminExempt || eligibility.demoAccess;
+  const emailDone = eligibility.emailConfirmed;
   const steps = [
     {
-      label: "Use a confirmed student.cinec.edu email address",
-      done: verificationDone,
-      note: eligibility.demoAccess
-        ? "Campus demo accounts do not need student verification."
-        : eligibility.adminExempt
-          ? "Admin accounts do not need student verification."
-          : studentDone
-          ? ""
-          : eligibility.studentEmail
-            ? "Confirm the address with the link we sent."
-            : "Change the account email in Account Settings.",
-      action: "Open account settings",
-      onClick: onOpenSettings,
-    },
-    {
-      label: "Save your CINEC registration number",
-      done: eligibility.registrationNoSet || verificationDone,
-      note: eligibility.registrationNoSet || verificationDone ? "" : "It is saved once and cannot be changed later.",
-      action: "Open account settings",
-      onClick: onOpenSettings,
+      label: "Confirm your email address",
+      done: emailDone,
+      note: emailDone ? "" : "Open the link we emailed you. Everything else is ready after that.",
+      action: "Resend the link",
+      onClick: onOpenSettings ?? onBrowse,
     },
     {
       label: "Post your first listing",

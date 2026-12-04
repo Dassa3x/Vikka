@@ -8,7 +8,7 @@ begin;
 -- object? The answer is no for both. The operator cleanup that replaces it
 -- removes the row and never an object.
 
-select plan(62);
+select plan(60);
 
 -- ===== Fixture (as superuser) =====
 insert into auth.users (id, email, email_confirmed_at, raw_user_meta_data)
@@ -170,27 +170,35 @@ select ok(
   'Both cleanup functions are security definer'
 );
 
--- ===== An ineligible owner cannot delete the row =====
+-- ===== Who may delete a row: confirmed is enough, ownership still decides ====
+-- Migration 20261204190000 makes any confirmed account eligible, so the old
+-- "ineligible owner" cases no longer refuse on eligibility. They are re-tested
+-- against the rules that still hold: the unconfirmed owner is still refused,
+-- another account still cannot touch the row, and deleting a row still never
+-- deletes the Storage object behind it. A dedicated invalid row is added for
+-- this section so the operator fixtures below are untouched.
+
+alter table public.listing_images disable trigger listing_images_validate_path;
+
+insert into public.listing_images (id, listing_id, storage_path, sort_order)
+values ('c8000000-0000-4000-8000-00000000000a', 'b8000000-0000-4000-8000-000000000001',
+        'legacy.invalid/path/for-delete-test.jpg', 1);
+
+alter table public.listing_images enable trigger listing_images_validate_path;
+
 reset role;
 select set_config('request.jwt.claims', '{"sub":"a8000000-0000-4000-8000-000000000001","role":"authenticated"}', true);
 set local role authenticated;
 
-select throws_ok(
-  $sql$delete from public.listing_images where id = 'c8000000-0000-4000-8000-000000000001'$sql$,
-  '42501',
-  'Only accounts with a confirmed student.cinec.edu email and a saved registration number can add or remove listing photos',
-  'A student without a registration number cannot delete the invalid row'
+select lives_ok(
+  $sql$delete from public.listing_images where id = 'c8000000-0000-4000-8000-00000000000a'$sql$,
+  'A confirmed owner may delete its own invalid photo row'
 );
 
-reset role;
-select set_config('request.jwt.claims', '{"sub":"a8000000-0000-4000-8000-000000000002","role":"authenticated"}', true);
-set local role authenticated;
-
-select throws_ok(
-  $sql$delete from public.listing_images where id = 'c8000000-0000-4000-8000-000000000002'$sql$,
-  '42501',
-  'Only accounts with a confirmed student.cinec.edu email and a saved registration number can add or remove listing photos',
-  'A personal address cannot delete the invalid row'
+select is(
+  (select count(*)::int from public.listing_images where id = 'c8000000-0000-4000-8000-00000000000a'),
+  0,
+  'The owner''s invalid row is gone'
 );
 
 reset role;
@@ -200,41 +208,12 @@ set local role authenticated;
 select throws_ok(
   $sql$delete from public.listing_images where id = 'c8000000-0000-4000-8000-000000000004'$sql$,
   '42501',
-  'Only accounts with a confirmed student.cinec.edu email and a saved registration number can add or remove listing photos',
-  'An unconfirmed address cannot delete the invalid row'
+  'Confirm your email address before you add or remove listing photos',
+  'An unconfirmed owner cannot delete its invalid row'
 );
 
--- The row belongs to another user's listing: no policy matches it, so the
--- statement deletes nothing and the trigger never runs.
-reset role;
-select set_config('request.jwt.claims', '{"sub":"a8000000-0000-4000-8000-000000000005","role":"authenticated"}', true);
-set local role authenticated;
-
-do $$
-declare
-  affected integer;
-begin
-  delete from public.listing_images where id = 'c8000000-0000-4000-8000-000000000001';
-  get diagnostics affected = row_count;
-  perform set_config('vikka.test_rows', affected::text, true);
-end;
-$$;
-
-select is(
-  current_setting('vikka.test_rows')::int,
-  0,
-  'Another user cannot delete the row either (0 rows deleted)'
-);
-
-reset role;
-
-select is(
-  (select count(*)::int from public.listing_images),
-  9,
-  'Every row is still in place after the refused deletes'
-);
-
--- ===== An ineligible owner cannot delete the Storage object =====
+-- ===== Nobody can delete a Storage object it does not own, and the key shape
+-- still decides for an owner =====
 -- A delete that no policy allows simply matches no row.
 reset role;
 select set_config('request.jwt.claims', '{"sub":"a8000000-0000-4000-8000-000000000001","role":"authenticated"}', true);
@@ -296,7 +275,7 @@ $$;
 select is(
   current_setting('vikka.test_rows')::int,
   0,
-  'An object of three parts in the own listing folder is refused by eligibility alone (0 rows deleted)'
+  'An unconfirmed owner cannot delete its own object (0 rows deleted)'
 );
 
 -- The eligible student: the key shape and the owner still decide.
@@ -469,14 +448,14 @@ select set_config('request.jwt.claims', '', true);
 select is(
   (select count(*)::int from public.admin_listing_image_cleanup_candidates()),
   6,
-  'The operator sees the six rows whose path does not match their listing'
+  'The operator sees the rows whose path does not match their listing'
 );
 
 select is(
   (select object_scope from public.admin_listing_image_cleanup_candidates()
-   where image_id = 'c8000000-0000-4000-8000-000000000001'),
-  'other_seller',
-  'The row that names another seller''s folder is other_seller'
+   where image_id = 'c8000000-0000-4000-8000-000000000005'),
+  'other_listing',
+  'A row that names another listing''s folder is other_listing'
 );
 
 select is(
@@ -516,8 +495,8 @@ select is(
 
 select is(
   (select seller_id from public.admin_listing_image_cleanup_candidates()
-   where image_id = 'c8000000-0000-4000-8000-000000000001'),
-  'a8000000-0000-4000-8000-000000000001'::uuid,
+   where image_id = 'c8000000-0000-4000-8000-000000000005'),
+  'a8000000-0000-4000-8000-000000000004'::uuid,
   'The seller is the owner of the listing, not the folder named in the key'
 );
 
@@ -561,7 +540,7 @@ select is(
     "storage_path": "a8000000-0000-4000-8000-000000000005/b8000000-0000-4000-8000-000000000003/orphan.jpg",
     "object_scope": "other_seller",
     "storage_object_deleted": false,
-    "listing_status_before": "approved",
+    "listing_status_before": "pending",
     "listing_status_after": "pending"}'::jsonb,
   'The operator removes the row and reports that the object was kept'
 );

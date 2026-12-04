@@ -40,7 +40,8 @@ afterAll(async () => {
 
 describe("Day 1 auth: sign-up and email confirmation", () => {
   it("sign-up waits for the confirmation link and creates the profile and buyer role", async () => {
-    const email = `new.student.${stamp}@student.cinec.edu`;
+    // An ordinary address: the marketplace is open to any confirmed email.
+    const email = `new.person.${stamp}@outlook.com`;
     const password = "day1-password-1";
     const client = newClient();
 
@@ -76,14 +77,16 @@ describe("Day 1 auth: sign-up and email confirmation", () => {
     expect(profile.data!.role).toBe("buyer");
     expect((await services.profile.fetchMyRole()).data).toBe("buyer");
 
-    // A confirmed student address without a registration number can browse but
-    // not post or request.
+    // Once the address is confirmed the account can post and request: no
+    // campus address, no registration number, nothing to enable by hand.
     const eligibility = await services.profile.fetchMarketplaceEligibility();
     expect(eligibility.data).toMatchObject({
-      eligible: false,
-      studentEmail: true,
+      eligible: true,
+      studentEmail: false,
       emailConfirmed: true,
       registrationNoSet: false,
+      campusVerified: false,
+      campusComingSoon: true,
     });
 
     const again = await newClient().auth.verifyOtp({ token_hash: mail.token, type: "signup" });

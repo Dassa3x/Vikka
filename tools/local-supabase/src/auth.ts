@@ -547,6 +547,21 @@ export class LocalAuth {
     return rows[0] ?? existing!;
   }
 
+  /**
+   * Creates a user whose address is not confirmed. Used by tests that need an
+   * account in exactly the state a sign-up leaves it in before the link in
+   * the email is opened.
+   */
+  async createUnconfirmedUser(email: string, password: string, metadata: Record<string, unknown>): Promise<UserRow> {
+    const { rows } = await this.query<UserRow>(
+      `insert into auth.users (email, encrypted_password, raw_user_meta_data, email_confirmed_at)
+       values ($1, $2, $3::jsonb, null)
+       returning *`,
+      [email.toLowerCase(), hashPassword(password), JSON.stringify(metadata)],
+    );
+    return rows[0]!;
+  }
+
   /** Signs in and returns the session. Used by the seed script only. */
   async signInDirect(email: string, password: string) {
     return this.signIn({ email, password });

@@ -40,13 +40,18 @@ const pngFile = (name: string, rgb: [number, number, number]) =>
   new File([makePng(48, 48, rgb)], name, { type: "image/png" });
 
 /** A new confirmed account, signed in, with its own services. */
-const freshAccount = async (label: string, domain = "student.cinec.edu") => {
+const freshAccount = async (label: string, domain = "student.cinec.edu", options: { confirm?: boolean } = {}) => {
   const email = `${label}.${Date.now()}@${domain}`;
   const password = "day1-fresh-password";
-  const user = await local.auth.createConfirmedUser(email, password, { full_name: `Fresh ${label}` });
+  const confirm = options.confirm !== false;
+  const user = confirm
+    ? await local.auth.createConfirmedUser(email, password, { full_name: `Fresh ${label}` })
+    : await local.auth.createUnconfirmedUser(email, password, { full_name: `Fresh ${label}` });
   const client = newClient();
-  const { error } = await client.auth.signInWithPassword({ email, password });
-  if (error) throw new Error(`${label}: ${error.message}`);
+  if (confirm) {
+    const { error } = await client.auth.signInWithPassword({ email, password });
+    if (error) throw new Error(`${label}: ${error.message}`);
+  }
   return { id: user.id, email, client, services: createServices(client) };
 };
 
@@ -298,11 +303,12 @@ describe("Day 1: seller saves an item with photos, admin approves, guest sees it
     expect(detail.data!.listing.categoryName).toBe("Electronics & Accessories");
     expect(detail.data!.listing.photos).toHaveLength(2);
     expect(detail.data!.listing.photosFailed).toBe(false);
-    expect(detail.data!.sellerConfirmedStudent).toBe(true);
+    // Campus verification is not open yet, so no seller carries the badge.
+    expect(detail.data!.sellerConfirmedStudent).toBe(false);
 
     // Only approved listings get an answer, and only about their own seller.
     const sellers = await freshGuest.marketplace.fetchConfirmedStudentSellers([listingA, listingC]);
-    expect(sellers.data).toEqual({ [listingA]: true });
+    expect(sellers.data).toEqual({ [listingA]: false });
 
     const response = await fetch(detail.data!.listing.photos[0].url);
     const bytes = new Uint8Array(await response.arrayBuffer());
@@ -440,25 +446,24 @@ describe("Day 1: seller saves an item with photos, admin approves, guest sees it
     expect(cancelled.data!.status).toBe("cancelled");
   });
 
-  it("registration number is stored once, normalised, and never exposed to others", async () => {
-    // Seller A's number was saved by the seed and cannot be changed.
+  it("campus verification stays closed, writes nothing and is not exposed to others", async () => {
+    // The seed no longer saves a number, and the protected flow is closed
+    // while campus verification is "coming soon".
     const seeded = await sellerA.profile.fetchMyProfile();
-    expect(seeded.data!.registrationNo).toBe("CIN/2023/0001");
+    expect(seeded.data!.registrationNo).toBeNull();
     expect(seeded.data!.fullName).toBe("Seller A");
 
     const again = await sellerA.profile.setRegistrationNumber("CIN/2023/9999");
     expect(again.error?.code).toBe("permission_denied");
+    expect(again.error?.message).toMatch(/Campus verification is not open yet/);
 
     const fresh = await freshAccount("number");
     const stored = await fresh.services.profile.setRegistrationNumber("  cin/2023/0042 ");
-    expect(stored.error).toBeNull();
-    expect(stored.data).toBe("CIN/2023/0042");
-
-    const changed = await fresh.services.profile.setRegistrationNumber("CIN/2023/9999");
-    expect(changed.error?.code).toBe("permission_denied");
+    expect(stored.error?.code).toBe("permission_denied");
+    expect(stored.error?.message).toMatch(/Campus verification is not open yet/);
 
     const profile = await fresh.services.profile.fetchMyProfile();
-    expect(profile.data!.registrationNo).toBe("CIN/2023/0042");
+    expect(profile.data!.registrationNo).toBeNull();
     expect(profile.data!.fullName).toBe("Fresh number");
 
     const other = await (await signIn("User B")).from("profiles").select("id").eq("id", fresh.id);
@@ -466,13 +471,15 @@ describe("Day 1: seller saves an item with photos, admin approves, guest sees it
   });
 });
 
-describe("Day 1: only confirmed students with a registration number may act", () => {
-  it("reads the database verdict for a seeded student and for the admin", async () => {
-    const student = await sellerA.profile.fetchMarketplaceEligibility();
-    expect(student.error).toBeNull();
-    expect(student.data).toEqual({
+describe("Day 1: any confirmed account may act, and nothing else is needed", () => {
+  it("reads the database verdict for an ordinary account and for the admin", async () => {
+    const account = await sellerA.profile.fetchMarketplaceEligibility();
+    expect(account.error).toBeNull();
+    expect(account.data).toEqual({
       eligible: true,
-      studentEligible: true,
+      studentEligible: false,
+      campusVerified: false,
+      campusComingSoon: true,
       adminExempt: false,
       demoAccess: false,
       demoAdmin: false,
@@ -480,79 +487,83 @@ describe("Day 1: only confirmed students with a registration number may act", ()
       email: identities.find((item) => item.label === "Seller A")!.email,
       emailConfirmed: true,
       studentEmail: true,
-      registrationNoSet: true,
+      registrationNoSet: false,
     });
 
     const staff = await admin.profile.fetchMarketplaceEligibility();
-    expect(staff.data).toMatchObject({ eligible: true, studentEligible: false, adminExempt: true, role: "admin" });
+    expect(staff.data).toMatchObject({
+      eligible: true,
+      studentEligible: false,
+      adminExempt: true,
+      role: "admin",
+      campusComingSoon: true,
+    });
 
     const anonymous = await guest.profile.fetchMarketplaceEligibility();
     expect(anonymous.error?.code).toBe("permission_denied");
   });
 
-  it("refuses every write for a confirmed student without a registration number", async () => {
-    const fresh = await freshAccount("no-number");
+  it("lets a brand-new confirmed account create a listing, upload a photo and send a request", async () => {
+    const fresh = await freshAccount("no-number", "outlook.com");
 
     const state = await fresh.services.profile.fetchMarketplaceEligibility();
     expect(state.data).toMatchObject({
-      eligible: false,
+      eligible: true,
       studentEligible: false,
-      studentEmail: true,
+      campusVerified: false,
+      campusComingSoon: true,
+      studentEmail: false,
       emailConfirmed: true,
       registrationNoSet: false,
     });
 
     const draft = await fresh.services.listings.createDraftListing(sellDraft);
-    expect(draft.error?.code).toBe("student_eligibility");
-    expect(draft.error?.message).toMatch(/confirmed student\.cinec\.edu email and a saved registration number/);
+    expect(draft.error).toBeNull();
 
     const upload = await fresh.client.storage
       .from("listing-review")
-      .upload(`${fresh.id}/${crypto.randomUUID()}/front.png`, pngFile("front.png", [1, 2, 3]), {
+      .upload(`${fresh.id}/${draft.data!.id}/front.png`, pngFile("front.png", [1, 2, 3]), {
         contentType: "image/png",
       });
-    expect(upload.error).not.toBeNull();
+    expect(upload.error).toBeNull();
 
     const sent = await fresh.services.requests.submitRequest(listingA, { message: "Can I collect it?" });
-    expect(sent.error?.code).toBe("permission_denied");
-    expect(sent.error?.message).toMatch(/registration number/);
+    expect(sent.error).toBeNull();
 
-    // Saving the number through the protected flow opens the same account.
+    // Nothing handed to the account by hand: no campus number, no demo grant.
     const saved = await fresh.services.profile.setRegistrationNumber("cin/2024/0007");
-    expect(saved.data).toBe("CIN/2024/0007");
-
-    const after = await fresh.services.profile.fetchMarketplaceEligibility();
-    expect(after.data!.eligible).toBe(true);
-
-    const allowed = await fresh.services.listings.createDraftListing(sellDraft);
-    expect(allowed.error).toBeNull();
+    expect(saved.error?.code).toBe("permission_denied");
   });
 
-  it("refuses a personal email address, including the registration number", async () => {
-    const fresh = await freshAccount("personal", "gmail.com");
+  it("never asks a personal or lookalike address for anything extra", async () => {
+    const personal = await freshAccount("personal", "gmail.com");
+    const lookalike = await freshAccount("lookalike", "student.cinec.edu.lk");
 
-    const state = await fresh.services.profile.fetchMarketplaceEligibility();
-    expect(state.data).toMatchObject({ eligible: false, studentEmail: false, emailConfirmed: true });
-
-    const number = await fresh.services.profile.setRegistrationNumber("CIN/2024/0008");
-    expect(number.error?.code).toBe("permission_denied");
-    expect(number.error?.message).toMatch(/Confirm a student\.cinec\.edu email address/);
-
-    const draft = await fresh.services.listings.createDraftListing(sellDraft);
-    expect(draft.error?.code).toBe("student_eligibility");
-
-    const sent = await fresh.services.requests.submitRequest(listingA, { message: "Hello" });
-    expect(sent.error?.code).toBe("permission_denied");
+    for (const fresh of [personal, lookalike]) {
+      const state = await fresh.services.profile.fetchMarketplaceEligibility();
+      expect(state.data).toMatchObject({ eligible: true, studentEmail: false, emailConfirmed: true });
+      const draft = await fresh.services.listings.createDraftListing(sellDraft);
+      expect(draft.error).toBeNull();
+    }
   });
 
-  it("refuses a lookalike domain", async () => {
-    const fresh = await freshAccount("lookalike", "student.cinec.edu.lk");
+  it("still refuses a regular account the admin actions", async () => {
+    const fresh = await freshAccount("not-admin", "example.org");
+    const approval = await fresh.client.rpc("admin_approve_listing", { p_listing_id: listingA });
+    expect(approval.error?.code).toBe("42501");
 
-    const state = await fresh.services.profile.fetchMarketplaceEligibility();
-    expect(state.data).toMatchObject({ eligible: false, studentEmail: false });
+    const role = await fresh.client.from("user_roles").update({ role: "admin" }).eq("user_id", fresh.id);
+    expect(role.error).not.toBeNull();
+  });
 
-    const draft = await fresh.services.listings.createDraftListing(sellDraft);
-    expect(draft.error?.code).toBe("student_eligibility");
+  it("refuses every write while the address is unconfirmed", async () => {
+    const unconfirmed = await freshAccount("unconfirmed", "example.net", { confirm: false });
+
+    const anonymous = await unconfirmed.client.rpc("my_marketplace_eligibility");
+    expect(anonymous.error).not.toBeNull();
+
+    const { data: user } = await unconfirmed.client.auth.getUser();
+    expect(user.user).toBeNull();
   });
 });
 

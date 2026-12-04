@@ -61,10 +61,15 @@ export function toServiceError(
   const raw = error as RawError;
   const code = raw.code ?? "";
 
-  // public.require_marketplace_access (student eligibility) sends this hint.
-  // Its message is written for students and is safe to show.
+  // public.require_marketplace_access sends this hint when the account has not
+  // confirmed its email address. Its message is written for people and is safe
+  // to show as it is.
+  if (raw.hint === "email_confirmation") {
+    return { code: "email_confirmation", message: raw.message || fallbackMessage, cause: error };
+  }
+  // Older builds of the database used this hint for the same refusal.
   if (raw.hint === "student_eligibility") {
-    return { code: "student_eligibility", message: raw.message || fallbackMessage, cause: error };
+    return { code: "email_confirmation", message: raw.message || fallbackMessage, cause: error };
   }
   const name = raw.name ?? "";
   const status = raw.status ?? raw.context?.status;
