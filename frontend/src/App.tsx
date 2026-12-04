@@ -1,3 +1,4 @@
+import type { Session } from "@supabase/supabase-js";
 import { CSSProperties, FormEvent, KeyboardEvent as ReactKeyboardEvent, ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import handoffPusher from "./assets/handoff-pusher.png";
 import handoffReceiver from "./assets/handoff-receiver.png";
@@ -5,12 +6,25 @@ import handoffCarton from "./assets/handoff-carton-illustrated.png";
 import heroCampus from "./assets/vikka-hero-campus.webp";
 import vikkaLogo from "./assets/vikka-logo.svg";
 import vikkaLogoLight from "./assets/vikka-logo-light.svg";
+// Import order matters: auth-callback classifies email-link callbacks at
+// module load, before the Supabase client is created and consumes (and
+// clears) the one-time URL tokens. It reads only callback types and error
+// codes — never the tokens themselves.
+import {
+  authCallback,
+  authCallbackErrorMessage,
+  confirmationSuccessMessage,
+} from "./lib/auth-callback";
 import { supabase } from "./lib/supabase";
-
-// Capture the callback before Supabase removes its one-time URL tokens.
-// Read only the type; never store the tokens or print the callback URL.
-const recoveryLinkInUrl =
-  new URLSearchParams(window.location.hash.slice(1)).get("type") === "recovery";
+import {
+  friendlyAuthErrorMessage,
+  isEmailNotConfirmedError,
+  validateEmailInput,
+  validateFullName,
+  validatePassword,
+  validatePasswordConfirmation,
+  validateTerms,
+} from "./lib/validation";
 
 type Page = "home" | "browse" | "detail" | "auth" | "dashboard" | "post" | "admin" | "info";
 type ListingType = "Rent" | "Sell" | "Exchange" | "Donate";
@@ -242,14 +256,14 @@ function Home({ navigate, openBrowse, openItem }: { navigate: (p: Page, state?: 
   return <main>
     <section className="hero section">
       <div className="hero-copy reveal">
-        <Badge tone="verified"><Icon name="shield" size={14} /> Built for verified CINEC students</Badge>
+        <Badge tone="verified"><Icon name="shield" size={14} /> Built for the campus community</Badge>
         <h1>Good things deserve a <em>second story.</em></h1>
         <p>Rent, buy, exchange or share what you need—within a campus community you can trust.</p>
         <form className="hero-search" onSubmit={(e) => { e.preventDefault(); openBrowse(); }}>
           <Icon name="search" /><input aria-label="Search items" placeholder="Search cameras, calculators, books and more" /><Button type="submit">Search</Button>
         </form>
         <div className="hero-actions"><Button onClick={() => openBrowse()}>Browse items <Icon name="arrow" /></Button><Button variant="secondary" onClick={() => navigate("auth", { authMode: "register" })}>Post an item</Button></div>
-        <div className="trust-row"><span><Icon name="check" /> Campus verified</span><span><Icon name="check" /> No hidden fees</span><span><Icon name="check" /> Contact stays private</span></div>
+        <div className="trust-row"><span><Icon name="check" /> Email-verified accounts</span><span><Icon name="check" /> No hidden fees</span><span><Icon name="check" /> Contact stays private</span></div>
       </div>
       <div className="hero-collage reveal delay">
         <div className="collage-float collage-main-wrap">
@@ -341,8 +355,9 @@ function Home({ navigate, openBrowse, openItem }: { navigate: (p: Page, state?: 
           <Badge tone="light">Your safety matters</Badge>
           <h2>Share items.<br />Keep your details private.</h2>
           <p>
-            Students can browse freely. Only verified accounts can send
-            requests. Your phone number is shared after you accept a request.
+            Anyone can browse freely. Only logged-in accounts with a confirmed
+            email address can send requests. Your phone number is shared after
+            you accept a request.
           </p>
           <Button
             variant="secondary"
@@ -358,8 +373,8 @@ function Home({ navigate, openBrowse, openItem }: { navigate: (p: Page, state?: 
           {[
             [
               "shield",
-              "Student-only requests",
-              "A verified student account is required to contact an owner.",
+              "Account required",
+              "You need a Vikka account to contact an owner. Campus verification is coming soon.",
             ],
             [
               "check",
@@ -436,7 +451,7 @@ function Detail({ item, onRequest, guestAction, goBack, navigate }: { item: type
         <div className="detail-meta"><span><small>Condition</small><strong>{item.condition}</strong></span><span><small>Category</small><strong>{item.type === "Rent" ? "Cameras" : "Electronics"}</strong></span><span><small>Location</small><strong>{item.location}</strong></span></div>
         <div className="description"><h2>About this item</h2><p>{item.type === "Rent" ? "Reliable camera kit in excellent condition, ideal for student projects and campus events. Includes an 18–135mm lens, battery, charger and padded carry bag." : "Carefully used and fully working. Available for collection near campus. You are welcome to inspect it before confirming the exchange."}</p></div>
         {item.type === "Rent" && <div className="availability"><Icon name="calendar" /><div><strong>Available this week</strong><p>Minimum 1 day · Maximum 14 days</p></div></div>}
-        <div className="owner-card"><span className="avatar avatar-lg">KD</span><div><strong>Kasun Dissanayake</strong><span><Badge tone="verified"><Icon name="check" size={12} /> Verified CINEC student</Badge></span><p>★ 4.9 · 12 reviews · 8 completed exchanges</p></div><Button variant="ghost" onClick={() => navigate("info", { infoTitle: "Kasun’s student profile" })}>View profile</Button></div>
+        <div className="owner-card"><span className="avatar avatar-lg">KD</span><div><strong>Kasun Dissanayake</strong><span><Badge tone="verified"><Icon name="check" size={12} /> Campus community member</Badge></span><p>★ 4.9 · 12 reviews · 8 completed exchanges</p></div><Button variant="ghost" onClick={() => navigate("info", { infoTitle: "Kasun’s student profile" })}>View profile</Button></div>
         <div className="privacy-note"><Icon name="shield" /><p><strong>Contact details stay private.</strong> Phone numbers are shown to both people only after the owner accepts a request.</p></div>
         <div className="detail-actions"><Button onClick={onRequest}>{item.type === "Rent" ? "Request to rent" : item.type === "Sell" ? "Request to buy" : item.type === "Exchange" ? "Make exchange offer" : "Request donation"} <Icon name="arrow" /></Button><Button variant="secondary" onClick={guestAction}><Icon name="heart" /> Save</Button></div>
         <button className="report-link" onClick={() => navigate("info", { infoTitle: "Report this listing" })}>Report this listing</button>
@@ -568,7 +583,7 @@ function PasswordInput({
   );
 }
 
-function AuthFlow({
+export function AuthFlow({
   done,
   mode,
   setMode,
@@ -599,21 +614,46 @@ function AuthFlow({
   const [confirmNewPassword, setConfirmNewPassword] = useState("");
   const [resetBusy, setResetBusy] = useState(false);
 
+  const [unverifiedEmail, setUnverifiedEmail] = useState("");
+  const [resendBusy, setResendBusy] = useState(false);
+
   const handleLogin = async () => {
     if (loginBusy) return;
 
+    const emailProblem = validateEmailInput(loginEmail);
+    if (emailProblem) {
+      setError(emailProblem);
+      return;
+    }
+    if (!loginPassword) {
+      setError("Enter your password.");
+      return;
+    }
+
     setError("");
     setNotice("");
+    setUnverifiedEmail("");
     setLoginBusy(true);
 
     try {
-      const { error: loginError } = await supabase.auth.signInWithPassword({
+      const { data, error: loginError } = await supabase.auth.signInWithPassword({
         email: loginEmail.trim(),
         password: loginPassword,
       });
 
       if (loginError) {
-        setError(loginError.message);
+        // Unverified accounts get an actionable message plus a resend option.
+        setUnverifiedEmail(isEmailNotConfirmedError(loginError) ? loginEmail.trim() : "");
+        setError(friendlyAuthErrorMessage(loginError, "Could not log in. Please try again."));
+        return;
+      }
+
+      if (!data.session) {
+        // Supabase enforces email confirmation server-side
+        // (mailer_allow_unverified_email_sign_ins is off), so a session-less
+        // result means the address still needs confirming.
+        setUnverifiedEmail(loginEmail.trim());
+        setError("Your email address is not confirmed yet. Open the confirmation link we sent you, or request a new email below.");
         return;
       }
 
@@ -626,6 +666,39 @@ function AuthFlow({
     }
   };
 
+  /** Requests a fresh confirmation email for a registered address. */
+  const resendConfirmationEmail = async (email: string) => {
+    if (resendBusy) return;
+
+    const problem = validateEmailInput(email);
+    if (problem) {
+      setError(problem);
+      return;
+    }
+
+    setError("");
+    setNotice("");
+    setResendBusy(true);
+
+    try {
+      const { error: resendError } = await supabase.auth.resend({
+        type: "signup",
+        email: email.trim(),
+      });
+
+      if (resendError) {
+        setError(friendlyAuthErrorMessage(resendError, "Could not resend the confirmation email. Please try again."));
+        return;
+      }
+
+      setNotice("Confirmation email sent. Check your inbox — and your spam folder — for the link.");
+    } catch {
+      setError("Could not resend the confirmation email. Please check your connection and try again.");
+    } finally {
+      setResendBusy(false);
+    }
+  };
+
   const submitEmail = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (signupBusy) return;
@@ -635,34 +708,53 @@ function AuthFlow({
     const email = String(form.get("email") ?? "").trim();
     const password = String(form.get("password") ?? "");
     const confirmPassword = String(form.get("confirmPassword") ?? "");
+    const termsAccepted = form.get("terms") === "on";
 
-    if (password !== confirmPassword) {
-      setError("Passwords do not match.");
+    // Any valid email address is allowed — personal or campus. No domain
+    // restrictions are applied here or anywhere else in the client.
+    const problem =
+      validateFullName(fullName) ??
+      validateEmailInput(email) ??
+      validatePassword(password) ??
+      validatePasswordConfirmation(password, confirmPassword) ??
+      validateTerms(termsAccepted);
+    if (problem) {
+      setError(problem);
       return;
     }
 
     setError("");
+    setNotice("");
     setSignupBusy(true);
 
     try {
-      const { error: signupError } = await supabase.auth.signUp({
+      const { data, error: signupError } = await supabase.auth.signUp({
         email,
         password,
         options: {
           emailRedirectTo: `${window.location.origin}/`,
+          // The database trigger creates the profile (with this name) and
+          // assigns the default 'buyer' role. The client never sets roles.
           data: { full_name: fullName },
         },
       });
 
       if (signupError) {
-        setError(signupError.message);
+        setError(friendlyAuthErrorMessage(signupError, "Could not create your account. Please try again."));
+        return;
+      }
+
+      // Email confirmation is mandatory on this project, so Supabase returns
+      // no session here. If auto-confirm is ever enabled, land safely anyway.
+      if (data.session) {
+        done();
         return;
       }
 
       setSignupEmail(email);
       setStep(2);
     } catch {
-      setError("Could not create your account. Please try again.");
+      setError("Could not create your account. Please check your connection and try again.");
     } finally {
       setSignupBusy(false);
     }
@@ -671,6 +763,12 @@ function AuthFlow({
   const requestPasswordReset = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (recoveryBusy) return;
+
+    const emailProblem = validateEmailInput(recoveryEmail);
+    if (emailProblem) {
+      setError(emailProblem);
+      return;
+    }
 
     setError("");
     setRecoveryBusy(true);
@@ -682,10 +780,11 @@ function AuthFlow({
       );
 
       if (resetError) {
-        setError(resetError.message);
+        setError(friendlyAuthErrorMessage(resetError, "Could not send the reset link. Please try again."));
         return;
       }
 
+      // Neutral success: never reveal whether the account exists.
       setMode("sent");
     } catch {
       setError("Could not send the reset link. Please try again.");
@@ -698,13 +797,20 @@ function AuthFlow({
     e.preventDefault();
     if (resetBusy) return;
 
-    if (newPassword.length < 8) {
-      setError("Use at least 8 characters.");
+    const problem =
+      validatePassword(newPassword) ??
+      validatePasswordConfirmation(newPassword, confirmNewPassword);
+    if (problem) {
+      setError(problem);
       return;
     }
 
-    if (newPassword !== confirmNewPassword) {
-      setError("Passwords do not match.");
+    // A recovery link creates a real Supabase session. Without one the
+    // password change must be refused (expired/invalid link or tampering).
+    const { data: { session } } = await supabase.auth.getSession();
+    if (!session) {
+      setError("This reset session has expired. Request a new reset link.");
+      setMode("forgot");
       return;
     }
 
@@ -717,7 +823,7 @@ function AuthFlow({
       });
 
       if (changeError) {
-        setError(changeError.message);
+        setError(friendlyAuthErrorMessage(changeError, "Could not update the password. Please try again."));
         return;
       }
 
@@ -784,14 +890,15 @@ function AuthFlow({
           }}
         >
           <label>
-            Student email
+            Email address
             <input
               type="email"
               required
               value={loginEmail}
               onChange={(e) => setLoginEmail(e.target.value)}
               autoComplete="email"
-              placeholder="name@student.cinec.edu"
+              placeholder="name@example.com"
+              aria-invalid={!!error}
             />
           </label>
 
@@ -818,6 +925,17 @@ function AuthFlow({
             <p className="error-text" role="alert">
               {error}
             </p>
+          )}
+
+          {unverifiedEmail && (
+            <Button
+              variant="secondary"
+              className="full"
+              disabled={resendBusy || loginBusy}
+              onClick={() => void resendConfirmationEmail(unverifiedEmail)}
+            >
+              {resendBusy ? "Sending..." : "Resend confirmation email"}
+            </Button>
           )}
 
           <Button type="submit" className="full" disabled={loginBusy}>
@@ -909,9 +1027,13 @@ function AuthFlow({
       <div className="auth-art">
         <Brand onClick={onHome} />
         <div>
-          <Badge tone="light">Verified campus community</Badge>
+          <Badge tone="light">Campus community</Badge>
           <h1>Start your next campus exchange.</h1>
           <p>Useful things, trusted people, and a little less waste.</p>
+          <p className="auth-art-note">
+            Campus verification – Coming soon. Any valid email address can
+            join; you confirm your address by email.
+          </p>
         </div>
         <div className="auth-photo">
           <img src={photos.desk} alt="Student study essentials" />
@@ -935,7 +1057,7 @@ function AuthFlow({
             {step === 1 && (
               <>
                 <span className="step-label">Create account</span>
-                <h2>Create your student account</h2>
+                <h2>Create your account</h2>
                 <p>
                   Already a member?{" "}
                   <button
@@ -962,9 +1084,12 @@ function AuthFlow({
                       name="email"
                       type="email"
                       required
-                      placeholder="Your email address"
+                      placeholder="name@example.com"
                       aria-invalid={!!error}
                     />
+                    <small className="password-guide">
+                      Use your personal or campus email address.
+                    </small>
                     {error && (
                       <small className="error-text">{error}</small>
                     )}
@@ -999,12 +1124,12 @@ function AuthFlow({
                   </small>
 
                   <label className="check-row">
-                    <input type="checkbox" required />
+                    <input type="checkbox" name="terms" required />
                     I agree to the Terms and Privacy Policy.
                   </label>
 
-                  <Button type="submit" className="full">
-                    Create account <Icon name="arrow" />
+                  <Button type="submit" className="full" disabled={signupBusy}>
+                    {signupBusy ? "Creating account..." : <>Create account <Icon name="arrow" /></>}
                   </Button>
                 </form>
               </>
@@ -1019,8 +1144,25 @@ function AuthFlow({
                   We sent a confirmation link to{" "}
                   <strong>{signupEmail}</strong>.
                 </p>
-                <p>Open that link, then return here and log in.</p>
-                <Button className="full" onClick={() => setMode("login")}>
+                <p>
+                  Open that link to activate your account, then log in here.
+                  If it doesn’t arrive within a few minutes, check your spam
+                  folder or request a new email.
+                </p>
+                {notice && <p role="status">{notice}</p>}
+                {error && (
+                  <p className="error-text" role="alert">
+                    {error}
+                  </p>
+                )}
+                <Button
+                  className="full"
+                  disabled={resendBusy}
+                  onClick={() => void resendConfirmationEmail(signupEmail)}
+                >
+                  {resendBusy ? "Sending..." : "Resend confirmation email"}
+                </Button>
+                <Button variant="secondary" className="full" onClick={() => setMode("login")}>
                   Go to log in
                 </Button>
               </div>
@@ -1797,6 +1939,32 @@ function AdminSection({ name, onReview }: { name: string; onReview: () => void }
   return <section className="panel"><div className="panel-title"><h2>{name}</h2><div><input placeholder="Search records" /><Button variant="secondary">Filter</Button></div></div><div className="admin-table">{(rows[name] || []).map((r, i) => <div key={i}><strong>{r[0]}</strong><span>{r[1]}</span><Badge tone={r[2].includes("Active") ? "success" : r[2].includes("High") || r[2].includes("Suspended") ? "danger" : "neutral"}>{r[2]}</Badge><Button variant="ghost">Review</Button></div>)}</div>{name === "User Management" && <p className="helper">Registration numbers are admin-only. Passwords are never available to admins. Frequent-cancellation flags do not automatically ban users.</p>}</section>;
 }
 
+function AdminAccessDenied({ goHome }: { goHome: () => void }) {
+  return (
+    <main className="portal admin">
+      <section className="portal-main">
+        <div className="portal-top">
+          <div>
+            <span className="eyebrow">Vikka operations</span>
+            <h1>Admin access</h1>
+          </div>
+        </div>
+        <div className="panel empty-state">
+          <span><Icon name="shield" size={30} /></span>
+          <h2>Administrator permissions required</h2>
+          <p>
+            This area is restricted to administrator accounts. Your account
+            does not have admin permissions. Roles are granted only through
+            an authorized administrative process and are enforced by the
+            database, not by this page.
+          </p>
+          <Button variant="secondary" onClick={goHome}>Back to marketplace</Button>
+        </div>
+      </section>
+    </main>
+  );
+}
+
 function InfoPage({ title, goBack, navigate }: { title: string; goBack: () => void; navigate: (p: Page, state?: Partial<RouteState>) => void }) {
   const content: Record<string, [string, string[]]> = {
     "Safety on Vikka.lk": ["Meet safely, protect your information, and inspect every item before completing an exchange.", ["Meet in a busy campus location.", "Never hand over original identity documents.", "Contact details appear only after a request is accepted."]],
@@ -1806,9 +1974,9 @@ function InfoPage({ title, goBack, navigate }: { title: string; goBack: () => vo
     "Help centre": ["Find help with listings, requests, returns, and account access.", ["Requests and contact privacy", "Listing approval and edits", "Returns, reports, and reviews"]],
     "Contact": ["Need help with this prototype?", ["Use the in-app report path for transaction issues.", "Account and listing notifications are sent in-app and by email.", "No SMS or push notifications are used."]],
     "Report this listing": ["Tell the moderation team what is wrong with this listing.", ["Misleading description", "Prohibited or unsafe item", "Duplicate, unavailable, or suspicious listing"]],
-    "Kasun’s student profile": ["A privacy-safe summary of this verified marketplace member.", ["★ 4.9 from 12 reviews", "8 completed campus exchanges", "Member since September 2025"]],
+    "Kasun’s student profile": ["A privacy-safe summary of this marketplace member.", ["★ 4.9 from 12 reviews", "8 completed campus exchanges", "Member since September 2025"]],
   };
-  const [intro, bullets] = content[title] ?? ["This Vikka.lk information page is connected and ready for production content.", ["Clear campus guidance", "Privacy-first behavior", "Support for verified students"]];
+  const [intro, bullets] = content[title] ?? ["This Vikka.lk information page is connected and ready for production content.", ["Clear campus guidance", "Privacy-first behavior", "Support for the campus community"]];
   return <main className="info-page section"><button className="back-link" onClick={goBack}>← Back</button><Badge tone="verified">Vikka.lk guide</Badge><h1>{title}</h1><p className="info-lead">{intro}</p><section className="panel info-panel">{bullets.map((item) => <div key={item}><Icon name="check" /><span>{item}</span></div>)}</section>{title === "Report this listing" && <div className="form-card form-stack"><label>Reason<select><option>Select a reason</option>{bullets.map(x => <option key={x}>{x}</option>)}</select></label><label>Short description<textarea placeholder="Add helpful context for the admin team" /></label><Button onClick={() => demoFeedback("Report submitted. You can track it from your dashboard.")}>Submit report</Button></div>}<Button variant="secondary" onClick={() => navigate("home")}>Return home</Button></main>;
 }
 
@@ -1872,18 +2040,50 @@ export default function App() {
   const [route, setRoute] = useState<RouteState>(initialRoute); const [browseState, setBrowseState] = useState<BrowseState>(initialRoute.browse ?? defaultBrowse); const [flow, setFlow] = useState<"rental" | "sale" | null>(null); const [loggedIn, setLoggedIn] = useState(false); const [signIn, setSignIn] = useState(false); const [feedback, setFeedback] = useState("");
   const [accountEmail, setAccountEmail] = useState("");
   const [accountName, setAccountName] = useState("");
+  const [isAdmin, setIsAdmin] = useState(false);
   const [authReady, setAuthReady] = useState(false);
+
+  // Role is read from user_roles (RLS allows each user to read their own
+  // row only). Admin capabilities are enforced server-side by the database;
+  // this flag only decides what the UI shows. Any failure defaults to
+  // non-admin — the frontend is never the source of truth for permissions.
+  const refreshAdminFlag = async (userId?: string) => {
+    if (!userId) {
+      setIsAdmin(false);
+      return;
+    }
+
+    try {
+      const { data, error } = await supabase
+        .from("user_roles")
+        .select("role")
+        .eq("user_id", userId)
+        .maybeSingle();
+
+      if (!error) setIsAdmin(data?.role === "admin");
+      else setIsAdmin(false);
+    } catch {
+      setIsAdmin(false);
+    }
+  };
 
   useEffect(() => {
     let active = true;
 
+    const applySession = (session: Session | null) => {
+      setLoggedIn(Boolean(session));
+      setAccountEmail(session?.user.email ?? "");
+      setAccountName(String(session?.user.user_metadata?.full_name ?? ""));
+      void refreshAdminFlag(session?.user.id);
+    };
+
+    // Single subscription; cleaned up below. supabase-js broadcasts auth
+    // events across tabs, so sign-out/account switches sync automatically.
     const { data: { subscription } } = supabase.auth.onAuthStateChange(
       (event, session) => {
         if (!active) return;
 
-        setLoggedIn(Boolean(session));
-        setAccountEmail(session?.user.email ?? "");
-        setAccountName(String(session?.user.user_metadata?.full_name ?? ""));
+        applySession(session);
 
         if (event === "PASSWORD_RECOVERY") {
           setRoute((current) => ({
@@ -1895,18 +2095,18 @@ export default function App() {
       }
     );
 
-    // Supabase processes a recovery link during initialization. If the
-    // event arrives before this React effect subscribes, the callback type
-    // captured above still lets us display the reset form after getSession.
+    // Supabase processes email-link callbacks during initialization. The
+    // callback type captured at module load (before the client cleared the
+    // one-time URL tokens) still tells us which flow completed, so expired
+    // links, confirmations and recovery can be routed and messaged safely.
     void supabase.auth.getSession()
       .then(({ data: { session }, error }) => {
         if (!active) return;
 
-        setLoggedIn(Boolean(session));
-        setAccountEmail(session?.user.email ?? "");
-        setAccountName(String(session?.user.user_metadata?.full_name ?? ""));
+        applySession(session ?? null);
 
-        if (recoveryLinkInUrl) {
+        const callback = authCallback;
+        if (callback.kind === "recovery") {
           setRoute((current) => ({
             ...current,
             page: "auth",
@@ -1915,12 +2115,31 @@ export default function App() {
           if (!session || error) {
             setFeedback("Reset link expired or invalid. Request a new link.");
           }
+        } else if ((callback.kind === "confirmation" || callback.kind === "email-change") && session && !error) {
+          // Confirmation links sign the user in automatically. Land them on
+          // the dashboard with clear feedback instead of a bare homepage.
+          setFeedback(
+            callback.kind === "confirmation"
+              ? confirmationSuccessMessage
+              : "Email address confirmed."
+          );
+          const confirmed: RouteState = { vikka: true, index: 1, page: "dashboard", dashboardSection: "Overview", browse: browseState };
+          window.history.pushState(confirmed, "", "#/dashboard");
+          setRoute(confirmed);
+        } else if (callback.kind === "auth-error") {
+          setFeedback(authCallbackErrorMessage(callback));
+          setRoute((current) => ({ ...current, page: "auth", authMode: "login" }));
         }
       })
       .catch(() => {
-        if (active && recoveryLinkInUrl) {
+        if (!active) return;
+
+        if (authCallback.kind === "recovery") {
           setRoute((current) => ({ ...current, page: "auth", authMode: "forgot" }));
           setFeedback("Could not open the reset link. Request a new one.");
+        } else if (authCallback.kind) {
+          setRoute((current) => ({ ...current, page: "auth", authMode: "login" }));
+          setFeedback("We couldn't verify that link. Request a new one.");
         }
       })
       .finally(() => {
@@ -1964,6 +2183,27 @@ export default function App() {
       `#/${route.page}`
     );
   }, [authReady, route, browseState]);
+  // Route guards (UI layer only — Supabase session + RLS remain the real
+  // enforcement). Logged-out visitors are sent to the login page instead of
+  // seeing protected screens, and logged-in users are kept off the auth
+  // pages unless they are mid password-recovery.
+  useEffect(() => {
+    if (!authReady) return;
+
+    if ((page === "dashboard" || page === "post" || page === "admin") && !loggedIn) {
+      setFeedback("Please log in to continue.");
+      const target: RouteState = { vikka: true, index: route.index + 1, page: "auth", authMode: "login", browse: browseState };
+      window.history.pushState(target, "", "#/auth");
+      setRoute(target);
+      return;
+    }
+
+    if (page === "auth" && loggedIn && (route.authMode ?? "register") !== "reset") {
+      const target: RouteState = { vikka: true, index: route.index + 1, page: "dashboard", dashboardSection: "Overview", browse: browseState };
+      window.history.pushState(target, "", "#/dashboard");
+      setRoute(target);
+    }
+  }, [authReady, loggedIn, page, route]);
   useEffect(() => {
     const onPop = (event: PopStateEvent) => { const next: RouteState = event.state?.vikka ? event.state : { vikka: true, index: 0, page: "home", browse: defaultBrowse }; setRoute(next); setBrowseState(next.browse ?? defaultBrowse); setFlow(null); setSignIn(false); };
     const onFeedback = (event: Event) => { setFeedback((event as CustomEvent<string>).detail); window.setTimeout(() => setFeedback(""), 2600); };
@@ -2060,7 +2300,11 @@ export default function App() {
     />
   );
   else if (page === "post") pageContent = <ListingWizard close={() => goBack("dashboard")} />;
-  else if (page === "admin") pageContent = <Admin navigate={navigate} section={route.adminSection ?? "Dashboard"} onSection={(adminSection) => navigate("admin", { adminSection })} />;
+  else if (page === "admin") pageContent = !loggedIn ? null : isAdmin ? (
+    <Admin navigate={navigate} section={route.adminSection ?? "Dashboard"} onSection={(adminSection) => navigate("admin", { adminSection })} />
+  ) : (
+    <AdminAccessDenied goHome={() => navigate("home")} />
+  );
   else pageContent = <InfoPage title={route.infoTitle ?? "About Vikka.lk"} goBack={() => goBack("home")} navigate={navigate} />;
   const standalone = page === "auth" || page === "dashboard" || page === "post" || page === "admin";
   return <div className="app">
@@ -2069,7 +2313,7 @@ export default function App() {
     {pageContent}
     {!standalone && <Footer navigate={navigate} openBrowse={openBrowse} />}
     {feedback && <div className="global-toast" role="status"><Icon name="check" />{feedback}</div>}
-    {signIn && <Modal onClose={() => setSignIn(false)}><div className="signin-dialog"><span><Icon name="shield" size={30} /></span><h2>Sign in to continue</h2><p>Log in with your verified CINEC student account to continue.</p><Button className="full" onClick={() => { setSignIn(false); navigate("auth", { authMode: "register" }) }}>Create student account</Button><Button variant="secondary" className="full" onClick={() => { setSignIn(false); navigate("auth", { authMode: "login" }) }}>Log in</Button><small>Guests can browse listings, prices and general locations, but cannot send requests, save items or post listings.</small></div></Modal>}
+    {signIn && <Modal onClose={() => setSignIn(false)}><div className="signin-dialog"><span><Icon name="shield" size={30} /></span><h2>Sign in to continue</h2><p>Log in to your Vikka account to continue.</p><Button className="full" onClick={() => { setSignIn(false); navigate("auth", { authMode: "register" }) }}>Create account</Button><Button variant="secondary" className="full" onClick={() => { setSignIn(false); navigate("auth", { authMode: "login" }) }}>Log in</Button><small>Guests can browse listings, prices and general locations, but cannot send requests, save items or post listings.</small></div></Modal>}
     {flow === "rental" && <RentalFlow item={selected} close={() => setFlow(null)} />}
     {flow === "sale" && <SaleFlow item={selected} close={() => setFlow(null)} />}
   </div>;
