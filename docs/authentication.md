@@ -54,6 +54,13 @@ Postgres (profiles, user_roles)  ──  RLS + triggers enforce everything
    button and spam-folder guidance.
 7. If a session were ever returned (auto-confirm enabled), the app lands the
    user on the dashboard — a defensive path, not the expected one.
+8. **Existing accounts:** with confirmation mandatory, Supabase returns a
+   *fake success* (empty `identities` list, no session, **no email sent**) for
+   an email that already has an account — an enumeration-protection measure.
+   The app detects the empty identity list and shows an "account already
+   exists" panel with **Log in** / **Reset password** actions instead of a
+   confirmation step. Log in / reset remain the only paths for such accounts;
+   login errors stay non-enumerating.
 
 ## 3. Email verification (mandatory)
 

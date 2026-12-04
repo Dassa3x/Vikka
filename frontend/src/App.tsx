@@ -28,7 +28,7 @@ import {
 
 type Page = "home" | "browse" | "detail" | "auth" | "dashboard" | "post" | "admin" | "info";
 type ListingType = "Rent" | "Sell" | "Exchange" | "Donate";
-type AuthMode = "register" | "login" | "forgot" | "sent" | "reset";
+type AuthMode = "register" | "login" | "forgot" | "sent" | "reset" | "exists";
 type BrowseState = { tab: string; query: string; empty: boolean; category: string };
 type RouteState = {
   vikka: true;
@@ -691,7 +691,7 @@ export function AuthFlow({
         return;
       }
 
-      setNotice("Confirmation email sent. Check your inbox — and your spam folder — for the link.");
+      setNotice("New confirmation email sent — check your inbox and spam folder again.");
     } catch {
       setError("Could not resend the confirmation email. Please check your connection and try again.");
     } finally {
@@ -741,6 +741,17 @@ export function AuthFlow({
 
       if (signupError) {
         setError(friendlyAuthErrorMessage(signupError, "Could not create your account. Please try again."));
+        return;
+      }
+
+      // Supabase fakes success for an email that already has an account
+      // (enumeration protection): the returned user then carries no identity
+      // links and NO confirmation email is sent. Point the user at log in /
+      // password reset instead of pretending a confirmation mail arrived.
+      const identities = (data.user as { identities?: unknown } | null)?.identities;
+      if (Array.isArray(identities) && identities.length === 0) {
+        setSignupEmail(email);
+        setMode("exists");
         return;
       }
 
@@ -854,14 +865,19 @@ export function AuthFlow({
   };
 
   const backLabel =
-    mode === "forgot" || mode === "sent"
-      ? "Log in"
-      : mode === "register" && step > 1
-        ? "Previous step"
-        : "Back";
+    mode === "exists"
+      ? "Back to register"
+      : mode === "forgot" || mode === "sent"
+        ? "Log in"
+        : mode === "register" && step > 1
+          ? "Previous step"
+          : "Back";
 
   const handleAuthBack = () => {
-    if (mode === "forgot" || mode === "sent") {
+    if (mode === "exists") {
+      setMode("register");
+      setStep(1);
+    } else if (mode === "forgot" || mode === "sent") {
       setMode("login");
     } else if (mode === "register" && step > 1) {
       setStep(step - 1);
@@ -1019,6 +1035,26 @@ export function AuthFlow({
         copy="If the address matches an active account, a password reset link has been sent."
       >
         <Button onClick={() => setMode("login")}>Return to log in</Button>
+      </Success>
+    ) : mode === "exists" ? (
+      <Success
+        icon="user"
+        title="This email already has an account"
+        copy="No confirmation email is sent for an address that is already registered. Log in with your password, or reset it if you don’t remember it."
+      >
+        <Button className="full" onClick={() => setMode("login")}>
+          Go to log in
+        </Button>
+        <Button
+          variant="secondary"
+          className="full"
+          onClick={() => {
+            setRecoveryEmail(signupEmail);
+            setMode("forgot");
+          }}
+        >
+          Reset password
+        </Button>
       </Success>
     ) : null;
 

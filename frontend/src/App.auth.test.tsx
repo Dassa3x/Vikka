@@ -24,7 +24,7 @@ vi.mock("./lib/supabase", () => ({
 
 import { AuthFlow } from "./App";
 
-type AuthMode = "register" | "login" | "forgot" | "sent" | "reset";
+type AuthMode = "register" | "login" | "forgot" | "sent" | "reset" | "exists";
 
 function renderAuthFlow(mode: AuthMode) {
   const done = vi.fn();
@@ -87,6 +87,28 @@ describe("Auth page wording — release policy", () => {
     renderAuthFlow("login");
     expect(screen.getByText("Campus community")).toBeInTheDocument();
     expect(screen.queryByText(/verified campus community/i)).not.toBeInTheDocument();
+  });
+});
+
+describe("Existing-account panel", () => {
+  it("explains that no mail is sent and offers login / reset paths", async () => {
+    const user = userEvent.setup();
+    const { setMode } = renderAuthFlow("exists");
+
+    expect(
+      screen.getByRole("heading", { name: /already has an account/i })
+    ).toBeInTheDocument();
+    expect(screen.getByText(/no confirmation email is sent/i)).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: /check your email/i })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /reset password/i }));
+    expect(setMode).toHaveBeenCalledWith("forgot");
+  });
+
+  it("contains no student-domain or Google wording", () => {
+    renderAuthFlow("exists");
+    const text = document.body.textContent ?? "";
+    expect(text).not.toMatch(/student\.cinec\.edu|google/i);
   });
 });
 
@@ -282,6 +304,39 @@ describe("Registration", () => {
 
     expect(await screen.findByText(/an account with this email already exists/i)).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: /check your email/i })).not.toBeInTheDocument();
+  });
+
+  it("selects the existing-account mode when Supabase fake-succeeds", async () => {
+    // With confirmation mandatory, Supabase returns a success response with
+    // an EMPTY identities list for an email that already has an account and
+    // sends no confirmation email. The app must not pretend otherwise.
+    mockAuth.signUp.mockResolvedValue(
+      ok({ session: null, user: { id: "u9", email: "kasun@gmail.com", identities: [] } })
+    );
+    const user = userEvent.setup();
+    const { setMode } = renderAuthFlow("register");
+    await fillRegisterForm(user);
+    await user.click(screen.getByRole("button", { name: /create account/i }));
+
+    await waitFor(() => expect(setMode).toHaveBeenCalledWith("exists"));
+    expect(screen.queryByRole("heading", { name: /check your email/i })).not.toBeInTheDocument();
+  });
+
+  it("keeps the confirmation step for genuinely new accounts (identities present)", async () => {
+    mockAuth.signUp.mockResolvedValue(
+      ok({
+        session: null,
+        user: { id: "u10", email: "new@gmail.com", identities: [{ id: "i1" }] },
+      })
+    );
+    const user = userEvent.setup();
+    const { setMode } = renderAuthFlow("register");
+    await fillRegisterForm(user, { email: "new@gmail.com" });
+    await user.click(screen.getByRole("button", { name: /create account/i }));
+
+    await waitFor(() => expect(mockAuth.signUp).toHaveBeenCalled());
+    expect(setMode).not.toHaveBeenCalledWith("exists");
+    expect(await screen.findByRole("heading", { name: /check your email/i })).toBeInTheDocument();
   });
 
   it("rejects mismatched passwords without calling Supabase", async () => {
