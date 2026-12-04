@@ -203,8 +203,11 @@ describe("completed items", () => {
     expect((await sellerA.requests.respondToRequest(id, "accepted")).error).toBeNull();
     expect((await sellerA.requests.confirmHandover(id)).error).toBeNull();
     expect((await userB.requests.confirmHandover(id)).data!.status).toBe("handed_over");
-    expect((await sellerA.requests.confirmReturn(id)).error).toBeNull();
-    expect((await userB.requests.confirmReturn(id)).data!.status).toBe("completed");
+    // The customer reports the return first; the owner is refused until then
+    // and confirms receipt only after checking the item.
+    expect((await sellerA.requests.confirmReturn(id)).error?.code).toBe("invalid");
+    expect((await userB.requests.confirmReturn(id)).data!.status).toBe("handed_over");
+    expect((await sellerA.requests.confirmReturn(id)).data!.status).toBe("completed");
 
     // The item is back on the marketplace.
     expect(await ownStatus(listing)).toBe("approved");

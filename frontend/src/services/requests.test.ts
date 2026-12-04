@@ -1,9 +1,15 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { describe, expect, it } from "vitest";
 import {
+  CANCELLATION_WINDOW_MS,
   MAX_CANCELLATION_REASON,
+  MAX_ISSUE_DESCRIPTION,
+  MAX_ISSUE_REASON,
+  canCancelRequest,
   createRequestsService,
+  isWithinCancellationWindow,
   overlapsBookedRange,
+  rentalDayCount,
   validateRentalDates,
 } from "./requests";
 import { formatPrice } from "./marketplace";
@@ -129,7 +135,7 @@ const row = {
 };
 
 const action = (status: string, extra: Record<string, unknown> = {}) => ({
-  data: { id: "request-1", status, overlap_protected: true, cancellation_policy: "pending_confirmation", ...extra },
+  data: { id: "request-1", status, overlap_protected: true, cancellation_policy: "24h_from_acceptance_before_handover", ...extra },
   error: null,
 });
 
@@ -146,7 +152,7 @@ describe("createRequestsService", () => {
       overlapProtected: true,
       agreedPrice: null,
       rentalDays: null,
-      cancellationPolicy: "pending_confirmation",
+      cancellationPolicy: "24h_from_acceptance_before_handover",
     });
     expect(fake.calls).toEqual([
       {
@@ -311,27 +317,52 @@ describe("createRequestsService", () => {
       overlapProtected: true,
       agreedPrice: 700,
       rentalDays: 2,
-      cancellationPolicy: "pending_confirmation",
+      cancellationPolicy: "24h_from_acceptance_before_handover",
     });
     expect(fake.calls.map((call) => call.name)).toEqual(["confirm_handover", "confirm_return"]);
   });
 
-  it("loads the contact details of the other participant", async () => {
+  it("loads the contact details of the other participant, phone and pickup included", async () => {
     const fake = fakeRpc({
       request_contact_details: () => ({
-        data: { available: true, participant: "requester", full_name: "User B", email: "b@student.cinec.edu" },
+        data: {
+          available: true,
+          participant: "requester",
+          full_name: "User B",
+          email: "b@student.cinec.edu",
+          phone_number: "+94712345678",
+          phone_verified: false,
+          pickup_location: "Main library entrance",
+        },
         error: null,
       }),
     });
 
     const result = await fake.service.fetchContactDetails("request-1");
 
+    expect(fake.calls[0]).toEqual({ name: "request_contact_details", args: { p_request_id: "request-1" } });
     expect(result.data).toEqual({
       available: true,
       participant: "requester",
       fullName: "User B",
       email: "b@student.cinec.edu",
+      phoneNumber: "+94712345678",
+      phoneVerified: false,
+      pickupLocation: "Main library entrance",
     });
+  });
+
+  it("keeps a contact row without phone columns as no phone and never verified", async () => {
+    const fake = fakeRpc({
+      request_contact_details: () => ({
+        data: { available: true, participant: "owner", full_name: "Seller A", email: "a@student.cinec.edu" },
+        error: null,
+      }),
+    });
+
+    const result = await fake.service.fetchContactDetails("request-1");
+
+    expect(result.data).toMatchObject({ phoneNumber: null, phoneVerified: false, pickupLocation: null });
   });
 
   it("loads the booked dates of a listing", async () => {
@@ -343,5 +374,228 @@ describe("createRequestsService", () => {
 
     expect(fake.calls[0].args).toEqual({ p_listing_id: "listing-1" });
     expect(result.data).toEqual([{ startDate: "2026-12-10", endDate: "2026-12-12" }]);
+  });
+});
+
+const issueRow = {
+  id: "issue-1",
+  request_id: "request-1",
+  listing_title: "Tripod",
+  request_type: "rent",
+  request_status: "handed_over" as const,
+  reporter_role: "owner" as const,
+  reason: "Wrong accessories returned",
+  description: null,
+  status: "open" as const,
+  reported_at: "2026-12-10T09:00:00Z",
+  resolved_at: null,
+  resolution_note: null,
+};
+
+describe("request issues", () => {
+  it("reports an issue with a trimmed reason and description", async () => {
+    const fake = fakeRpc({
+      report_request_issue: () => ({
+        data: { id: "issue-1", request_id: "request-1", status: "open", reported_at: "2026-12-10T09:00:00Z" },
+        error: null,
+      }),
+    });
+
+    const result = await fake.service.reportRequestIssue("request-1", "  Wrong accessories  ", "  extra  ");
+
+    expect(result.data).toEqual({
+      id: "issue-1",
+      requestId: "request-1",
+      status: "open",
+      reportedAt: "2026-12-10T09:00:00Z",
+    });
+    expect(fake.calls[0].args).toEqual({
+      p_request_id: "request-1",
+      p_reason: "Wrong accessories",
+      p_description: "extra",
+    });
+  });
+
+  it("refuses a short, missing or overlong issue text without calling the server", async () => {
+    const fake = fakeRpc({});
+
+    expect((await fake.service.reportRequestIssue("request-1", "ab")).error?.code).toBe("validation");
+    expect((await fake.service.reportRequestIssue("request-1", "   ")).error?.code).toBe("validation");
+    expect((await fake.service.reportRequestIssue("request-1", "x".repeat(MAX_ISSUE_REASON + 1))).error?.code).toBe(
+      "validation",
+    );
+    expect(
+      (await fake.service.reportRequestIssue("request-1", "Broken item", "x".repeat(MAX_ISSUE_DESCRIPTION + 1)))
+        .error?.code,
+    ).toBe("validation");
+    expect(fake.calls).toEqual([]);
+  });
+
+  it("shows the server message when a duplicate report exists", async () => {
+    const fake = fakeRpc({
+      report_request_issue: () => ({
+        data: null,
+        error: { code: "22023", message: "You already have an open issue on this request" },
+      }),
+    });
+
+    const result = await fake.service.reportRequestIssue("request-1", "Wrong accessories");
+
+    expect(result.error?.code).toBe("invalid");
+    expect(result.error?.message).toBe("You already have an open issue on this request");
+  });
+
+  it("lists my own issue reports", async () => {
+    const fake = fakeRpc({ my_request_issues: () => ({ data: [issueRow], error: null }) });
+
+    const result = await fake.service.fetchMyRequestIssues();
+
+    expect(fake.calls[0].name).toBe("my_request_issues");
+    expect(result.data).toEqual([
+      {
+        id: "issue-1",
+        requestId: "request-1",
+        listingTitle: "Tripod",
+        requestType: "rent",
+        requestStatus: "handed_over",
+        reporterRole: "owner",
+        reason: "Wrong accessories returned",
+        description: null,
+        status: "open",
+        reportedAt: "2026-12-10T09:00:00Z",
+        resolvedAt: null,
+        resolutionNote: null,
+      },
+    ]);
+  });
+
+  it("asks the admin queue for the chosen status, defaulting to open", async () => {
+    const fake = fakeRpc({
+      admin_list_request_issues: () => ({
+        data: [
+          {
+            ...issueRow,
+            reporter_id: "user-a",
+            reporter_name: "Seller A",
+            other_participant_id: "user-b",
+            other_participant_name: "User B",
+            resolved_by: null,
+          },
+        ],
+        error: null,
+      }),
+    });
+
+    const open = await fake.service.fetchAdminRequestIssues();
+    expect(fake.calls[0].args).toEqual({ p_status: "open" });
+
+    const all = await fake.service.fetchAdminRequestIssues("all");
+    expect(fake.calls[1].args).toEqual({ p_status: "all" });
+    expect(all.data![0]).toMatchObject({
+      reporterId: "user-a",
+      reporterName: "Seller A",
+      otherParticipantId: "user-b",
+      otherParticipantName: "User B",
+      resolvedBy: null,
+    });
+    expect(open.data![0].reason).toBe("Wrong accessories returned");
+  });
+
+  it("maps the admin-only refusal", async () => {
+    const fake = fakeRpc({
+      admin_list_request_issues: () => ({
+        data: null,
+        error: { code: "42501", message: "Only admins can see transaction issues" },
+      }),
+    });
+
+    const result = await fake.service.fetchAdminRequestIssues();
+
+    expect(result.error?.code).toBe("permission_denied");
+    expect(result.error?.message).toBe("Only admins can see transaction issues");
+  });
+
+  it("records an admin decision with an optional trimmed note", async () => {
+    const fake = fakeRpc({
+      admin_resolve_request_issue: () => ({
+        data: { id: "issue-1", status: "dismissed", resolved_at: "2026-12-11T09:00:00Z", resolution_note: "Not a real problem" },
+        error: null,
+      }),
+    });
+
+    const result = await fake.service.resolveAdminRequestIssue("issue-1", "dismissed", "  Not a real problem  ");
+
+    expect(fake.calls[0].args).toEqual({
+      p_issue_id: "issue-1",
+      p_decision: "dismissed",
+      p_note: "Not a real problem",
+    });
+    expect(result.data).toEqual({
+      id: "issue-1",
+      status: "dismissed",
+      resolvedAt: "2026-12-11T09:00:00Z",
+      resolutionNote: "Not a real problem",
+    });
+
+    const before = fake.calls.length;
+    const tooLong = await fake.service.resolveAdminRequestIssue("issue-1", "resolved", "x".repeat(MAX_ISSUE_DESCRIPTION + 1));
+    expect(tooLong.error?.code).toBe("validation");
+    expect(fake.calls.length).toBe(before);
+  });
+});
+
+describe("cancellation window helpers", () => {
+  const accepted = {
+    status: "accepted" as const,
+    decidedAt: "2026-12-03T09:00:00Z",
+    ownerHandoverConfirmedAt: null,
+    requesterHandoverConfirmedAt: null,
+  };
+  const acceptedAt = Date.parse("2026-12-03T09:00:00Z");
+
+  it("counts rental days as the return date minus the pickup date", () => {
+    expect(rentalDayCount("2026-12-05", "2026-12-07")).toBe(2);
+    expect(rentalDayCount("2026-12-05", "2026-12-05")).toBe(0);
+  });
+
+  it("keeps cancellation open until exactly 24 hours after acceptance", () => {
+    expect(canCancelRequest(accepted, true, acceptedAt + CANCELLATION_WINDOW_MS - 1)).toBe(true);
+    expect(canCancelRequest(accepted, true, acceptedAt + CANCELLATION_WINDOW_MS)).toBe(false);
+    expect(canCancelRequest(accepted, false, acceptedAt + CANCELLATION_WINDOW_MS - 1)).toBe(true);
+    expect(isWithinCancellationWindow(accepted, acceptedAt + CANCELLATION_WINDOW_MS - 1)).toBe(true);
+    expect(isWithinCancellationWindow(accepted, acceptedAt + CANCELLATION_WINDOW_MS)).toBe(false);
+  });
+
+  it("closes cancellation at the first handover confirmation, whatever the status", () => {
+    expect(
+      canCancelRequest(
+        { ...accepted, ownerHandoverConfirmedAt: "2026-12-03T10:00:00Z" },
+        true,
+        acceptedAt + 60_000,
+      ),
+    ).toBe(false);
+    expect(
+      canCancelRequest(
+        { ...accepted, requesterHandoverConfirmedAt: "2026-12-03T10:00:00Z" },
+        false,
+        acceptedAt + 60_000,
+      ),
+    ).toBe(false);
+  });
+
+  it("lets only the requester withdraw a pending request", () => {
+    const pending = { status: "pending" as const, decidedAt: null, ownerHandoverConfirmedAt: null, requesterHandoverConfirmedAt: null };
+    expect(canCancelRequest(pending, true)).toBe(true);
+    expect(canCancelRequest(pending, false)).toBe(false);
+  });
+
+  it("refuses cancellation of handed-over, declined, cancelled or completed requests", () => {
+    for (const status of ["handed_over", "rejected", "cancelled", "completed"] as const) {
+      expect(canCancelRequest({ ...accepted, status }, true)).toBe(false);
+    }
+  });
+
+  it("refuses cancellation when the acceptance time is missing", () => {
+    expect(canCancelRequest({ ...accepted, decidedAt: null }, true)).toBe(false);
   });
 });

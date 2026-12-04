@@ -12,7 +12,7 @@ the stated check returned the stated result.
 
 ## 1. Apply the new migrations
 
-This branch adds **20 migrations** on top of `main` at `5e066fb`. The hosted
+This branch adds **23 migrations** on top of `main` at `5e066fb`. The hosted
 project was paused before any of them was applied and its exact state is
 unknown, so start with:
 
@@ -43,6 +43,9 @@ an applied one. Files, in order:
 18. `supabase/migrations/20261203107000_notifications.sql`
 19. `supabase/migrations/20261203110000_request_action_authorization.sql`
 20. `supabase/migrations/20261203111000_completed_item_availability.sql`
+21. `supabase/migrations/20261203120000_request_issues.sql`
+22. `supabase/migrations/20261203130000_cancellation_window_and_return_order.sql`
+23. `supabase/migrations/20261203140000_contact_details_and_pickup.sql`
 
 Order dependencies (`db push` handles them automatically because it applies in
 timestamp order):
@@ -186,6 +189,54 @@ select storage.foldername('a/b/c.jpg') as folders,
 
 Expected: `{a,b}` and `c.jpg`.
 
+```sql
+-- The Day 3 objects (migrations 20261203120000, 20261203130000,
+-- 20261203140000): the issue table with its RLS policy, the new columns and
+-- the request functions those migrations created or replaced.
+select table_name, rowsecurity
+from pg_tables
+where schemaname = 'public' and table_name = 'request_issues';
+
+select polname
+from pg_policy
+where polrelid = 'public.request_issues'::regclass;
+
+select table_name, column_name
+from information_schema.columns
+where table_schema = 'public'
+  and (table_name, column_name) in (
+    ('profiles', 'contact_phone'),
+    ('listings', 'pickup_location')
+  )
+order by table_name;
+
+select p.proname, p.pronargs, p.prosecdef,
+       has_function_privilege('anon', p.oid, 'EXECUTE') as anon_exec,
+       has_function_privilege('authenticated', p.oid, 'EXECUTE') as auth_exec
+from pg_proc p
+join pg_namespace n on n.oid = p.pronamespace
+where n.nspname = 'public'
+  and p.proname in (
+    'report_request_issue', 'my_request_issues',
+    'admin_list_request_issues', 'admin_resolve_request_issue',
+    'request_contact_details', 'set_my_contact_phone',
+    'cancel_request', 'confirm_return', 'list_my_requests'
+  )
+order by p.proname, p.pronargs;
+
+select pg_get_constraintdef(oid) as def
+from pg_constraint
+where conrelid = 'public.notifications'::regclass
+  and contype = 'c' and conname = 'notifications_kind_check';
+```
+
+Expected: `request_issues` exists with `rowsecurity = true` and one policy
+`request_issues_read_participants_or_admin`; both new columns exist; every
+listed function exists with `anon_exec = false`, `auth_exec = true` and
+`prosecdef = true`, `report_request_issue` with 3 arguments and
+`admin_resolve_request_issue` with 3 arguments; the notifications kind check
+lists `return_reported`.
+
 ## 3. Run the SQL tests on PostgreSQL 17
 
 `supabase test db` (needs Docker) runs every file in `supabase/tests`.
@@ -237,6 +288,10 @@ and what the settings do.
 | Sign in with a personal address, run the two requests of `docs/day1/email-change-to-student.md` with a `student.cinec.edu` address | Two emails, one to each address; after the first link `#message=Confirmation+link+accepted...`, after the second the account address is the student address |
 | Save the registration number after the change | The dashboard says "Verified student" |
 | Complete a sale: owner accepts, both participants confirm the handover | The request is completed; the listing shows "Transferred" in the owner's list with no Edit or Delete; it disappears from Browse and Detail for everyone; a second student who requests it (through the API) is refused with "This item has already been transferred…"; a completed rental instead keeps its listing published |
+| Complete a rental: accept, both confirm the handover, then the return | The customer sees "Report return" and the owner sees a disabled "Confirm receipt" with "The customer has not reported the return yet…"; after the customer reports, the owner can confirm receipt; the rental completes when both confirm; the listing stays published and the dates are free again |
+| Cancel an accepted request | Either participant sees "Cancel accepted request" with the 24-hour deadline in Colombo time; after the first handover confirmation the button is gone and the API refuses with "The handover has already started"; after the window the API refuses with the deadline date |
+| Report a transaction issue on a handed-over rental | The reporter sees "Issue reported"; the other participant sees the report on the request; the owner's receipt confirmation is blocked until an admin resolves or dismisses it in "Transaction Issues"; the decision accepts an optional note |
+| Save a contact phone in account settings | `0712 345 678` is stored as `+94712345678` and shown to the other participant with "(not verified)"; an invalid format is refused with "Enter a Sri Lankan phone number…"; removing it clears the number |
 
 ## 7. Legacy photo rows
 
@@ -334,6 +389,19 @@ frontend**, so the server-side enforcement is live for everyone immediately.
    nothing errors. Completed items remain fully transactable until the
    migration lands — the bug is not yet fixed for users during that window.
 
+The Day 3 migrations (`20261203120000`–`20261203140000`) strengthen this
+recommendation: the Day 3 frontend calls RPCs that only exist after they run
+(`report_request_issue`, `my_request_issues`,
+`admin_list_request_issues`, `admin_resolve_request_issue`,
+`set_my_contact_phone`, the recreated `request_contact_details`,
+`confirm_return` and `cancel_request`), so publishing it first makes the
+issue, phone and pickup forms fail with database errors. Migrations first
+with the old frontend still published is safe: the server enforces the
+24-hour cancellation window and the customer-first return order, the old
+"Show contact details" button simply receives more fields than it shows, and
+the old UI's post-handover cancel or owner-first return attempts fail with
+the clear business-rule messages instead of silent success.
+
 Do not roll the frontend back to a version that does not know the
 `transferred` status while the migrations are applied: rolled-back owners
 would see Edit/Delete on transferred listings that the database refuses. If a
@@ -410,3 +478,13 @@ because undoing file 19 re-introduces the cancelled-request privacy leak:
 4. Decide per listing what to do with rows already marked `transferred`
    (there is no safe automatic way back to `approved`); the request and
    rating history is untouched either way.
+
+The three Day 3 migrations (files 21 to 23) implement agreed behaviour and
+should not be undone; if a rollback is unavoidable, drop
+`public.request_issues` (with its policy and the four issue functions),
+re-run the earlier definitions of `cancel_request`, `confirm_return` and
+`request_contact_details` from `20261203110000_request_action_authorization.sql`
+and `20261203102000_request_lifecycle.sql`, drop `profiles.contact_phone` and
+`listings.pickup_location`, and restore the `notifications_kind_check`
+without `return_reported`. Issue reports, saved phone numbers and pickup
+locations are lost with the columns; request history is untouched.

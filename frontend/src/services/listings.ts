@@ -49,6 +49,8 @@ export const PHOTO_BUCKET = "listing-review";
 export const RENT_PRICE_PERIOD = "day";
 export const MAX_GUARANTEES = 5;
 export const MAX_PRICE = 99_999_999.99;
+/** Matches the listings_pickup_location_length check on the server. */
+export const MAX_PICKUP_LOCATION = 200;
 
 export const LISTING_LOCATIONS = [
   "CINEC Campus",
@@ -77,6 +79,8 @@ export type ListingRecord = {
   rejection_reason: string | null;
   deactivated_at: string | null;
   guarantee_options: string[];
+  /** Where the owner meets the other participant to hand over; never a home address. */
+  pickup_location: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -99,6 +103,12 @@ export type ListingDraftInput = {
   /** null only for an exchange without a cash amount. */
   price: number | null;
   guaranteeOptions: string[];
+  /**
+   * Where the owner meets the other participant to hand over the item.
+   * Optional; chosen by the owner, never a home address. Not part of the
+   * request terms: editing it does not send the listing back for review.
+   */
+  pickupLocation?: string | null;
 };
 
 export type ListingField =
@@ -108,7 +118,8 @@ export type ListingField =
   | "location"
   | "condition"
   | "price"
-  | "guaranteeOptions";
+  | "guaranteeOptions"
+  | "pickupLocation";
 
 export type ListingValidationErrors = Partial<Record<ListingField, string>>;
 
@@ -176,6 +187,11 @@ export function validateListingDraft(input: ListingDraftInput): ListingValidatio
     errors.guaranteeOptions = `Add at most ${MAX_GUARANTEES} guarantee options.`;
   } else if (guarantees.some((option) => option.length > 120)) {
     errors.guaranteeOptions = "Each guarantee option must be 120 characters or fewer.";
+  }
+
+  const pickup = (input.pickupLocation ?? "").trim();
+  if (pickup.length > MAX_PICKUP_LOCATION) {
+    errors.pickupLocation = `The pickup location must be ${MAX_PICKUP_LOCATION} characters or fewer.`;
   }
 
   return errors;
@@ -279,6 +295,9 @@ function toListingRow(input: ListingDraftInput, sellerId: string) {
     location: input.location.trim(),
     condition: input.condition.trim(),
     guarantee_options: input.guaranteeOptions.map((option) => option.trim()).filter(Boolean),
+    // Not part of the re-review trigger: editing it keeps an approved listing
+    // published, and does not invalidate requests that were already sent.
+    pickup_location: (input.pickupLocation ?? "").trim() || null,
   };
 }
 

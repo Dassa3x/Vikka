@@ -12,6 +12,7 @@ import { PhotoPicker } from "./components/PhotoPicker";
 import { AdminPendingQueue } from "./components/AdminPendingQueue";
 import { AdminAuditLog } from "./components/AdminAuditLog";
 import { AdminReportsQueue } from "./components/AdminReportsQueue";
+import { AdminRequestIssuesQueue } from "./components/AdminRequestIssuesQueue";
 import { NotificationsPanel } from "./components/NotificationsPanel";
 import { OnboardingChecklist } from "./components/OnboardingChecklist";
 import { ReportDialog } from "./components/ReportDialog";
@@ -20,6 +21,7 @@ import { ReviewsPanel } from "./components/ReviewsPanel";
 import { WishlistPanel } from "./components/WishlistPanel";
 import { RequestsPanel } from "./components/RequestsPanel";
 import { RegistrationNumberForm } from "./components/RegistrationNumberForm";
+import { ContactPhoneForm } from "./components/ContactPhoneForm";
 import { createServices } from "./services";
 import { ServicesProvider, useServices } from "./services/context";
 import {
@@ -478,7 +480,8 @@ function Home({ navigate, openBrowse, openItem }: { navigate: (p: Page, state?: 
             Anyone can browse. Only accounts with a confirmed
             student.cinec.edu email and a saved registration number can post
             listings or send requests. The other person’s name and account
-            email are shared after a request is accepted.
+            email are shared with you once a request is sent, and stop being
+            shared when it is cancelled.
           </p>
           <Button
             variant="secondary"
@@ -510,7 +513,7 @@ function Home({ navigate, openBrowse, openItem }: { navigate: (p: Page, state?: 
             [
               "user",
               "Contact stays private",
-              "Names and account emails stay hidden until a request is accepted.",
+              "Names, emails and phone numbers are never shown publicly; they are shared only with the two participants of a request.",
             ],
           ].map(([icon, title, copy]) => (
             <div className="trust-point" key={title}>
@@ -526,7 +529,7 @@ function Home({ navigate, openBrowse, openItem }: { navigate: (p: Page, state?: 
     </section>
 
     <section className="section how-section" id="how"><div className="section-heading"><div><span className="eyebrow">Simple from start to finish</span><h2>How Vikka works</h2></div></div>
-      <div className="steps">{["Find or post an item", "Send or review a request", "Connect after acceptance", "Confirm the handover"].map((s, i) => <div key={s}><span>{i + 1}</span><strong>{s}</strong><p>{["Browse approved listings or create one of your own.", "Choose dates, guarantees, or send a short message.", "Contact details stay hidden until the owner accepts.", "Both sides confirm the handover; a rental is confirmed again on return."][i]}</p></div>)}</div>
+      <div className="steps">{["Find or post an item", "Send or review a request", "Connect over the request", "Confirm the handover"].map((s, i) => <div key={s}><span>{i + 1}</span><strong>{s}</strong><p>{["Browse approved listings or create one of your own.", "Choose dates, guarantees, or send a short message.", "Contact details are shared when the request is sent.", "Both sides confirm the handover; for a rental the customer reports the return and the owner confirms receipt."][i]}</p></div>)}</div>
     </section>
   </main>;
 }
@@ -751,8 +754,8 @@ function Detail({ listingId, onRequest, goBack, navigate, loggedIn }: { listingI
         <div className="description"><h2>About this item</h2><p>{item.description || "The seller did not add a description."}</p></div>
         {item.type === "rent" && <div className="availability"><Icon name="calendar" /><div><strong>Rental terms</strong><p>1 to 14 days. Dates are reserved once the owner accepts.</p>{booked && (booked.length > 0 ? <p>Already booked: {booked.map((range) => `${shortDate(range.startDate)} – ${shortDate(range.endDate)}`).join(", ")}</p> : <p>No dates are booked at the moment.</p>)}</div></div>}
         {item.guaranteeOptions.length > 0 && <div className="description"><h2>Guarantee options</h2>{item.guaranteeOptions.map((option) => <div className="safe-option" key={option}><Icon name="check" /><span>{option}</span></div>)}</div>}
-        <div className="owner-card"><span className="avatar avatar-lg"><Icon name="user" /></span><div><strong>{sellerConfirmed ? "Confirmed CINEC student" : "Campus member"}</strong>{sellerRating && sellerRating.ratingCount > 0 && <span className="request-detail">Rated {sellerRating.averageScore.toFixed(1)} / 5 from {sellerRating.ratingCount} {sellerRating.ratingCount === 1 ? "rating" : "ratings"}</span>}<span><Badge tone="verified"><Icon name="check" size={12} /> Approved listing</Badge></span><p>The seller’s name and contact details are shared only after they accept a request.</p></div></div>
-        <div className="privacy-note"><Icon name="shield" /><p><strong>Contact details stay private.</strong> The other person’s name and account email are shared only after the owner accepts a request.</p></div>
+        <div className="owner-card"><span className="avatar avatar-lg"><Icon name="user" /></span><div><strong>{sellerConfirmed ? "Confirmed CINEC student" : "Campus member"}</strong>{sellerRating && sellerRating.ratingCount > 0 && <span className="request-detail">Rated {sellerRating.averageScore.toFixed(1)} / 5 from {sellerRating.ratingCount} {sellerRating.ratingCount === 1 ? "rating" : "ratings"}</span>}<span><Badge tone="verified"><Icon name="check" size={12} /> Approved listing</Badge></span><p>The seller’s contact details are shared once you send a request.</p></div></div>
+        <div className="privacy-note"><Icon name="shield" /><p><strong>Contact details stay private.</strong> The other person’s name, account email and saved phone number are shared only with the two participants of a request.</p></div>
         <div className="detail-actions"><Button onClick={() => onRequest(item)}>{requestLabel} <Icon name="arrow" /></Button><Button variant="secondary" onClick={() => void toggleSaved()} disabled={saveBusy}>{saveBusy ? "Saving…" : saved ? "Saved in wishlist" : "Save to wishlist"}</Button></div>
         {saveError && <p className="error-text" role="alert">{saveError}</p>}
         <button className="report-link" onClick={() => setReportOpen(true)}>Report this listing</button>
@@ -1782,6 +1785,7 @@ function AccountSettings({ accountName, accountEmail, onNameSaved, eligibility, 
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [registrationNo, setRegistrationNo] = useState<string | null>(null);
+  const [contactPhone, setContactPhone] = useState<string | null>(null);
   const [profileLoaded, setProfileLoaded] = useState(false);
 
   useEffect(() => {
@@ -1795,6 +1799,7 @@ function AccountSettings({ accountName, accountEmail, onNameSaved, eligibility, 
       if (!active) return;
       if (!result.error) {
         setRegistrationNo(result.data.registrationNo);
+        setContactPhone(result.data.contactPhone);
         if (result.data.fullName) setName(result.data.fullName);
       }
       setProfileLoaded(true);
@@ -1868,6 +1873,12 @@ function AccountSettings({ accountName, accountEmail, onNameSaved, eligibility, 
             <RegistrationNumberForm service={services.profile} initialValue={registrationNo} onSaved={() => onEligibilityChanged()} />
           )}
       </section>
+
+      <section className="panel">
+        {!services ? <NotConfigured /> : !profileLoaded ? <LoadingBlock label="Loading your profile…" /> : (
+          <ContactPhoneForm service={services.profile} initialValue={contactPhone} />
+        )}
+      </section>
     </div>
   );
 }
@@ -1876,7 +1887,7 @@ const WIZARD_TITLES = ["What would you like to do?", "Tell us about the item", "
 const WIZARD_STEPS = ["Type", "Details", "Photos", "Options", "Review"];
 const WIZARD_STEP_FIELDS: Record<number, ListingField[]> = {
   2: ["title", "description", "categoryId", "location", "condition"],
-  4: ["price", "guaranteeOptions"],
+  4: ["price", "guaranteeOptions", "pickupLocation"],
 };
 const TYPE_CARDS: Array<{ type: DbListingType; icon: string; copy: string }> = [
   { type: "rent", icon: "calendar", copy: "Earn by lending it for a set time" },
@@ -1895,6 +1906,7 @@ function ListingWizard({ listingId, close, eligibility, eligibilityLoading, onOp
   const [condition, setCondition] = useState("");
   const [location, setLocation] = useState("");
   const [priceText, setPriceText] = useState("");
+  const [pickupLocation, setPickupLocation] = useState("");
   const [guarantees, setGuarantees] = useState(["Show CINEC Student ID at handover", "Sign a physical handover acknowledgement"]);
   const [photos, setPhotos] = useState<File[]>([]);
   const [uploadedCount, setUploadedCount] = useState(0);
@@ -1938,6 +1950,7 @@ function ListingWizard({ listingId, close, eligibility, eligibilityLoading, onOp
       setCondition(listing.condition ?? "");
       setLocation(listing.location);
       setPriceText(listing.price === null || listing.listing_type === "donate" ? "" : String(listing.price));
+      setPickupLocation(listing.pickup_location ?? "");
       setGuarantees(listing.guarantee_options ?? []);
       setListingStatus(listing.status);
       setRejectionReason(listing.rejection_reason);
@@ -2012,6 +2025,7 @@ function ListingWizard({ listingId, close, eligibility, eligibilityLoading, onOp
     condition,
     price: parsedPrice.price,
     guaranteeOptions: guarantees,
+    pickupLocation,
   };
 
   const allErrors = (): ListingValidationErrors => {
@@ -2254,18 +2268,29 @@ function ListingWizard({ listingId, close, eligibility, eligibilityLoading, onOp
       {type === "rent" && <p className="helper">Rental price is per day.</p>}
       {type === "donate" && <p className="helper">Donations are free.</p>}
       {errors.price && <small className="error-text" role="alert">{errors.price}</small>}
-    </label></div><fieldset><legend>Guarantee options</legend><p className="helper">The requester must agree to at least one option. Up to {MAX_GUARANTEES}.</p>{guarantees.map((g, i) => <div className="guarantee-row" key={i}><input value={g} aria-label={`Guarantee option ${i + 1}`} onChange={(e) => setGuarantees(guarantees.map((x, j) => j === i ? e.target.value : x))} /><button type="button" onClick={() => setGuarantees(guarantees.filter((_, j) => j !== i))}>Remove</button></div>)}<Button variant="secondary" onClick={() => setGuarantees([...guarantees, ""])} disabled={guarantees.length >= MAX_GUARANTEES}><Icon name="plus" /> Add guarantee option</Button>{errors.guaranteeOptions && <small className="error-text" role="alert">{errors.guaranteeOptions}</small>}</fieldset><div className="safety-alert"><Icon name="shield" /><p>Options requiring identity uploads, copies, photos, or retention of original documents will be rejected.</p></div></div>}
+    </label></div><label>
+      Pickup location (optional)
+      <input
+        value={pickupLocation}
+        onChange={(e) => setPickupLocation(e.target.value)}
+        maxLength={200}
+        placeholder="e.g. Main library entrance"
+        aria-invalid={Boolean(errors.pickupLocation)}
+      />
+      <small>Where you will meet to hand over the item. Never enter a home address. Changing it does not affect requests that were already sent, and it does not send a published listing back for review.</small>
+      {errors.pickupLocation && <small className="error-text" role="alert">{errors.pickupLocation}</small>}
+    </label><fieldset><legend>Guarantee options</legend><p className="helper">The requester must agree to at least one option. Up to {MAX_GUARANTEES}.</p>{guarantees.map((g, i) => <div className="guarantee-row" key={i}><input value={g} aria-label={`Guarantee option ${i + 1}`} onChange={(e) => setGuarantees(guarantees.map((x, j) => j === i ? e.target.value : x))} /><button type="button" onClick={() => setGuarantees(guarantees.filter((_, j) => j !== i))}>Remove</button></div>)}<Button variant="secondary" onClick={() => setGuarantees([...guarantees, ""])} disabled={guarantees.length >= MAX_GUARANTEES}><Icon name="plus" /> Add guarantee option</Button>{errors.guaranteeOptions && <small className="error-text" role="alert">{errors.guaranteeOptions}</small>}</fieldset><div className="safety-alert"><Icon name="shield" /><p>Options requiring identity uploads, copies, photos, or retention of original documents will be rejected.</p></div></div>}
     {step === 5 && <div className="review-layout"><div className="form-card">
       <h2>{title.trim() || "Untitled listing"}</h2>
       <p>{description.trim() || "No description added"}</p>
-    </div><div className="form-card"><h2>Ready for review</h2><SummaryRows rows={[["Type", LISTING_TYPE_LABELS[type]], ["Category", categoryName], ["Condition", condition || "Not selected"], ["Location", location || "Not selected"], [type === "rent" ? "Daily price" : "Price", priceLabel], ["Images", `${uploadedCount + photos.length} of ${MAX_PHOTOS}`], ["Guarantees", String(guarantees.filter((g) => g.trim()).length)]]} /><div className="no-payment"><strong>Admin approval required</strong><p>Your listing will not be public until it passes the prohibited-item and safety review.</p></div><label className="check-row"><input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} />I confirm this item follows the Terms and Prohibited Items policy.</label></div></div>}
+    </div><div className="form-card"><h2>Ready for review</h2><SummaryRows rows={[["Type", LISTING_TYPE_LABELS[type]], ["Category", categoryName], ["Condition", condition || "Not selected"], ["Location", location || "Not selected"], [type === "rent" ? "Daily price" : "Price", priceLabel], ["Pickup", pickupLocation.trim() || "Not set"], ["Images", `${uploadedCount + photos.length} of ${MAX_PHOTOS}`], ["Guarantees", String(guarantees.filter((g) => g.trim()).length)]]} /><div className="no-payment"><strong>Admin approval required</strong><p>Your listing will not be public until it passes the prohibited-item and safety review.</p></div><label className="check-row"><input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} />I confirm this item follows the Terms and Prohibited Items policy.</label></div></div>}
     {formError && <p className="error-text" role="alert">{formError}</p>}
     <div className="wizard-actions"><Button variant="secondary" onClick={() => step === 1 ? close() : setStep(step - 1)} disabled={busy !== null}>{step === 1 ? "Cancel" : "Back"}</Button>{step === 5
       ? <Button onClick={() => void persist("submit")} disabled={busy !== null || !confirmed}>{busy === "submit" ? "Submitting…" : "Submit for approval"} <Icon name="arrow" /></Button>
       : <Button onClick={goNext} disabled={busy !== null}>Continue <Icon name="arrow" /></Button>}</div></div></main>;
 }
 
-const adminNav = ["Listing Approval", "Reports", "Audit Log"];
+const adminNav = ["Listing Approval", "Reports", "Transaction Issues", "Audit Log"];
 
 function Admin({ navigate, section, onSection, currentUserId, onLogout }: { navigate: (p: Page, state?: Partial<RouteState>) => void; section: string; onSection: (section: string) => void; currentUserId: string | null; onLogout: () => void }) {
   const services = useServices();
@@ -2287,17 +2312,17 @@ function Admin({ navigate, section, onSection, currentUserId, onLogout }: { navi
   if (access === "loading") return <main className="portal admin"><section className="portal-main"><LoadingBlock label="Checking admin access…" /></section></main>;
   if (access === "denied") return <main className="portal admin"><section className="portal-main"><div className="panel"><h2>Admin access required</h2><p>Your account does not have the admin role, so the moderation queue is not available.</p><Button onClick={() => navigate("home")}>Back to the marketplace</Button></div></section></main>;
 
-  return <main className="portal admin"><aside className="portal-side"><Brand onClick={() => navigate("home")} /><Badge tone="neutral">Admin portal</Badge><nav>{adminNav.map(n => <button className={section === n ? "active" : ""} onClick={() => onSection(n)} key={n}><Icon name={n === "Audit Log" ? "calendar" : "shield"} />{n}</button>)}</nav><Button variant="ghost" onClick={() => navigate("home")}>← Public marketplace</Button><button type="button" className="portal-logout-button" onClick={onLogout}>Log out</button></aside><section className="portal-main"><div className="portal-top"><div><span className="eyebrow">Vikka operations</span><h1>{section}</h1></div><span className="admin-user"><span className="avatar"><Icon name="shield" size={16} /></span> Admin</span></div>{section === "Audit Log" ? <AdminAuditLog service={services.moderation} /> : section === "Reports" ? <AdminReportsQueue service={services.reports} /> : <AdminPendingQueue service={services.moderation} currentUserId={currentUserId} />}</section></main>;
+  return <main className="portal admin"><aside className="portal-side"><Brand onClick={() => navigate("home")} /><Badge tone="neutral">Admin portal</Badge><nav>{adminNav.map(n => <button className={section === n ? "active" : ""} onClick={() => onSection(n)} key={n}><Icon name={n === "Audit Log" ? "calendar" : "shield"} />{n}</button>)}</nav><Button variant="ghost" onClick={() => navigate("home")}>← Public marketplace</Button><button type="button" className="portal-logout-button" onClick={onLogout}>Log out</button></aside><section className="portal-main"><div className="portal-top"><div><span className="eyebrow">Vikka operations</span><h1>{section}</h1></div><span className="admin-user"><span className="avatar"><Icon name="shield" size={16} /></span> Admin</span></div>{section === "Audit Log" ? <AdminAuditLog service={services.moderation} /> : section === "Reports" ? <AdminReportsQueue service={services.reports} /> : section === "Transaction Issues" ? <AdminRequestIssuesQueue service={services.requests} /> : <AdminPendingQueue service={services.moderation} currentUserId={currentUserId} />}</section></main>;
 }
 
 function InfoPage({ title, goBack, navigate }: { title: string; goBack: () => void; navigate: (p: Page, state?: Partial<RouteState>) => void }) {
   const content: Record<string, [string, string[]]> = {
-    "Safety on Vikka.lk": ["Meet safely, protect your information, and inspect every item before completing an exchange.", ["Meet in a busy campus location.", "Never hand over original identity documents.", "Contact details appear only after a request is accepted."]],
-    "Privacy": ["Your student registration number, phone number, recovery email, and sensitive details are never shown publicly.", ["We use general areas, not permanent addresses.", "Vikka.lk does not request live GPS locations.", "Identity-document images are not accepted."]],
+    "Safety on Vikka.lk": ["Meet safely, protect your information, and inspect every item before completing an exchange.", ["Meet in a busy campus location.", "Never hand over original identity documents.", "Contact details are shared only with the two participants of a request, from the moment it is sent."]],
+    "Privacy": ["Your student registration number, phone number, recovery email, and sensitive details are never shown publicly.", ["We use general areas, not permanent addresses.", "Vikka.lk does not request live GPS locations.", "Identity-document images are not accepted.", "A saved contact phone number is shared only with the two participants of a request; it is format-checked, never independently verified."]],
     "Terms": ["Use Vikka.lk respectfully and only for genuine campus transactions.", ["Listings require admin approval.", "Users arrange payment and collection directly.", "Prohibited or misleading listings may be removed."]],
     "Prohibited items": ["Some items cannot be listed in the campus marketplace.", ["Weapons, illegal drugs, and stolen goods", "Student IDs, bank cards, and fake documents", "Prescription medicine, alcohol, tobacco, and counterfeit products"]],
-    "Help centre": ["Help with listings, requests, handovers and account access.", ["Sending a request and what is shared after acceptance", "Listing approval, edits and deactivation", "Handover and return confirmations"]],
-    "Contact": ["There is no support channel in the app yet.", ["Reports sent from a listing page go to the admin team.", "Notifications are not available yet.", "No SMS or push notifications are used."]],
+    "Help centre": ["Help with listings, requests, handovers and account access.", ["Sending a request and what contact details are shared", "Listing approval, edits and deactivation", "Handover and return confirmations"]],
+    "Contact": ["There is no support channel in the app yet.", ["Reports sent from a listing page go to the admin team.", "In-app notifications cover request changes; no email or push notifications are sent.", "No SMS or push notifications are used."]],
   };
   const [intro, bullets] = content[title] ?? ["This information page has not been written yet.", []];
   return <main className="info-page section"><button className="back-link" onClick={goBack}>← Back</button><Badge tone="verified">Vikka.lk guide</Badge><h1>{title}</h1><p className="info-lead">{intro}</p>{bullets.length > 0 && <section className="panel info-panel">{bullets.map((item) => <div key={item}><Icon name="check" /><span>{item}</span></div>)}</section>}<Button variant="secondary" onClick={() => navigate("home")}>Return home</Button></main>;

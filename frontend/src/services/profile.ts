@@ -19,6 +19,8 @@ export type MyProfile = {
   id: string;
   fullName: string;
   registrationNo: string | null;
+  /** Normalised +94 form, or null when never saved. Format-validated, never verified. */
+  contactPhone: string | null;
   role: UserRole;
 };
 
@@ -51,7 +53,11 @@ export function createProfileService(client: SupabaseClient) {
       }
 
       const [profile, roles] = await Promise.all([
-        client.from("profiles").select("id, full_name, registration_no").eq("id", userData.user.id).maybeSingle(),
+        client
+          .from("profiles")
+          .select("id, full_name, registration_no, contact_phone")
+          .eq("id", userData.user.id)
+          .maybeSingle(),
         client.from("user_roles").select("role").eq("user_id", userData.user.id).maybeSingle(),
       ]);
 
@@ -62,6 +68,7 @@ export function createProfileService(client: SupabaseClient) {
         id: userData.user.id,
         fullName: (profile.data as { full_name: string | null } | null)?.full_name ?? "",
         registrationNo: (profile.data as { registration_no: string | null } | null)?.registration_no ?? null,
+        contactPhone: (profile.data as { contact_phone: string | null } | null)?.contact_phone ?? null,
         role: ((roles.data as { role: UserRole } | null)?.role ?? "buyer") as UserRole,
       });
     } catch (error) {
@@ -129,6 +136,32 @@ export function createProfileService(client: SupabaseClient) {
     }
   }
 
+  /**
+   * Saves the caller's contact phone number. The server trims, validates the
+   * Sri Lankan formats and normalises the value to +94 form; an empty input
+   * clears the stored number again. The number is format-validated only and
+   * is never claimed as verified. This is the only write path: clients have
+   * no UPDATE grant on the column.
+   */
+  async function setMyContactPhone(value: string): Promise<ServiceResult<string | null>> {
+    try {
+      const { data, error } = await client.rpc("set_my_contact_phone", { p_phone: value });
+      if (error) {
+        const service = toServiceError(error, "Your phone number could not be saved.");
+        const raw = error as { code?: string; message?: string };
+        const known = ["42501", "22023", "P0002"].includes(raw.code ?? "");
+        return fail({
+          ...service,
+          code: known ? (raw.code === "42501" ? "permission_denied" : raw.code === "P0002" ? "not_found" : "invalid") : service.code,
+          message: known && raw.message ? raw.message : service.message,
+        });
+      }
+      return ok(data === null || data === undefined ? null : String(data));
+    } catch (error) {
+      return fail(toServiceError(error, "Your phone number could not be saved. Please try again."));
+    }
+  }
+
   /** Reads the database's verdict; the client never recomputes eligibility. */
   async function fetchMarketplaceEligibility(): Promise<ServiceResult<MarketplaceEligibility>> {
     try {
@@ -174,6 +207,7 @@ export function createProfileService(client: SupabaseClient) {
     fetchMarketplaceEligibility,
     updateFullName,
     setRegistrationNumber,
+    setMyContactPhone,
   };
 }
 

@@ -89,18 +89,29 @@ afterAll(async () => {
 });
 
 describe("request lifecycle", () => {
-  it("shares contact details only after acceptance, and only with the two participants", async () => {
+  it("shares contact details from the moment the request is sent, and only with the two participants", async () => {
     const listing = await publish({ title: "Contact test lamp" });
 
     const sent = await userB.requests.submitRequest(listing, { message: "Is it still available?" });
     expect(sent.error).toBeNull();
     const id = sent.data!.id;
 
-    // Nothing is shared while the request is pending.
-    expect((await userB.requests.fetchContactDetails(id)).error?.code).toBe("permission_denied");
-    expect((await sellerA.requests.fetchContactDetails(id)).error?.code).toBe("permission_denied");
+    // Contact details are shared from submission, while the request is pending.
+    const pendingOwnerSees = await sellerA.requests.fetchContactDetails(id);
+    expect(pendingOwnerSees.error).toBeNull();
+    expect(pendingOwnerSees.data).toMatchObject({
+      available: true,
+      participant: "requester",
+      fullName: identity("User B").label,
+      email: identity("User B").email,
+      phoneNumber: null,
+      phoneVerified: false,
+      pickupLocation: null,
+    });
+    expect((await userB.requests.fetchContactDetails(id)).error).toBeNull();
     expect((await sellerC.requests.fetchContactDetails(id)).error?.code).toBe("permission_denied");
 
+    // The name in the request list stays hidden until acceptance.
     const pending = (await sellerA.requests.fetchReceivedRequests()).data!.find((row) => row.id === id)!;
     expect(pending.requesterName).toBeNull();
     expect(pending.listingTitle).toBe("Contact test lamp");
@@ -118,6 +129,9 @@ describe("request lifecycle", () => {
       participant: "requester",
       fullName: identity("User B").label,
       email: identity("User B").email,
+      phoneNumber: null,
+      phoneVerified: false,
+      pickupLocation: null,
     });
 
     const requesterSees = await userB.requests.fetchContactDetails(id);
@@ -126,6 +140,9 @@ describe("request lifecycle", () => {
       participant: "owner",
       fullName: identity("Seller A").label,
       email: identity("Seller A").email,
+      phoneNumber: null,
+      phoneVerified: false,
+      pickupLocation: null,
     });
 
     expect((await sellerC.requests.fetchContactDetails(id)).error?.code).toBe("permission_denied");
@@ -138,6 +155,16 @@ describe("request lifecycle", () => {
     expect(sentRow.ownerName).toBe(identity("Seller A").label);
     expect((await sellerC.requests.fetchSentRequests()).data).toEqual([]);
     expect((await sellerC.requests.fetchReceivedRequests()).data).toEqual([]);
+
+    // Once the request is cancelled, contact details stop being shared and
+    // the participant names go back to being hidden.
+    const cancelled = await userB.requests.cancelRequest(id, "Found another one");
+    expect(cancelled.error).toBeNull();
+    const refused = await userB.requests.fetchContactDetails(id);
+    expect(refused.error?.code).toBe("invalid");
+    expect(refused.error?.message).toMatch(/no longer shared/i);
+    expect((await sellerA.requests.fetchReceivedRequests()).data!.find((row) => row.id === id)!.requesterName).toBeNull();
+    expect((await userB.requests.fetchSentRequests()).data!.find((row) => row.id === id)!.ownerName).toBeNull();
   });
 
   it("completes a sale when both participants confirm the handover", async () => {
@@ -217,7 +244,7 @@ describe("request lifecycle", () => {
     const cancelled = await sellerA.requests.cancelRequest(sent.data!.id, "The item needs a repair");
     expect(cancelled.error).toBeNull();
     expect(cancelled.data!.status).toBe("cancelled");
-    expect(cancelled.data!.cancellationPolicy).toBe("pending_confirmation");
+    expect(cancelled.data!.cancellationPolicy).toBe("24h_from_acceptance_before_handover");
 
     const row = (await userB.requests.fetchSentRequests()).data!.find((item) => item.id === sent.data!.id)!;
     expect(row.status).toBe("cancelled");

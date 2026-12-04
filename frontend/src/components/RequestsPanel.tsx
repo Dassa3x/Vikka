@@ -1,10 +1,17 @@
 /**
  * Sent and received requests.
  *
- * Owners accept or decline a pending request. Either participant can cancel
- * before the handover is confirmed. After acceptance both confirm the
- * handover, and for a rental the return; the status changes once both have.
- * Contact details stay hidden until the request is accepted.
+ * Owners accept or decline a pending request. The requester may withdraw a
+ * pending request at any time; an accepted request can be cancelled by
+ * either participant only inside the 24-hour window that starts at
+ * acceptance, and the first handover confirmation closes cancellation for
+ * good. After acceptance both confirm the handover; for a rental the
+ * customer reports the return first and the owner confirms receipt only
+ * after checking the item. Contact details (name, email, phone when saved,
+ * pickup location) are shared from the moment the request is sent and stop
+ * being shared once it is cancelled or declined. Either participant can
+ * report a transaction issue on a handed-over or completed request; an admin
+ * reviews it and the rental stays unresolved until then.
  */
 
 import { useCallback, useEffect, useState } from "react";
@@ -12,8 +19,15 @@ import type { ListingType } from "../services/listings";
 import { formatPrice } from "../services/marketplace";
 import {
   MAX_CANCELLATION_REASON,
+  MAX_ISSUE_DESCRIPTION,
+  MAX_ISSUE_REASON,
+  REQUEST_ISSUE_STATUS_LABELS,
   REQUEST_STATUS_LABELS,
+  canCancelRequest,
+  cancellationDeadlineIso,
+  formatColomboDateTime,
   type RequestContact,
+  type RequestIssue,
   type RequestRecord,
   type RequestsService,
 } from "../services/requests";
@@ -31,6 +45,9 @@ const STATUS_TONE: Record<string, string> = {
 };
 
 const ACCEPTED_STATUSES = ["accepted", "handed_over", "completed"];
+
+/** Statuses whose contact details are still shared by the server. */
+const CONTACT_STATUSES = ["pending", "accepted", "handed_over", "completed"];
 
 function shortDate(value: string | null): string {
   if (!value) return "";
@@ -97,6 +114,10 @@ export function RequestsPanel({
   const [cancelReason, setCancelReason] = useState("");
   const [contacts, setContacts] = useState<Record<string, RequestContact>>({});
   const [contactError, setContactError] = useState<Record<string, string>>({});
+  const [issues, setIssues] = useState<Record<string, RequestIssue[]>>({});
+  const [issueFor, setIssueFor] = useState<string | null>(null);
+  const [issueReason, setIssueReason] = useState("");
+  const [issueDescription, setIssueDescription] = useState("");
   const [given, setGiven] = useState<Record<string, number>>({});
   const [ratingFor, setRatingFor] = useState<string | null>(null);
 
@@ -104,16 +125,24 @@ export function RequestsPanel({
     async (silent = false) => {
       if (!silent) setLoading(true);
       setLoadError("");
-      const [result, mine] = await Promise.all([
+      const [result, mine, issueList] = await Promise.all([
         direction === "sent"
           ? service.fetchSentRequests()
           : direction === "received"
             ? service.fetchReceivedRequests()
             : service.fetchAllRequests(),
         ratings ? ratings.fetchMyRatings("given") : Promise.resolve(null),
+        service.fetchMyRequestIssues(),
       ]);
       if (mine && !mine.error) {
         setGiven(Object.fromEntries(mine.data.map((rating) => [rating.requestId, rating.score])));
+      }
+      if (issueList && !issueList.error) {
+        const byRequest: Record<string, RequestIssue[]> = {};
+        for (const issue of issueList.data) {
+          (byRequest[issue.requestId] ??= []).push(issue);
+        }
+        setIssues(byRequest);
       }
       if (result.error) {
         setLoadError(result.error.message);
@@ -147,6 +176,9 @@ export function RequestsPanel({
 
     setCancelFor(null);
     setCancelReason("");
+    setIssueFor(null);
+    setIssueReason("");
+    setIssueDescription("");
     await load(true);
     onChanged?.();
   };
@@ -199,15 +231,35 @@ export function RequestsPanel({
           const myHandoverAt = isRequester
             ? request.requesterHandoverConfirmedAt
             : request.ownerHandoverConfirmedAt;
+          const otherHandoverAt = isRequester
+            ? request.ownerHandoverConfirmedAt
+            : request.requesterHandoverConfirmedAt;
           const myReturnAt = isRequester ? request.requesterReturnConfirmedAt : request.ownerReturnConfirmedAt;
           const contact = contacts[request.id];
 
-          const canCancel =
-            (isRequester && (request.status === "pending" || request.status === "accepted")) ||
-            (!isRequester && request.status === "accepted");
+          // The same rules the server enforces in cancel_request; a stale
+          // clock only changes what is shown, never what is allowed.
+          const handoverStarted =
+            request.ownerHandoverConfirmedAt !== null || request.requesterHandoverConfirmedAt !== null;
+          const cancelAllowed = canCancelRequest(request, isRequester);
+          const deadlineIso = cancellationDeadlineIso(request.decidedAt);
+
+          const myIssues = issues[request.id] ?? [];
+          const openIssue = myIssues.find((issue) => issue.status === "open") ?? null;
+          const latestIssue = openIssue ? null : (myIssues[0] ?? null);
+          const canReportIssue =
+            (request.status === "handed_over" || request.status === "completed") && openIssue === null;
+
           const canConfirmHandover = request.status === "accepted" && hasAgreedTerms && myHandoverAt === null;
-          const canConfirmReturn =
-            isRent && request.status === "handed_over" && hasAgreedTerms && myReturnAt === null;
+
+          // The agreed return order: the customer reports the return first;
+          // the owner confirms receipt only after checking the item, and only
+          // when no issue is open on the request.
+          const returnOpen = isRent && request.status === "handed_over" && hasAgreedTerms && myReturnAt === null;
+          const canReportReturn = returnOpen && isRequester;
+          const ownerBlockedByIssue = !isRequester && openIssue !== null;
+          const canConfirmReceipt = returnOpen && !isRequester && request.requesterReturnConfirmedAt !== null && !ownerBlockedByIssue;
+          const ownerWaitsForReport = returnOpen && !isRequester && request.requesterReturnConfirmedAt === null;
           const busy = busyId === request.id;
 
           return (
@@ -240,17 +292,35 @@ export function RequestsPanel({
                   </p>
                 )}
 
-                {isAccepted && otherName && (
+                {CONTACT_STATUSES.includes(request.status) && (
                   <p className="request-detail">
-                    <strong>{isRequester ? "Owner" : "Requester"}:</strong> {otherName}
                     {contact ? (
                       <>
+                        <strong>{isRequester ? "Owner" : "Requester"}:</strong> {contact.fullName}
                         {" · "}
                         <a href={`mailto:${contact.email}`}>{contact.email}</a>
+                        {contact.phoneNumber && (
+                          <>
+                            {" · "}
+                            <a href={`tel:${contact.phoneNumber}`}>{contact.phoneNumber}</a>
+                            {!contact.phoneVerified && <small> (not verified)</small>}
+                          </>
+                        )}
+                        {contact.pickupLocation && (
+                          <>
+                            <br />
+                            <strong>Pickup:</strong> {contact.pickupLocation}
+                          </>
+                        )}
                       </>
                     ) : (
                       <>
-                        {" · "}
+                        {otherName && (
+                          <>
+                            <strong>{isRequester ? "Owner" : "Requester"}:</strong> {otherName}
+                            {" · "}
+                          </>
+                        )}
                         <button
                           type="button"
                           className="link-button"
@@ -261,6 +331,12 @@ export function RequestsPanel({
                         </button>
                       </>
                     )}
+                  </p>
+                )}
+                {(request.status === "cancelled" || request.status === "rejected") && (
+                  <p className="request-detail helper">
+                    Contact details are no longer shared because this request was{" "}
+                    {request.status === "cancelled" ? "cancelled" : "declined"}.
                   </p>
                 )}
                 {contactError[request.id] && (
@@ -275,7 +351,10 @@ export function RequestsPanel({
                     {request.daysOverdue
                       ? ` — ${request.daysOverdue} ${request.daysOverdue === 1 ? "day" : "days"} ago`
                       : ""}
-                    . Confirm the return once the item is back.
+                    .{" "}
+                    {isRequester
+                      ? "Report the return once the item is back with you."
+                      : "Once the customer reports the return, check the item and confirm receipt."}
                   </p>
                 )}
                 {request.status === "accepted" && myHandoverAt !== null && (
@@ -283,9 +362,50 @@ export function RequestsPanel({
                     You confirmed the handover on {dateTime(myHandoverAt)}. Waiting for the other participant.
                   </p>
                 )}
-                {request.status === "handed_over" && myReturnAt !== null && (
+                {request.status === "accepted" && myHandoverAt === null && otherHandoverAt !== null && (
                   <p className="request-detail helper">
-                    You confirmed the return on {dateTime(myReturnAt)}. Waiting for the other participant.
+                    The other participant confirmed the handover on {dateTime(otherHandoverAt)}. Confirm yours to
+                    complete it.
+                  </p>
+                )}
+                {request.status === "accepted" && handoverStarted && (
+                  <p className="request-detail helper">
+                    The handover has started, so this request can no longer be cancelled.
+                  </p>
+                )}
+                {request.status === "accepted" && !handoverStarted && deadlineIso && (
+                  <p className="request-detail helper">
+                    {cancelAllowed
+                      ? `You can cancel until ${formatColomboDateTime(deadlineIso)} (Sri Lanka time).`
+                      : `The 24-hour cancellation window ended on ${formatColomboDateTime(deadlineIso)} (Sri Lanka time).`}
+                  </p>
+                )}
+                {request.status === "handed_over" && isRequester && myReturnAt !== null && (
+                  <p className="request-detail helper">
+                    You reported the return on {dateTime(myReturnAt)}. The owner will check the item and confirm
+                    receipt.
+                  </p>
+                )}
+                {request.status === "handed_over" && !isRequester && ownerWaitsForReport && (
+                  <p className="request-detail helper">
+                    The customer has not reported the return yet. Check the item first, then confirm receipt.
+                  </p>
+                )}
+                {request.status === "handed_over" && !isRequester && ownerBlockedByIssue && (
+                  <p className="request-detail helper">
+                    An issue is open on this request. An admin must resolve it before the return can be confirmed.
+                  </p>
+                )}
+                {openIssue && (
+                  <p className="request-detail">
+                    <span className="badge badge-warning">Issue reported</span>{" "}
+                    An admin will review it. The rental stays unresolved until then.
+                  </p>
+                )}
+                {!openIssue && latestIssue && (
+                  <p className="request-detail helper">
+                    Your issue report was {REQUEST_ISSUE_STATUS_LABELS[latestIssue.status].toLowerCase()}
+                    {latestIssue.resolutionNote ? ` — “${latestIssue.resolutionNote}”` : ""}.
                   </p>
                 )}
                 {request.status === "completed" && request.completedAt && (
@@ -337,14 +457,50 @@ export function RequestsPanel({
                     Confirm handover
                   </button>
                 )}
-                {canConfirmReturn && (
+                {canReportReturn && (
                   <button
                     type="button"
                     className="btn btn-primary"
                     onClick={() => void act(request, () => service.confirmReturn(request.id))}
                     disabled={busy}
                   >
-                    Confirm return
+                    Report return
+                  </button>
+                )}
+                {canConfirmReceipt && (
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={() => void act(request, () => service.confirmReturn(request.id))}
+                    disabled={busy}
+                  >
+                    Confirm receipt
+                  </button>
+                )}
+                {ownerWaitsForReport && (
+                  <button type="button" className="btn btn-primary" disabled title="The customer has not reported the return yet.">
+                    Confirm receipt
+                  </button>
+                )}
+                {ownerBlockedByIssue && (
+                  <button type="button" className="btn btn-primary" disabled title="An issue is open on this request.">
+                    Confirm receipt
+                  </button>
+                )}
+
+                {canReportIssue && issueFor !== request.id && (
+                  <button
+                    type="button"
+                    className="btn btn-ghost"
+                    onClick={() => {
+                      setIssueFor(request.id);
+                      setIssueReason("");
+                      setIssueDescription("");
+                      setActionError("");
+                    }}
+                    disabled={busy}
+                  >
+                    Report an issue
                   </button>
                 )}
 
@@ -365,7 +521,7 @@ export function RequestsPanel({
                   <span className="request-detail helper">You rated this exchange {given[request.id]} / 5.</span>
                 )}
 
-                {canCancel && cancelFor !== request.id && (
+                {cancelAllowed && cancelFor !== request.id && (
                   <button
                     type="button"
                     className="btn btn-ghost"
@@ -392,7 +548,7 @@ export function RequestsPanel({
                 />
               )}
 
-              {canCancel && cancelFor === request.id && (
+              {cancelAllowed && cancelFor === request.id && (
                 <div className="request-cancel">
                   <label>
                     Reason for cancelling (optional)
@@ -404,8 +560,11 @@ export function RequestsPanel({
                     />
                   </label>
                   <p className="helper">
-                    The cancellation rules are pending confirmation. The other participant sees who cancelled and
-                    why.
+                    {request.status === "pending"
+                      ? "You can withdraw a pending request at any time. The other participant sees who cancelled and why."
+                      : deadlineIso
+                        ? `Accepted requests can be cancelled within 24 hours of acceptance, until ${formatColomboDateTime(deadlineIso)} (Sri Lanka time).`
+                        : "The other participant sees who cancelled and why."}
                   </p>
                   <div className="request-actions">
                     <button
@@ -426,6 +585,55 @@ export function RequestsPanel({
                       disabled={busy}
                     >
                       Keep request
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {issueFor === request.id && (
+                <div className="request-cancel">
+                  <label>
+                    What went wrong? (required)
+                    <textarea
+                      value={issueReason}
+                      maxLength={MAX_ISSUE_REASON}
+                      onChange={(event) => setIssueReason(event.target.value)}
+                      placeholder="For example: the item was returned with the wrong accessories"
+                    />
+                  </label>
+                  <label>
+                    Details (optional)
+                    <textarea
+                      value={issueDescription}
+                      maxLength={MAX_ISSUE_DESCRIPTION}
+                      onChange={(event) => setIssueDescription(event.target.value)}
+                      placeholder="What should the admin team know?"
+                    />
+                  </label>
+                  <p className="helper">
+                    Reporting an issue does not cancel the request or release the booking. An admin will review
+                    it, and the other participant sees that a report exists.
+                  </p>
+                  <div className="request-actions">
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      onClick={() => void act(request, () => service.reportRequestIssue(request.id, issueReason, issueDescription))}
+                      disabled={busy || issueReason.trim().length < 3}
+                    >
+                      Send report
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-ghost"
+                      onClick={() => {
+                        setIssueFor(null);
+                        setIssueReason("");
+                        setIssueDescription("");
+                      }}
+                      disabled={busy}
+                    >
+                      Cancel
                     </button>
                   </div>
                 </div>

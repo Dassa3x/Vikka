@@ -7,14 +7,18 @@
  * caller's own requests and hides the other participant's name until the
  * request is accepted.
  *
- * Lifecycle (migration 20261203102000_request_lifecycle.sql):
+ * Lifecycle (migrations 20261203102000_request_lifecycle.sql and
+ * 20261203130000_cancellation_window_and_return_order.sql):
  *
  *   pending     -> accepted | rejected | cancelled
  *   accepted    -> handed_over (rent) | completed (sale, exchange, donate) | cancelled
  *   handed_over -> completed
  *
  * An accepted rental is a confirmed booking: the server refuses overlapping
- * dates, also when two owners' clicks arrive at the same moment.
+ * dates, also when two owners' clicks arrive at the same moment. Cancellation
+ * closes 24 hours after acceptance, or at the first handover confirmation,
+ * whichever comes first. For a rental the customer reports the return first;
+ * the owner confirms receipt only after checking the item.
  */
 
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -43,6 +47,19 @@ export const REQUEST_STATUS_LABELS: Record<RequestStatus, string> = {
 export const MAX_RENTAL_DAYS = 14;
 export const MAX_REQUEST_MESSAGE = 1000;
 export const MAX_CANCELLATION_REASON = 1000;
+export const MAX_ISSUE_REASON = 1000;
+export const MAX_ISSUE_DESCRIPTION = 2000;
+
+/**
+ * The cancellation rule the server enforces (migration
+ * 20261203130000_cancellation_window_and_return_order.sql): a pending
+ * request can be withdrawn by the requester at any time; an accepted request
+ * can be cancelled by either participant only inside the 24-hour window that
+ * starts at acceptance; the first handover confirmation by either participant
+ * closes cancellation for good.
+ */
+export const CANCELLATION_POLICY_24H = "24h_from_acceptance_before_handover";
+export const CANCELLATION_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 /** The listing terms as they were when the request was sent or accepted. */
 export type RequestTerms = {
@@ -106,7 +123,10 @@ export type RequestActionResult = {
   overlapProtected: boolean;
   agreedPrice: number | null;
   rentalDays: number | null;
-  /** "pending_confirmation" until the cancellation rules are confirmed. */
+  /**
+   * The cancellation rule in force, currently
+   * "24h_from_acceptance_before_handover" (CANCELLATION_POLICY_24H).
+   */
   cancellationPolicy: string | null;
 };
 
@@ -115,6 +135,46 @@ export type RequestContact = {
   participant: "owner" | "requester";
   fullName: string;
   email: string;
+  /** Normalised +94 form, or null when the participant never saved one. */
+  phoneNumber: string | null;
+  /** The number is format-validated only; no surface may imply it was verified. */
+  phoneVerified: boolean;
+  /** The handover place chosen by the listing owner, when one was saved. */
+  pickupLocation: string | null;
+};
+
+export const REQUEST_ISSUE_STATUSES = ["open", "resolved", "dismissed"] as const;
+export type RequestIssueStatus = (typeof REQUEST_ISSUE_STATUSES)[number];
+
+export const REQUEST_ISSUE_STATUS_LABELS: Record<RequestIssueStatus, string> = {
+  open: "Open",
+  resolved: "Resolved",
+  dismissed: "Dismissed",
+};
+
+/** One participant's report of a transaction problem on a request. */
+export type RequestIssue = {
+  id: string;
+  requestId: string;
+  listingTitle: string;
+  requestType: ListingType;
+  requestStatus: RequestStatus;
+  reporterRole: "requester" | "owner";
+  reason: string;
+  description: string | null;
+  status: RequestIssueStatus;
+  reportedAt: string;
+  resolvedAt: string | null;
+  resolutionNote: string | null;
+};
+
+/** The same report as the admin queue sees it, with both participant names. */
+export type AdminRequestIssue = RequestIssue & {
+  reporterId: string;
+  reporterName: string | null;
+  otherParticipantId: string;
+  otherParticipantName: string | null;
+  resolvedBy: string | null;
 };
 
 export type BookedRange = { startDate: string; endDate: string };
@@ -127,8 +187,15 @@ export type SubmitRequestInput = {
 
 const today = (): string => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Colombo" }).format(new Date());
 
-const dayCount = (start: string, end: string): number =>
+/**
+ * The number of rental days between two dates: the return date minus the
+ * pickup date, exactly like the server computes it (`end_date - start_date`).
+ * A pickup on the 5th with a return on the 7th is 2 days.
+ */
+export const rentalDayCount = (start: string, end: string): number =>
   Math.round((Date.parse(`${end}T00:00:00Z`) - Date.parse(`${start}T00:00:00Z`)) / 86_400_000);
+
+const dayCount = rentalDayCount;
 
 /**
  * Immediate feedback for rental dates. The database repeats every check; this
@@ -156,6 +223,72 @@ export function overlapsBookedRange(
 ): BookedRange | null {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(start) || !/^\d{4}-\d{2}-\d{2}$/.test(end)) return null;
   return ranges.find((range) => start <= range.endDate && end >= range.startDate) ?? null;
+}
+
+/**
+ * The instant the 24-hour cancellation window of an accepted request closes,
+ * as an ISO string, or null when the request has no acceptance time. The
+ * server computes the same instant from decided_at; the browser clock is only
+ * used for the local "can I still cancel?" hint, never for a decision.
+ */
+export function cancellationDeadlineIso(decidedAt: string | null): string | null {
+  if (!decidedAt) return null;
+  const accepted = Date.parse(decidedAt);
+  if (Number.isNaN(accepted)) return null;
+  return new Date(accepted + CANCELLATION_WINDOW_MS).toISOString();
+}
+
+/** Formats an instant in Sri Lanka time, the zone every deadline uses. */
+export function formatColomboDateTime(value: string): string {
+  return new Intl.DateTimeFormat("en-GB", {
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    timeZone: "Asia/Colombo",
+  }).format(new Date(value));
+}
+
+/**
+ * Mirrors the server's cancel_request rules so the UI can hide buttons the
+ * server would refuse. The server stays the authority: a stale or missing
+ * timestamp only changes what is shown, never what is allowed.
+ *
+ *   pending     -> the requester only, at any time (the owner answers instead)
+ *   accepted    -> either participant, while now < decided_at + 24h
+ *   handed_over -> nobody: the first handover confirmation closed it
+ *   anything else (rejected, cancelled, completed) -> nobody
+ */
+export function canCancelRequest(
+  request: Pick<
+    RequestRecord,
+    "status" | "decidedAt" | "ownerHandoverConfirmedAt" | "requesterHandoverConfirmedAt"
+  >,
+  viewerIsRequester: boolean,
+  nowMs: number = Date.now(),
+): boolean {
+  // Option A: the first handover confirmation by either participant stops
+  // cancellation for good, whatever the status says.
+  if (request.ownerHandoverConfirmedAt !== null || request.requesterHandoverConfirmedAt !== null) {
+    return false;
+  }
+  if (request.status === "pending") return viewerIsRequester;
+  if (request.status !== "accepted") return false;
+  const deadline = cancellationDeadlineIso(request.decidedAt);
+  if (!deadline) return false;
+  return nowMs < Date.parse(deadline);
+}
+
+/** True while an accepted request is inside its cancellation window. */
+export function isWithinCancellationWindow(
+  request: Pick<RequestRecord, "status" | "decidedAt">,
+  nowMs: number = Date.now(),
+): boolean {
+  if (request.status !== "accepted") return false;
+  const deadline = cancellationDeadlineIso(request.decidedAt);
+  return deadline !== null && nowMs < Date.parse(deadline);
 }
 
 /** Messages written by the request functions are safe to show as they are. */
@@ -215,6 +348,36 @@ type RequestRow = {
   is_overdue?: boolean | null;
   days_overdue?: number | null;
 };
+
+type IssueRow = {
+  id: string;
+  request_id: string;
+  listing_title: string | null;
+  request_type: ListingType;
+  request_status: RequestStatus;
+  reporter_role: "requester" | "owner";
+  reason: string;
+  description: string | null;
+  status: RequestIssueStatus;
+  reported_at: string;
+  resolved_at: string | null;
+  resolution_note: string | null;
+};
+
+const toIssue = (row: IssueRow): RequestIssue => ({
+  id: row.id,
+  requestId: row.request_id,
+  listingTitle: row.listing_title ?? "Listing",
+  requestType: row.request_type,
+  requestStatus: row.request_status,
+  reporterRole: row.reporter_role === "owner" ? "owner" : "requester",
+  reason: row.reason,
+  description: row.description,
+  status: row.status,
+  reportedAt: row.reported_at,
+  resolvedAt: row.resolved_at,
+  resolutionNote: row.resolution_note,
+});
 
 const numberOrNull = (value: number | string | null | undefined): number | null =>
   value === null || value === undefined || value === "" ? null : Number(value);
@@ -328,8 +491,10 @@ export function createRequestsService(client: SupabaseClient) {
   }
 
   /**
-   * The requester may cancel a pending or accepted request, the owner an
-   * accepted one, both only before the handover is confirmed.
+   * Cancels a request. The requester may withdraw a pending request at any
+   * time; an accepted request can be cancelled by either participant only
+   * inside the 24-hour window that starts at acceptance; after the first
+   * handover confirmation the server refuses with a clear message.
    */
   async function cancelRequest(requestId: string, reason?: string): Promise<ServiceResult<RequestActionResult>> {
     const trimmed = (reason ?? "").trim();
@@ -363,7 +528,12 @@ export function createRequestsService(client: SupabaseClient) {
     }
   }
 
-  /** Rentals only, after the handover. */
+  /**
+   * Rentals only, after the handover. The agreed order: the customer reports
+   * the return first ("I returned the item"); the owner confirms receipt only
+   * after checking the item, and only when no issue is open on the request.
+   * The rental is completed when both have confirmed.
+   */
   async function confirmReturn(requestId: string): Promise<ServiceResult<RequestActionResult>> {
     try {
       const { data, error } = await client.rpc("confirm_return", { p_request_id: requestId });
@@ -374,7 +544,12 @@ export function createRequestsService(client: SupabaseClient) {
     }
   }
 
-  /** The other participant's name and account email; refused before acceptance. */
+  /**
+   * The other participant's full name, account email, contact phone (when
+   * saved; never verified) and the listing pickup location. Available from
+   * the moment the request is sent; refused for cancelled and declined
+   * requests with a clear message.
+   */
   async function fetchContactDetails(requestId: string): Promise<ServiceResult<RequestContact>> {
     try {
       const { data, error } = await client.rpc("request_contact_details", { p_request_id: requestId });
@@ -384,15 +559,143 @@ export function createRequestsService(client: SupabaseClient) {
         participant?: "owner" | "requester";
         full_name?: string;
         email?: string;
+        phone_number?: string | null;
+        phone_verified?: boolean;
+        pickup_location?: string | null;
       };
       return ok({
         available: row.available === true,
         participant: row.participant === "owner" ? "owner" : "requester",
         fullName: row.full_name ?? "",
         email: row.email ?? "",
+        phoneNumber: row.phone_number ?? null,
+        phoneVerified: row.phone_verified === true,
+        pickupLocation: row.pickup_location ?? null,
       });
     } catch (error) {
       return requestError(error, "The contact details could not be loaded. Please try again.");
+    }
+  }
+
+  /**
+   * Reports a transaction problem on a handed-over or completed request.
+   * Reporting never changes the request status and never releases the
+   * booking; an admin reviews it and the other participant sees the report
+   * on the request. One open report per participant per request.
+   */
+  async function reportRequestIssue(
+    requestId: string,
+    reason: string,
+    description?: string,
+  ): Promise<ServiceResult<{ id: string; requestId: string; status: RequestIssueStatus; reportedAt: string }>> {
+    const trimmedReason = reason.trim();
+    if (trimmedReason.length < 3 || trimmedReason.length > MAX_ISSUE_REASON) {
+      return fail({
+        code: "validation",
+        message: `Describe the issue in 3 to ${MAX_ISSUE_REASON} characters.`,
+      });
+    }
+    const trimmedDescription = (description ?? "").trim();
+    if (trimmedDescription.length > MAX_ISSUE_DESCRIPTION) {
+      return fail({
+        code: "validation",
+        message: `The description must be ${MAX_ISSUE_DESCRIPTION} characters or fewer.`,
+      });
+    }
+
+    try {
+      const { data, error } = await client.rpc("report_request_issue", {
+        p_request_id: requestId,
+        p_reason: trimmedReason,
+        p_description: trimmedDescription || null,
+      });
+      if (error) return requestError(error, "The issue could not be reported.");
+      const row = data as { id: string; request_id: string; status: RequestIssueStatus; reported_at: string };
+      return ok({ id: row.id, requestId: row.request_id, status: row.status, reportedAt: row.reported_at });
+    } catch (error) {
+      return requestError(error, "The issue could not be reported. Please try again.");
+    }
+  }
+
+  /** The caller's own issue reports on the requests they took part in. */
+  async function fetchMyRequestIssues(): Promise<ServiceResult<RequestIssue[]>> {
+    try {
+      const { data, error } = await client.rpc("my_request_issues");
+      if (error) return requestError(error, "Your issue reports could not be loaded.");
+      return ok(((data ?? []) as IssueRow[]).map(toIssue));
+    } catch (error) {
+      return requestError(error, "Your issue reports could not be loaded. Please try again.");
+    }
+  }
+
+  /** The admin queue. `status` is "open", "resolved", "dismissed" or "all". */
+  async function fetchAdminRequestIssues(
+    status: RequestIssueStatus | "all" = "open",
+  ): Promise<ServiceResult<AdminRequestIssue[]>> {
+    try {
+      const { data, error } = await client.rpc("admin_list_request_issues", { p_status: status });
+      if (error) return requestError(error, "The issue queue could not be loaded.");
+      return ok(
+        ((data ?? []) as Array<IssueRow & {
+          reporter_id: string;
+          reporter_name: string | null;
+          other_participant_id: string;
+          other_participant_name: string | null;
+          resolved_by: string | null;
+        }>).map((row) => ({
+          ...toIssue(row),
+          reporterId: row.reporter_id,
+          reporterName: row.reporter_name,
+          otherParticipantId: row.other_participant_id,
+          otherParticipantName: row.other_participant_name,
+          resolvedBy: row.resolved_by,
+        })),
+      );
+    } catch (error) {
+      return requestError(error, "The issue queue could not be loaded. Please try again.");
+    }
+  }
+
+  /**
+   * Records an admin decision. The decision is the outcome of the review; it
+   * completes nothing by itself - the participants continue the transaction
+   * (for example the owner confirms the return) or stop it through the normal
+   * request actions.
+   */
+  async function resolveAdminRequestIssue(
+    issueId: string,
+    decision: "resolved" | "dismissed",
+    note?: string,
+  ): Promise<ServiceResult<{ id: string; status: RequestIssueStatus; resolvedAt: string | null; resolutionNote: string | null }>> {
+    const trimmedNote = (note ?? "").trim();
+    if (trimmedNote.length > MAX_ISSUE_DESCRIPTION) {
+      return fail({
+        code: "validation",
+        message: `The resolution note must be ${MAX_ISSUE_DESCRIPTION} characters or fewer.`,
+      });
+    }
+
+    try {
+      const { data, error } = await client.rpc("admin_resolve_request_issue", {
+        p_issue_id: issueId,
+        p_decision: decision,
+        p_note: trimmedNote || null,
+      });
+      if (error) return requestError(error, "The issue could not be closed.");
+      const row = data as {
+        id: string;
+        status: RequestIssueStatus;
+        resolved_at?: string | null;
+        resolution_note?: string | null;
+      };
+      return ok({
+        id: row.id,
+        status: row.status,
+        resolvedAt: row.resolved_at ?? null,
+        resolutionNote: row.resolution_note ?? null,
+      });
+    } catch (error) {
+      return requestError(error, "The issue could not be closed. Please try again.");
     }
   }
 
@@ -438,6 +741,10 @@ export function createRequestsService(client: SupabaseClient) {
     confirmReturn,
     fetchContactDetails,
     fetchBookedRanges,
+    reportRequestIssue,
+    fetchMyRequestIssues,
+    fetchAdminRequestIssues,
+    resolveAdminRequestIssue,
     fetchSentRequests,
     fetchReceivedRequests,
     fetchAllRequests,

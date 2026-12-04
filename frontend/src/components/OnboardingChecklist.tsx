@@ -56,7 +56,7 @@ export function OnboardingChecklist({
     {
       label: "Send or answer a request",
       done: hasRequests,
-      note: hasRequests ? "" : "Contact details are shared only after a request is accepted.",
+      note: hasRequests ? "" : "Contact details are shared once a request is sent.",
       action: "Browse listings",
       onClick: onBrowse,
     },

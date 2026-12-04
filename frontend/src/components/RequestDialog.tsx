@@ -2,20 +2,27 @@
  * Send a request for a listing.
  *
  * The owner and the request type are not sent: the database derives them from
- * the listing. Rental dates are validated here for quick feedback and again
- * on the server, which also refuses dates that are already booked.
+ * the listing. Rental dates are picked on a calendar that disables past days
+ * and days that are already booked (the return day of a booking is part of
+ * the booking, like the overlap check on the server), shows the live total
+ * while the range is chosen, and is validated again on the server, which
+ * also refuses dates that were booked in the meantime. The day count is the
+ * return date minus the pickup date, exactly like the server computes it.
  */
 
 import { useEffect, useState, type FormEvent } from "react";
 import { formatPrice, type ListingSummary } from "../services/marketplace";
 import {
+  MAX_RENTAL_DAYS,
   MAX_REQUEST_MESSAGE,
   overlapsBookedRange,
+  rentalDayCount,
   validateRentalDates,
   type BookedRange,
   type RequestActionResult,
   type RequestsService,
 } from "../services/requests";
+import { RentalCalendar } from "./RentalCalendar";
 
 const today = (): string => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Colombo" }).format(new Date());
 
@@ -24,6 +31,8 @@ function shortDate(value: string): string {
     new Date(`${value}T00:00:00`),
   );
 }
+
+const rupees = (value: number): string => `Rs. ${value.toLocaleString("en-LK", { maximumFractionDigits: 2 })}`;
 
 export function RequestDialog({
   listing,
@@ -62,6 +71,38 @@ export function RequestDialog({
       active = false;
     };
   }, [isRent, listing.id, service]);
+
+  /**
+   * First click chooses the pickup day; the second chooses the return day.
+   * Clicking an earlier day restarts the selection. A return day that would
+   * run past the rental limit or cross a booking is refused with the reason,
+   * and the selection stays on the pickup day.
+   */
+  const pickDay = (day: string) => {
+    setError("");
+    if (!startDate || (startDate && endDate)) {
+      setStartDate(day);
+      setEndDate("");
+      return;
+    }
+    if (day <= startDate) {
+      setStartDate(day);
+      return;
+    }
+    const days = rentalDayCount(startDate, day);
+    if (days > MAX_RENTAL_DAYS) {
+      setError(`Rentals are limited to ${MAX_RENTAL_DAYS} days. Choose a return date within ${MAX_RENTAL_DAYS} days of the pickup.`);
+      return;
+    }
+    const clash = overlapsBookedRange(startDate, day, booked);
+    if (clash) {
+      setError(
+        `Those dates cross an already booked range (${shortDate(clash.startDate)} – ${shortDate(clash.endDate)}). Choose other dates.`,
+      );
+      return;
+    }
+    setEndDate(day);
+  };
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -102,6 +143,9 @@ export function RequestDialog({
     onSubmitted?.(response.data);
   };
 
+  const days = startDate && endDate ? rentalDayCount(startDate, endDate) : null;
+  const total = days !== null && listing.price > 0 ? days * listing.price : null;
+
   return (
     <div className="modal-backdrop" role="presentation" onMouseDown={onClose}>
       <div className="modal" role="dialog" aria-modal="true" aria-label="Send a request" onMouseDown={(event) => event.stopPropagation()}>
@@ -116,7 +160,8 @@ export function RequestDialog({
             </span>
             <h3>Request sent</h3>
             <p>
-              The owner has to accept or decline it. Contact details stay hidden until they accept.
+              The owner has to accept or decline it. Contact details are shared from now on, so you can agree
+              the handover.
             </p>
             {isRent && (
               <p className="helper">
@@ -136,27 +181,23 @@ export function RequestDialog({
             </p>
 
             {isRent && (
-              <div className="split-fields">
-                <label>
-                  Pickup date
-                  <input
-                    type="date"
-                    required
-                    min={today()}
-                    value={startDate}
-                    onChange={(event) => setStartDate(event.target.value)}
-                  />
-                </label>
-                <label>
-                  Return date
-                  <input
-                    type="date"
-                    required
-                    min={startDate || today()}
-                    value={endDate}
-                    onChange={(event) => setEndDate(event.target.value)}
-                  />
-                </label>
+              <div className="rental-picker">
+                <RentalCalendar today={today()} booked={booked} startDate={startDate} endDate={endDate} onPick={pickDay} />
+
+                <p className="rental-summary helper" aria-live="polite">
+                  {startDate && endDate
+                    ? `Pickup ${shortDate(startDate)} · Return ${shortDate(endDate)} · ${days} ${days === 1 ? "day" : "days"}`
+                    : startDate
+                      ? `Pickup ${shortDate(startDate)} · now choose a return date`
+                      : "Choose a pickup date, then a return date."}
+                </p>
+
+                {total !== null && days !== null && (
+                  <p className="rental-total">
+                    <strong>{rupees(total)}</strong> total · {days} {days === 1 ? "day" : "days"} at {rupees(listing.price)}
+                    {listing.pricePeriod && listing.pricePeriod !== "day" ? ` / ${listing.pricePeriod}` : " / day"}
+                  </p>
+                )}
               </div>
             )}
 

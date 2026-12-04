@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { describe, expect, it } from "vitest";
 import {
+  MAX_PICKUP_LOCATION,
   MAX_PHOTO_BYTES,
   buildPhotoPath,
   checkPhotoFile,
@@ -93,6 +94,14 @@ describe("validateListingDraft", () => {
       guaranteeOptions: ["a", "b", "c", "d", "e", "f"],
     });
     expect(errors.guaranteeOptions).toMatch(/at most 5/i);
+  });
+
+  it("treats the pickup location as optional but limits its length", () => {
+    expect(validateListingDraft({ ...validDraft, pickupLocation: "Main library entrance" })).toEqual({});
+    expect(validateListingDraft({ ...validDraft, pickupLocation: "" })).toEqual({});
+    expect(validateListingDraft({ ...validDraft, pickupLocation: "x".repeat(MAX_PICKUP_LOCATION + 1) })).toMatchObject({
+      pickupLocation: expect.stringMatching(/200 characters or fewer/),
+    });
   });
 });
 

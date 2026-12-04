@@ -454,19 +454,21 @@ try {
   });
   expectError("a decided request cannot be decided again", again, "22023");
 
-  // Contact details are shared after acceptance, and only with the two participants.
+  // Contact details are shared from submission until the request closes,
+  // and only with the two participants. The registration number is never
+  // part of the response and the phone number is never claimed as verified.
   const { data: contact, error: contactError } = await sellerA.rpc("request_contact_details", {
     p_request_id: requestId,
   });
   const contactRow = contact as Record<string, unknown> | null;
   record(
-    "owner reads the requester's name and account email after acceptance",
+    "owner reads the requester's name, email and pickup details after acceptance",
     !contactError &&
       contactRow?.email === byLabel("User B").email &&
       typeof contactRow?.full_name === "string" &&
       contactRow.full_name.length > 0 &&
-      !("registration_no" in contactRow) &&
-      !("phone" in contactRow),
+      contactRow?.phone_verified === false &&
+      !("registration_no" in contactRow),
     contactError?.message ?? JSON.stringify(contactRow),
   );
   const { error: outsiderContact } = await sellerC.rpc("request_contact_details", {
@@ -556,8 +558,20 @@ try {
 
   const rentRequestId = (rentSent as { id: string }).id;
 
-  const { error: earlyContact } = await userB.rpc("request_contact_details", { p_request_id: rentRequestId });
-  expectError("contact details are refused before acceptance", earlyContact, "42501");
+  // Contact details are shared from the moment the request is sent now
+  // (product decision of 03 Dec 2026); the requester sees the owner's side.
+  const { data: earlyContact, error: earlyContactError } = await userB.rpc("request_contact_details", {
+    p_request_id: rentRequestId,
+  });
+  const earlyContactRow = earlyContact as Record<string, unknown> | null;
+  record(
+    "contact details are shared while the request is still pending",
+    !earlyContactError &&
+      earlyContactRow?.participant === "owner" &&
+      earlyContactRow?.phone_verified === false &&
+      !("registration_no" in (earlyContactRow ?? {})),
+    earlyContactError?.message ?? JSON.stringify(earlyContactRow),
+  );
 
   const { error: ownerCancel } = await sellerA.rpc("cancel_request", { p_request_id: rentRequestId });
   expectError("owner cannot cancel a pending request of the requester", ownerCancel, "22023");
@@ -730,10 +744,17 @@ try {
   await sellerA.rpc("respond_to_request", { p_request_id: reuseId, p_decision: "accepted" });
   await sellerA.rpc("confirm_handover", { p_request_id: reuseId });
   await userB.rpc("confirm_handover", { p_request_id: reuseId });
-  await sellerA.rpc("confirm_return", { p_request_id: reuseId });
-  const { data: reuseDone, error: reuseReturnError } = await userB.rpc("confirm_return", { p_request_id: reuseId });
+  // The agreed order: the customer reports the return first, then the owner
+  // confirms receipt after checking the item.
+  const { data: reuseReported, error: reuseReportError } = await userB.rpc("confirm_return", { p_request_id: reuseId });
   record(
-    "the rental is completed after the return",
+    "the customer's return report leaves the rental handed over",
+    !reuseReportError && (reuseReported as { status: string } | null)?.status === "handed_over",
+    reuseReportError?.message ?? JSON.stringify(reuseReported),
+  );
+  const { data: reuseDone, error: reuseReturnError } = await sellerA.rpc("confirm_return", { p_request_id: reuseId });
+  record(
+    "the rental is completed after the owner confirms receipt",
     !reuseReturnError && (reuseDone as { status: string } | null)?.status === "completed",
     reuseReturnError?.message ?? JSON.stringify(reuseDone),
   );

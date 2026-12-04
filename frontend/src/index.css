@@ -1802,3 +1802,23 @@ section.handoff {
   opacity: 0.55;
   cursor: not-allowed;
 }
+
+/* Rental date picker (RequestDialog): month grid, booked/past days disabled,
+   live selection highlight. The dialog owns the selection state. */
+.rental-picker { display: grid; gap: 10px; }
+.rental-calendar { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--line); border-radius: 13px; background: var(--white); }
+.rental-calendar-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.rental-calendar-head strong { font-family: "Outfit", sans-serif; font-size: 1rem; }
+.rental-calendar-head button { width: 32px; height: 32px; border: 1px solid var(--line); border-radius: 9px; background: var(--white); font-size: 1rem; line-height: 1; }
+.rental-calendar-head button:disabled { opacity: .4; cursor: default; }
+.rental-calendar-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; text-align: center; }
+.rental-calendar-grid .weekday { padding: 4px 0; color: var(--muted); font-size: .68rem; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; }
+.rental-calendar-grid .rental-day { min-height: 34px; border: 1px solid transparent; border-radius: 9px; background: transparent; font-size: .85rem; }
+.rental-calendar-grid .rental-day:hover:not(:disabled) { border-color: var(--primary); background: var(--mint-soft); }
+.rental-calendar-grid .rental-day:disabled { color: #b8c4c0; cursor: default; }
+.rental-calendar-grid .rental-day.booked:disabled { text-decoration: line-through; }
+.rental-calendar-grid .rental-day.in-range { background: var(--mint); }
+.rental-calendar-grid .rental-day.selected { color: var(--white); background: var(--primary); font-weight: 700; }
+.rental-summary { margin: 0; }
+.rental-total { margin: 0; padding: 10px 12px; border-radius: 11px; background: var(--mint-soft); }
+.rental-total strong { font-family: "Outfit", sans-serif; font-size: 1.05rem; }

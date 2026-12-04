@@ -35,7 +35,7 @@ const sent = ok({
   overlapProtected: true,
   agreedPrice: null,
   rentalDays: null,
-  cancellationPolicy: "pending_confirmation",
+  cancellationPolicy: "24h_from_acceptance_before_handover",
 });
 
 function makeService(overrides: Partial<RequestsService> = {}): RequestsService {
@@ -56,32 +56,78 @@ function makeService(overrides: Partial<RequestsService> = {}): RequestsService 
 const day = (offset: number) =>
   new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Colombo" }).format(new Date(Date.now() + offset * 86_400_000));
 
+/** The accessible name the calendar gives a day button, e.g. "Saturday, 5 December 2026". */
+const dayLabel = (dateStr: string) =>
+  new Intl.DateTimeFormat("en-GB", {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+  }).format(new Date(`${dateStr}T00:00:00Z`));
+
+/**
+ * Clicks a day, navigating to later months when the day is not in the
+ * visible one. The calendar opens on the current month and allows six.
+ */
+async function clickDay(user: ReturnType<typeof userEvent.setup>, dateStr: string) {
+  const label = dayLabel(dateStr);
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    const button = screen.queryByRole("button", { name: label });
+    if (button) {
+      await user.click(button);
+      return;
+    }
+    const next = screen.getByRole("button", { name: "Next month" });
+    if ((next as HTMLButtonElement).disabled) throw new Error(`cannot reach ${dateStr} in the calendar`);
+    await user.click(next);
+  }
+  throw new Error(`day ${dateStr} was not found in the calendar`);
+}
+
 describe("RequestDialog", () => {
   it("asks for rental dates and refuses to send without them", async () => {
     const user = userEvent.setup();
     const service = makeService();
     render(<RequestDialog listing={rentListing} service={service} onClose={() => {}} />);
 
+    expect(screen.getByText(/Choose a pickup date, then a return date/)).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Send request" }));
 
     expect(screen.getByRole("alert")).toHaveTextContent(/pickup date and a return date/i);
     expect(service.submitRequest).not.toHaveBeenCalled();
   });
 
-  it("refuses a return date before the pickup date", async () => {
+  it("restarts the selection when an earlier day is clicked as the return", async () => {
     const user = userEvent.setup();
     const service = makeService();
     render(<RequestDialog listing={rentListing} service={service} onClose={() => {}} />);
 
-    await user.type(screen.getByLabelText("Pickup date"), day(4));
-    await user.type(screen.getByLabelText("Return date"), day(2));
-    await user.click(screen.getByRole("button", { name: "Send request" }));
+    await clickDay(user, day(4));
+    await clickDay(user, day(2));
 
-    expect(screen.getByRole("alert")).toHaveTextContent(/after the pickup/i);
+    expect(screen.getByText(new RegExp(`Pickup .*${new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short" }).format(new Date(`${day(2)}T00:00:00`))}`))).toBeInTheDocument();
+    expect(screen.getByText(/now choose a return date/)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Send request" }));
+    expect(screen.getByRole("alert")).toHaveTextContent(/pickup date and a return date/i);
     expect(service.submitRequest).not.toHaveBeenCalled();
   });
 
-  it("shows the booked dates and refuses dates that overlap them", async () => {
+  it("disables past days and booked days on the calendar", async () => {
+    const user = userEvent.setup();
+    const service = makeService({
+      fetchBookedRanges: vi.fn(async () => ok([{ startDate: day(4), endDate: day(6) }])),
+    });
+    render(<RequestDialog listing={rentListing} service={service} onClose={() => {}} />);
+
+    await waitFor(() => expect(screen.getByRole("button", { name: dayLabel(day(5)) })).toBeDisabled());
+    // Yesterday is in the past and must be disabled too.
+    const yesterday = day(-1);
+    const yesterdayButton = screen.queryByRole("button", { name: dayLabel(yesterday) });
+    if (yesterdayButton) expect(yesterdayButton).toBeDisabled();
+  });
+
+  it("shows the booked dates and refuses a range that crosses them", async () => {
     const user = userEvent.setup();
     const service = makeService({
       fetchBookedRanges: vi.fn(async () => ok([{ startDate: day(4), endDate: day(6) }])),
@@ -90,11 +136,13 @@ describe("RequestDialog", () => {
 
     expect(await screen.findByText(/Already booked:/)).toBeInTheDocument();
 
-    await user.type(screen.getByLabelText("Pickup date"), day(5));
-    await user.type(screen.getByLabelText("Return date"), day(7));
-    await user.click(screen.getByRole("button", { name: "Send request" }));
+    await clickDay(user, day(3));
+    await clickDay(user, day(7));
 
     expect(screen.getByRole("alert")).toHaveTextContent(/already booked/i);
+    expect(screen.getByText(/now choose a return date/)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Send request" }));
     expect(service.submitRequest).not.toHaveBeenCalled();
   });
 
@@ -105,8 +153,8 @@ describe("RequestDialog", () => {
     });
     render(<RequestDialog listing={rentListing} service={service} onClose={() => {}} />);
 
-    await user.type(screen.getByLabelText("Pickup date"), day(7));
-    await user.type(screen.getByLabelText("Return date"), day(9));
+    await clickDay(user, day(7));
+    await clickDay(user, day(9));
     await user.click(screen.getByRole("button", { name: "Send request" }));
 
     await waitFor(() =>
@@ -116,6 +164,32 @@ describe("RequestDialog", () => {
         message: "",
       }),
     );
+  });
+
+  it("refuses a range longer than the rental limit", async () => {
+    const user = userEvent.setup();
+    const service = makeService();
+    render(<RequestDialog listing={rentListing} service={service} onClose={() => {}} />);
+
+    await clickDay(user, day(1));
+    await clickDay(user, day(20));
+
+    expect(screen.getByRole("alert")).toHaveTextContent(/limited to 14 days/i);
+    await user.click(screen.getByRole("button", { name: "Send request" }));
+    expect(service.submitRequest).not.toHaveBeenCalled();
+  });
+
+  it("shows the live total while the range is chosen", async () => {
+    const user = userEvent.setup();
+    const service = makeService();
+    render(<RequestDialog listing={rentListing} service={service} onClose={() => {}} />);
+
+    await clickDay(user, day(2));
+    expect(screen.queryByText(/total/)).not.toBeInTheDocument();
+
+    await clickDay(user, day(4));
+    const totalLine = screen.getByText((_content, element) => element?.classList.contains("rental-total") ?? false);
+    expect(totalLine).toHaveTextContent("Rs. 700 total · 2 days at Rs. 350 / day");
   });
 
   it("warns when the booked dates cannot be loaded", async () => {
@@ -132,8 +206,8 @@ describe("RequestDialog", () => {
     const service = makeService();
     render(<RequestDialog listing={rentListing} service={service} onClose={() => {}} />);
 
-    await user.type(screen.getByLabelText("Pickup date"), day(2));
-    await user.type(screen.getByLabelText("Return date"), day(4));
+    await clickDay(user, day(2));
+    await clickDay(user, day(4));
     await user.type(screen.getByLabelText(/Message to the owner/), "Can I collect after lectures?");
     await user.click(screen.getByRole("button", { name: "Send request" }));
 
@@ -158,7 +232,7 @@ describe("RequestDialog", () => {
     });
     render(<RequestDialog listing={sellListing} service={service} onClose={() => {}} />);
 
-    expect(screen.queryByLabelText("Pickup date")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Choose a pickup date/)).not.toBeInTheDocument();
     expect(service.fetchBookedRanges).not.toHaveBeenCalled();
     await user.click(screen.getByRole("button", { name: "Send request" }));
 

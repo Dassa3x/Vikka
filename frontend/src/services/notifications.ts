@@ -14,7 +14,8 @@ export type NotificationKind =
   | "request_declined"
   | "request_cancelled"
   | "handover_confirmed"
-  | "exchange_completed";
+  | "exchange_completed"
+  | "return_reported";
 
 export type AppNotification = {
   id: string;
