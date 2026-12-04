@@ -52,6 +52,16 @@ h3 { line-height: 1.25; }
 .btn-danger { color: var(--danger); background: white; border-color: #e9c9cc; }
 .btn:disabled { opacity: .45; cursor: not-allowed; transform: none; }
 .btn.full { width: 100%; }
+
+/* Google sign-in: the button carries Google's own mark, so it keeps a neutral
+   surface and only borrows Vikka's spacing. */
+.google-signin { margin-bottom: 0.9rem; }
+.google-button { display: flex; align-items: center; justify-content: center; gap: 0.6rem; font-weight: 600; }
+.google-button svg { flex: 0 0 auto; }
+.google-note { margin: 0.55rem 0 0; font-size: 0.82rem; line-height: 1.45; color: #667085; }
+.auth-divider { display: flex; align-items: center; gap: 0.75rem; margin: 1rem 0; color: #98a2b3; font-size: 0.82rem; }
+.auth-divider::before, .auth-divider::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+.auth-divider span { white-space: nowrap; }
 .badge { width: max-content; display: inline-flex; align-items: center; gap: 5px; padding: 5px 9px; border-radius: 99px; font-size: .72rem; font-weight: 700; line-height: 1.1; }
 .badge-neutral { color: #51645f; background: #edf2ef; }
 .badge-verified,.badge-success { color: var(--success); background: var(--mint); }

@@ -6,6 +6,7 @@ import heroCampus from "./assets/vikka-hero-campus.webp";
 import vikkaLogo from "./assets/vikka-logo.svg";
 import vikkaLogoLight from "./assets/vikka-logo-light.svg";
 import { getSupabase } from "./lib/supabase";
+import { clearOAuthParams, googleMessage, oauthResultFromUrl, startGoogleSignIn } from "./lib/google";
 import { EmptyBlock, ErrorBlock, LoadingBlock, NotConfigured, PhotoLoadNotice } from "./components/Feedback";
 import { EligibilityNotice, eligibilityLabel } from "./components/EligibilityNotice";
 import { PhotoPicker } from "./components/PhotoPicker";
@@ -874,7 +875,60 @@ function AuthFlow({
   const [confirmNewPassword, setConfirmNewPassword] = useState("");
   const [resetBusy, setResetBusy] = useState(false);
 
+  const [googleBusy, setGoogleBusy] = useState(false);
+
+  // A failed or cancelled Google handshake comes back to this page as query
+  // parameters. Say what happened once, then clean the URL.
+  useEffect(() => {
+    const result = oauthResultFromUrl(window.location.search, window.location.hash);
+    if (!result) return;
+    setError(result.error);
+    clearOAuthParams();
+  }, []);
+
   if (!supabase) return <NotConfigured />;
+
+  const handleGoogle = async () => {
+    if (googleBusy) return;
+    setError("");
+    setNotice("");
+    setGoogleBusy(true);
+    try {
+      const message = await startGoogleSignIn(supabase);
+      if (message) {
+        setError(message);
+        setGoogleBusy(false);
+      }
+      // Otherwise the browser is on its way to Google; the button stays busy
+      // so it cannot be pressed twice.
+    } catch (error) {
+      setError(googleMessage(error));
+      setGoogleBusy(false);
+    }
+  };
+
+  const googleButton = (
+    <div className="google-signin">
+      <button
+        type="button"
+        className="btn btn-secondary full google-button"
+        onClick={() => void handleGoogle()}
+        disabled={googleBusy || loginBusy || signupBusy}
+      >
+        <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
+          <path fill="#4285F4" d="M23.5 12.3c0-.8-.1-1.6-.2-2.3H12v4.5h6.4a5.5 5.5 0 0 1-2.4 3.6v3h3.9c2.3-2.1 3.6-5.2 3.6-8.8Z" />
+          <path fill="#34A853" d="M12 24c3.2 0 5.9-1.1 7.9-2.9l-3.9-3a7.2 7.2 0 0 1-10.7-3.8H1.3v3.1A12 12 0 0 0 12 24Z" />
+          <path fill="#FBBC05" d="M5.3 14.3a7.2 7.2 0 0 1 0-4.6V6.6H1.3a12 12 0 0 0 0 10.8l4-3.1Z" />
+          <path fill="#EA4335" d="M12 4.8c1.8 0 3.4.6 4.6 1.8l3.5-3.5A12 12 0 0 0 1.3 6.6l4 3.1A7.2 7.2 0 0 1 12 4.8Z" />
+        </svg>
+        {googleBusy ? "Taking you to Google…" : "Continue with Google"}
+      </button>
+      <p className="google-note">
+        Google signs you in without a password. If you already have an account
+        with the same email address, you keep it.
+      </p>
+    </div>
+  );
 
   const handleLogin = async () => {
     if (loginBusy) return;
@@ -1060,6 +1114,9 @@ function AuthFlow({
           </button>
         </p>
 
+        {googleButton}
+        <p className="auth-divider"><span>or use your email and password</span></p>
+
         <form
           className="form-stack"
           onSubmit={(e) => {
@@ -1114,6 +1171,11 @@ function AuthFlow({
         <span className="step-label">Account recovery</span>
         <h2>Reset your password</h2>
         <p>Enter your account email. We’ll send you a password reset link.</p>
+        <p className="google-note">
+          Only accounts with a password can reset one. If you sign in with Google,
+          use “Continue with Google” on the login page instead — there is no
+          password to reset.
+        </p>
 
         <form className="form-stack" onSubmit={requestPasswordReset}>
           <label>
@@ -1229,6 +1291,9 @@ function AuthFlow({
                     Log in
                   </button>
                 </p>
+
+                {googleButton}
+                <p className="auth-divider"><span>or create an account with an email and password</span></p>
 
                 <form onSubmit={submitEmail} className="form-stack">
                   <label>
@@ -2411,6 +2476,16 @@ export default function App() {
             page: "auth",
             authMode: "reset",
           }));
+        }
+
+        // A Google (or any OAuth) handshake ends with a session on the page
+        // the browser was sent back to. Whoever came back signed in goes to the
+        // dashboard, exactly as after a password login.
+        const cameBackFromOAuth =
+          window.location.search.includes("code=") || window.location.hash.includes("access_token=");
+        if (event === "SIGNED_IN" && session && cameBackFromOAuth) {
+          clearOAuthParams();
+          setRoute((current) => ({ ...current, page: "dashboard", dashboardSection: "Overview" }));
         }
       }
     );
