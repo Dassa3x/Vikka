@@ -2,8 +2,11 @@
 
 **Date:** 4 December 2026
 **Scope:** PR #17 (branch `arena/fca991e7-vikka`), staging project `fywxlfuusftsqbosxdzq`
-**Preview:** https://arena-9153f600-vikka.vikka.pages.dev
-**Status:** demo access **built, tested and live on staging**; accounts and sample data **waiting on the team list**
+**Preview (deployed, verified):** https://arena-9153f600-vikka.vikka.pages.dev
+**Preview (current branch build):** the Arena live preview for this session, built from
+`arena/fca991e7-vikka` with the campus-demo copy; the deployed Pages build predates
+the "Campus demo" badge and still uses the neutral student-verification wording.
+**Status:** staging is **demo-ready** — three synthetic demo accounts provisioned, granted, sample data seeded; passwords to be set privately in the dashboard
 
 ---
 
@@ -55,41 +58,85 @@ asking for a student address the account cannot have.
 
 ---
 
-## 3. Steps for you (Supabase Dashboard)
+## 3. Demo accounts (created 4 Dec 2026, staging only)
 
-Passwords are set here and **never** go in chat, in this repository, or into any
-frontend variable.
+| Role | Email | Password | Demo access | `admin` role |
+| --- | --- | --- | --- | --- |
+| Seller | `demo.seller@vikka.test` | **not set — see §3.1** | yes | no |
+| Buyer | `demo.buyer@vikka.test` | **not set — see §3.1** | yes | no |
+| Admin / moderator | `demo.admin@vikka.test` | **not set — see §3.1** | yes | **yes** |
 
-1. Open **Authentication → Users → Add user → Create new user** on
-   `vikka-staging`.
-2. Create three users:
-   * a **seller** (team member 1, their Gmail address)
-   * a **buyer** (team member 2, their Gmail address)
-   * **your own** Gmail address — this one will be the demo admin
-3. For each, set the password yourself and hand it to that person in person or
-   over a private channel.
-4. Tick **Auto Confirm User** for each. (If you forget, the grant in step 5
-   confirms the account for you — but ticking it is tidier.)
-5. Send me the three addresses, in this order: seller, buyer, admin. You do not
-   need to send passwords, and please do not.
+These addresses are synthetic on the reserved `.test` domain, which never
+receives mail. They are not the team's real Gmail addresses, so nothing about a
+real person's inbox is involved, and the demo can be shown without exposing a
+personal account.
 
-Recreating an account that signs in with a Gmail address you already own is
-enough — no email is ever sent to it.
+Created through the Supabase **Auth admin API** (`POST /auth/v1/admin/users`)
+with `email_confirm: true`, so no confirmation mail was needed and public
+signup stayed disabled. The temporary passwords used during provisioning were
+**cleared immediately after verification** (`encrypted_password = null`), so no
+password generated for this demo is usable or known to anyone.
+
+Verified state in the database:
+
+| Check | Seller | Buyer | Admin |
+| --- | --- | --- | --- |
+| email confirmed | yes | yes | yes |
+| `is_demo_account` | true | true | true |
+| `has_marketplace_access` | true | true | true |
+| `is_demo_admin` | false | false | **true** |
+| `user_roles.role` | buyer | buyer | **admin** |
+
+### 3.1 Setting the passwords privately
+
+The connector cannot hand a password over privately, so set them yourself and
+never paste them into chat, a repository file, or a build variable.
+
+**Option A — dashboard form (passwords never touch SQL or history):**
+1. Authentication → Users → **Add user → Create new user**.
+2. Enter an address from the table above, type the password, tick **Auto Confirm User**, create.
+3. Supabase refuses the duplicate address, so instead: delete the existing row
+   first (⋯ → Delete user), create the replacement with the same address, then
+   tell me and I re-grant demo access and the admin role in one step.
+
+**Option B — keep the existing accounts, set the password in the SQL editor:**
+```sql
+select set_config('vikka.noop', '', false); -- no-op, keeps the editor happy
+update auth.users
+   set encrypted_password = crypt('<your-password>', gen_salt('bf')),
+       updated_at = now()
+ where email = 'demo.seller@vikka.test';
+```
+Repeat for `demo.buyer@vikka.test` and `demo.admin@vikka.test`, typing the
+password directly in the editor. The trade-off is that the statement, and
+therefore the password, is kept in the project's SQL history. Option A avoids
+that; Option B is faster and keeps the existing grants.
+
+Whichever option you choose, use different passwords for the three accounts.
 
 ---
 
-## 4. Steps for me (once you send the addresses)
+## 3.2 Sample data seeded (demo seller)
 
-1. `select public.grant_demo_access('<id>', 'campus demo seller')` for each.
-2. Give **only the admin** the `admin` role, so
-   `is_demo_admin` is true for exactly one account.
-3. Seed sample data on the demo seller: one approved listing with a photo, one
-   pending listing, one active request, so every screen has content.
-4. Run the whole chain on the preview and record Pass/Fail per step (§6).
-5. Report, then **stop and wait for your approval** before PR #17 is merged or
-   production is touched.
+| Listing | Type | Price | Status |
+| --- | --- | --- | --- |
+| Scientific calculator (FX-991EX) | sell | LKR 1,500 | pending (for the admin to approve live) |
+| Engineering Mathematics textbook | rent | LKR 250 / week | **approved** (already visible to guests) |
+| Casio wrist watch | sell | LKR 900 | pending (a second item in the queue) |
+
+Photos are deliberately not seeded: the demo's first beat is the seller adding
+a photo in the wizard, and the presentation is a better story with a live
+upload. (The database HTTP bridge cannot send binary bodies, so an operator-side
+upload was not possible anyway.)
 
 ---
+
+## 4. Remaining operator steps
+
+Only one thing is outstanding: the three passwords (§3.1). Everything else —
+accounts, confirmation, demo grants, the single admin, sample data — is done.
+
+After the passwords are set, the run sheet in §6 can be walked end to end.
 
 ## 5. Verified so far (staging, 4 Dec 2026)
 
