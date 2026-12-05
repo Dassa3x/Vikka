@@ -57,7 +57,7 @@ export function LiveListingForm({ close, existing }: { close: () => void; existi
   return <main className="section live-listing-form"><button className="back-link" disabled={busy} onClick={close}>← Back to dashboard</button><h1>{existing ? "Edit listing details" : "Post an item"}</h1><p>Save a draft or submit for admin review. Only approved listings are public.</p>
     <form className="panel form-stack" onSubmit={event => { event.preventDefault(); void save(true); }}>
       <fieldset disabled={busy} className="form-stack">
-        <label>Listing type<select value={draft.listingType} onChange={e => patch({ listingType: e.target.value as ListingDraftInput["listingType"] })}>{LISTING_TYPES.map(type => <option key={type} value={type}>{type}</option>)}</select></label>
+        <label>Listing type<select value={draft.listingType} onChange={e => patch({ listingType: e.target.value as ListingDraftInput["listingType"] })}>{LISTING_TYPES.map(type => <option key={type} value={type}>{type.toUpperCase()}</option>)}</select></label>
         <label>Listing title<input value={draft.title} maxLength={120} onChange={e => patch({ title: e.target.value })} required /></label>
         <label>Description<textarea value={draft.description} maxLength={2000} onChange={e => patch({ description: e.target.value })} required /></label>
         <div className="split-fields"><label>Category<select value={draft.categoryId ?? ""} onChange={e => patch({ categoryId: Number(e.target.value) || null })} required><option value="">Select category</option>{categories.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
