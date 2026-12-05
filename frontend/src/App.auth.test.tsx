@@ -227,10 +227,24 @@ describe("Login", () => {
 describe("Registration", () => {
   async function fillRegisterForm(
     user: ReturnType<typeof userEvent.setup>,
-    overrides: Partial<{ name: string; email: string; password: string; confirm: string; terms: boolean }> = {}
+    overrides: Partial<{
+      name: string;
+      phone: string;
+      birthYear: string;
+      faculty: string;
+      cinecId: string;
+      email: string;
+      password: string;
+      confirm: string;
+      terms: boolean;
+    }> = {}
   ) {
     const values = {
       name: "Kasun Dissanayake",
+      phone: "0712 345 678",
+      birthYear: "2002",
+      faculty: "Faculty of Computing",
+      cinecId: "CINEC-123456",
       email: "kasun@gmail.com",
       password: "password1",
       confirm: "password1",
@@ -238,6 +252,10 @@ describe("Registration", () => {
       ...overrides,
     };
     if (values.name) await user.type(screen.getByLabelText(/full name/i), values.name);
+    if (values.phone) await user.type(screen.getByLabelText(/phone number/i), values.phone);
+    if (values.birthYear) await user.type(screen.getByLabelText(/birth year/i), values.birthYear);
+    if (values.faculty) await user.type(screen.getByLabelText(/faculty name/i), values.faculty);
+    if (values.cinecId) await user.type(screen.getByLabelText(/CINEC ID number/i), values.cinecId);
     if (values.email) await user.type(screen.getByLabelText(/email address/i), values.email);
     const [pw, confirm] = screen.getAllByPlaceholderText(/at least 8 characters|repeat password/i);
     if (values.password) await user.type(pw, values.password);
@@ -259,7 +277,13 @@ describe("Registration", () => {
         password: "password1",
         options: {
           emailRedirectTo: `${window.location.origin}/`,
-          data: { full_name: "Kasun Dissanayake" },
+          data: {
+            full_name: "Kasun Dissanayake",
+            phone_number: "0712 345 678",
+            birth_year: 2002,
+            faculty_name: "Faculty of Computing",
+            cinec_id_number: "CINEC-123456",
+          },
         },
       })
     );

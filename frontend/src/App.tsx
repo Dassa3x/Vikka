@@ -23,13 +23,18 @@ import {
   confirmationSuccessMessage,
 } from "./lib/auth-callback";
 import { supabase } from "./lib/supabase";
+import { PROFILE_DETAILS_ENABLED } from "./lib/feature-flags";
 import {
   friendlyAuthErrorMessage,
   isEmailNotConfirmedError,
+  validateBirthYear,
+  validateCinecIdNumber,
   validateEmailInput,
+  validateFacultyName,
   validateFullName,
   validatePassword,
   validatePasswordConfirmation,
+  validatePhoneNumber,
   validateTerms,
 } from "./lib/validation";
 
@@ -614,6 +619,10 @@ export function AuthFlow({
 
     const form = new FormData(e.currentTarget);
     const fullName = String(form.get("full_name") ?? "").trim();
+    const phoneNumber = String(form.get("phone_number") ?? "").trim();
+    const birthYear = String(form.get("birth_year") ?? "").trim();
+    const facultyName = String(form.get("faculty_name") ?? "").trim();
+    const cinecIdNumber = String(form.get("cinec_id_number") ?? "").trim();
     const email = String(form.get("email") ?? "").trim();
     const password = String(form.get("password") ?? "");
     const confirmPassword = String(form.get("confirmPassword") ?? "");
@@ -621,8 +630,15 @@ export function AuthFlow({
 
     // Any valid email address is allowed — personal or campus. No domain
     // restrictions are applied here or anywhere else in the client.
+    const profileDetailsProblem = PROFILE_DETAILS_ENABLED
+      ? validatePhoneNumber(phoneNumber) ??
+        validateBirthYear(birthYear) ??
+        validateFacultyName(facultyName) ??
+        validateCinecIdNumber(cinecIdNumber)
+      : null;
     const problem =
       validateFullName(fullName) ??
+      profileDetailsProblem ??
       validateEmailInput(email) ??
       validatePassword(password) ??
       validatePasswordConfirmation(password, confirmPassword) ??
@@ -642,9 +658,20 @@ export function AuthFlow({
         password,
         options: {
           emailRedirectTo: `${window.location.origin}/`,
-          // The database trigger creates the profile (with this name) and
-          // assigns the default 'buyer' role. The client never sets roles.
-          data: { full_name: fullName },
+          // The database trigger creates the profile and assigns the default
+          // 'buyer' role. The client never sets roles. Profile fields remain
+          // protected by the existing profile grants and RLS policies.
+          data: {
+            full_name: fullName,
+            ...(PROFILE_DETAILS_ENABLED
+              ? {
+                  phone_number: phoneNumber,
+                  birth_year: Number(birthYear),
+                  faculty_name: facultyName,
+                  cinec_id_number: cinecIdNumber,
+                }
+              : {}),
+          },
         },
       });
 
@@ -1023,6 +1050,64 @@ export function AuthFlow({
                     />
                   </label>
 
+                  {PROFILE_DETAILS_ENABLED && <>
+                    <label>
+                      Phone number
+                      <input
+                        name="phone_number"
+                        type="tel"
+                        required
+                        maxLength={40}
+                        autoComplete="tel"
+                        placeholder="0712 345 678"
+                      />
+                      <small className="password-guide">
+                        Sri Lankan number; format-checked but not independently verified.
+                      </small>
+                    </label>
+
+                    <label>
+                      Birth year
+                      <input
+                        name="birth_year"
+                        type="number"
+                        required
+                        min={1900}
+                        max={new Date().getFullYear()}
+                        step={1}
+                        inputMode="numeric"
+                        placeholder="2002"
+                      />
+                    </label>
+
+                    <label>
+                      Faculty name
+                      <input
+                        name="faculty_name"
+                        type="text"
+                        required
+                        maxLength={120}
+                        autoComplete="organization-title"
+                        placeholder="Your faculty"
+                      />
+                    </label>
+
+                    <label>
+                      CINEC ID number
+                      <input
+                        name="cinec_id_number"
+                        type="text"
+                        required
+                        maxLength={80}
+                        autoComplete="off"
+                        placeholder="Your CINEC ID number"
+                      />
+                      <small className="password-guide">
+                        Saved privately; this does not verify student identity.
+                      </small>
+                    </label>
+                  </>}
+
                   <label>
                     Email address
                     <input
@@ -1030,14 +1115,10 @@ export function AuthFlow({
                       type="email"
                       required
                       placeholder="name@example.com"
-                      aria-invalid={!!error}
                     />
                     <small className="password-guide">
                       Use your personal or campus email address.
                     </small>
-                    {error && (
-                      <small className="error-text">{error}</small>
-                    )}
                   </label>
 
                   <div className="split-fields">
@@ -1072,6 +1153,8 @@ export function AuthFlow({
                     <input type="checkbox" name="terms" required />
                     I agree to the Terms and Privacy Policy.
                   </label>
+
+                  {error && <p className="error-text" role="alert">{error}</p>}
 
                   <Button type="submit" className="full" disabled={signupBusy}>
                     {signupBusy ? "Creating account..." : <>Create account <Icon name="arrow" /></>}
