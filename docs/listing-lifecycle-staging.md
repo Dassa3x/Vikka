@@ -1,5 +1,7 @@
 # Listing lifecycle — staging implementation and evidence
 
+Follow-up: request/booking actions are now implemented separately; see `request-lifecycle-staging.md`. The notes below record the listing slice at its original sign-off, not a claim that its pending browser checks have since passed.
+
 ## Scope and status
 
 Create listing → private photos → submit → owner status → admin approve/reject → public approved browse/detail.

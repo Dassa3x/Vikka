@@ -1,3 +1,4 @@
+import { LiveRequests, LiveOverview } from "./components/LiveRequests";
 import { LiveListingForm, LiveOwnListings, LiveBrowse, LiveDetail, LiveAdminListings } from "./components/LiveListings";
 import type { Session } from "@supabase/supabase-js";
 import { CSSProperties, FormEvent, KeyboardEvent as ReactKeyboardEvent, ReactNode, useCallback, useEffect, useRef, useState } from "react";
@@ -428,42 +429,6 @@ function Home({ navigate, openBrowse, openItem }: { navigate: (p: Page, state?: 
 
 function Modal({ children, onClose, wide = false }: { children: ReactNode; onClose: () => void; wide?: boolean }) {
   return <div className="modal-backdrop" role="presentation" onMouseDown={onClose}><div className={`modal ${wide ? "modal-wide" : ""}`} role="dialog" aria-modal="true" onMouseDown={(e) => e.stopPropagation()}><button className="modal-close" onClick={onClose} aria-label="Close"><Icon name="close" /></button>{children}</div></div>;
-}
-
-function RentalFlow({ item, close }: { item: typeof listings[number]; close: () => void }) {
-  const [step, setStep] = useState(1);
-  const guarantees = ["Show CINEC Student ID at handover", "Verified CINEC student guarantor", "Sign a physical handover acknowledgement"];
-  const [guarantee, setGuarantee] = useState("");
-  const titles = ["Choose rental dates", "Select a guarantee", "Review your request", "Request sent", "Owner response", "Complete rental", "Rate your experience"];
-  return <Modal onClose={close} wide>
-    <div className="flow-head"><Badge tone="rent">Rental demo flow</Badge><span>Step {Math.min(step, 7)} of 7</span><h2>{titles[step - 1]}</h2><div className="progress"><span style={{ width: `${step / 7 * 100}%` }} /></div></div>
-    {step === 1 && <div className="calendar-layout">
-      <div><div className="item-mini"><img src={item.image} alt="" /><div><strong>{item.title}</strong><span>Rs. 750 per day</span></div></div><div className="fake-calendar"><div className="cal-head"><button onClick={() => demoFeedback("Previous month loaded.")}>←</button><strong>October 2026</strong><button onClick={() => demoFeedback("Next month loaded.")}>→</button></div><div className="week">{["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"].map(d => <b key={d}>{d}</b>)}</div><div className="days">{Array.from({ length: 35 }, (_, i) => <button key={i} onClick={() => demoFeedback("Rental dates updated.")} disabled={i < 3 || (i > 17 && i < 21)} className={i === 12 || i === 14 ? "selected" : i === 13 ? "between" : ""}>{i < 3 ? "" : i - 2}</button>)}</div><div className="cal-legend"><span><i /> Selected dates</span><span><i className="blocked" /> Unavailable</span></div></div></div>
-      <div className="booking-summary"><label>Pickup date<input type="text" value="10 Oct 2026" readOnly /></label><label>Return date<input type="text" value="12 Oct 2026" readOnly /></label><div className="cost-row"><span>Rs. 750 × 2 rental days</span><strong>Rs. 1,500</strong></div><div className="cost-row total"><span>Estimated total</span><strong>Rs. 1,500</strong></div><p className="helper">Same-day rentals have a minimum one-day charge. Confirmed bookings block dates; pending requests do not.</p><Button className="full" onClick={() => setStep(2)}>Continue to guarantee <Icon name="arrow" /></Button></div>
-    </div>}
-    {step === 2 && <div className="flow-body"><p className="lead">Select at least one option you’re willing to provide at handover.</p><div className="choice-list">{guarantees.map((g) => <label className={guarantee === g ? "choice active" : "choice"} key={g}><input type="radio" name="guarantee" checked={guarantee === g} onChange={() => setGuarantee(g)} /><span><strong>{g}</strong><small>Visual confirmation at handover only</small></span></label>)}</div><div className="safety-alert"><Icon name="shield" /><p><strong>Protect your identity documents</strong> Original government identity documents must not be retained, copied, photographed, or uploaded through Vikka.lk.</p></div><Button className="full" disabled={!guarantee} onClick={() => setStep(3)}>Review request</Button></div>}
-    {step === 3 && <div className="flow-body"><SummaryRows rows={[["Item", item.title], ["Dates", "10–12 October 2026"], ["Rental period", "2 days"], ["Guarantee", guarantee], ["Estimated total", "Rs. 1,500"]]} /><div className="no-payment"><strong>No payment is collected here.</strong><p>Vikka.lk does not process payments. Payment arrangements are made directly between users.</p></div><Button className="full" onClick={() => setStep(4)}>Submit rental request</Button></div>}
-    {step === 4 && <Success icon="check" title="Request sent to Kasun" copy="We’ll notify you when the owner responds. This request does not block the selected dates yet."><p className="deadline">Cancellation available until 14 October, 3:42 PM</p><Button onClick={() => setStep(5)}>Demo owner acceptance</Button></Success>}
-    {step === 5 && <Success icon="shield" title="Kasun accepted your request" copy="The confirmed booking now blocks these dates. Contact details are visible to both of you."><div className="contact-card"><span><small>Owner contact</small><strong>077 ••• ••42</strong></span><span><small>Your contact shared</small><strong>071 ••• ••18</strong></span></div><Button onClick={() => setStep(6)}>Continue to return day</Button></Success>}
-    {step === 6 && <div className="flow-body"><Badge tone="warning">Return due today</Badge><h3>Ready to return the camera?</h3><p className="lead">Both people must confirm before the transaction is completed. If there’s no response within 48 hours, it is flagged for admin review.</p><SummaryRows rows={[["Return", "Today before 6:00 PM"], ["Handover", "CINEC Campus main entrance"], ["Status", "Owner confirmation pending"]]} /><Button className="full" onClick={() => setStep(7)}>Mark as returned</Button><Button variant="ghost" className="full">Report a problem</Button></div>}
-    {step === 7 && <Rating onDone={close} title="How was renting from Kasun?" />}
-  </Modal>;
-}
-
-function SaleFlow({ item, close }: { item: typeof listings[number]; close: () => void }) {
-  const [step, setStep] = useState(1);
-  return <Modal onClose={close}>
-    <div className="flow-head"><Badge tone="sell">Purchase demo flow</Badge><span>Step {step} of 5</span><h2>{["Request to buy", "Seller response", "Arrange collection", "Confirm purchase", "Rate the seller"][step - 1]}</h2><div className="progress"><span style={{ width: `${step / 5 * 100}%` }} /></div></div>
-    {step === 1 && <div className="flow-body"><div className="item-mini"><img src={item.image} alt="" /><div><strong>{item.title}</strong><span>{item.price}</span></div></div><label>Message to seller<textarea defaultValue="Hi, is this still available? I can collect from campus after lectures on Thursday." /></label><div className="no-payment"><strong>Pay directly to the seller</strong><p>Vikka.lk does not process payments or provide delivery.</p></div><Button className="full" onClick={() => setStep(2)}>Send purchase request</Button></div>}
-    {step === 2 && <Success icon="check" title="Seller accepted your request" copy="Contact details are now visible to both of you."><div className="contact-card"><span><small>Seller</small><strong>077 ••• ••42</strong></span><span><small>Status</small><strong>Reserved for you</strong></span></div><Button onClick={() => setStep(3)}>Arrange collection</Button></Success>}
-    {step === 3 && <div className="flow-body"><Badge tone="warning">Reserved</Badge><h3>Meet safely on campus</h3><p className="lead">Inspect the item before making payment directly to the seller.</p><SummaryRows rows={[["Collection", "CINEC Campus library entrance"], ["Seller", "Kasun Dissanayake"], ["Price", "Rs. 4,500"], ["Payment", "Arrange directly"]]} /><Button className="full" onClick={() => setStep(4)}>Seller marks item sold</Button></div>}
-    {step === 4 && <Success icon="check" title="Item marked as sold" copy="Confirm only after you’ve received and inspected the item."><Button onClick={() => setStep(5)}>I received the item</Button></Success>}
-    {step === 5 && <Rating onDone={close} title="How was buying from Kasun?" />}
-  </Modal>;
-}
-
-function SummaryRows({ rows }: { rows: string[][] }) {
-  return <div className="summary-rows">{rows.map(([a, b]) => <div key={a}><span>{a}</span><strong>{b}</strong></div>)}</div>;
 }
 
 function Success({ icon, title, copy, children }: { icon: string; title: string; copy: string; children?: ReactNode }) {
@@ -1336,11 +1301,13 @@ function Dashboard({
         )}
 
         {section === "Overview" ? (
-          <Overview setSection={onSection} />
+          <LiveOverview onSection={onSection} />
         ) : section === "Notifications" ? (
           <Notifications />
         ) : section === "My Listings" ? (
           <LiveOwnListings />
+        ) : ["Requests Sent", "Requests Received", "Rental Bookings", "Purchases", "Exchange Offers", "Donation Requests"].includes(section) ? (
+          <LiveRequests key={section} section={section} />
         ) : section === "Account Settings" ? (
           <AccountSettings accountName={accountName} accountEmail={accountEmail} />
         ) : (
@@ -2115,7 +2082,7 @@ export default function App() {
   let pageContent: ReactNode;
   if (page === "home") pageContent = <Home navigate={navigate} openBrowse={openBrowse} openItem={openItem} />;
   else if (page === "browse") pageContent = <LiveBrowse key={`${browseState.tab}:${browseState.category}:${browseState.query}`} openItem={(id) => navigate("detail", { listingId: id })} initialType={browseState.tab} initialCategory={browseState.category} initialSearch={browseState.query} />;
-  else if (page === "detail") pageContent = <LiveDetail id={String(route.listingId ?? "")} back={() => goBack("browse")} />;
+  else if (page === "detail") pageContent = <LiveDetail id={String(route.listingId ?? "")} back={() => goBack("browse")} onLogin={() => navigate("auth", { authMode: "login" })} />;
   else if (page === "auth") pageContent = <AuthFlow mode={route.authMode ?? "register"} setMode={(authMode) => setRoute(current => ({ ...current, authMode }))} goBack={() => goBack("home")} onHome={() => navigate("home")} done={() => { setLoggedIn(true); navigate("dashboard", { dashboardSection: "Overview" }) }} />;
   else if (page === "dashboard") pageContent = (
     <Dashboard
@@ -2144,7 +2111,5 @@ export default function App() {
     {!standalone && <Footer navigate={navigate} openBrowse={openBrowse} />}
     {feedback && <div className="global-toast" role="status"><Icon name="check" />{feedback}</div>}
     {signIn && <Modal onClose={() => setSignIn(false)}><div className="signin-dialog"><span><Icon name="shield" size={30} /></span><h2>Sign in to continue</h2><p>Log in to your Vikka account to continue.</p><Button className="full" onClick={() => { setSignIn(false); navigate("auth", { authMode: "register" }) }}>Create account</Button><Button variant="secondary" className="full" onClick={() => { setSignIn(false); navigate("auth", { authMode: "login" }) }}>Log in</Button><small>Guests can browse listings, prices and general locations, but cannot send requests, save items or post listings.</small></div></Modal>}
-    {flow === "rental" && <RentalFlow item={selected} close={() => setFlow(null)} />}
-    {flow === "sale" && <SaleFlow item={selected} close={() => setFlow(null)} />}
   </div>;
 }

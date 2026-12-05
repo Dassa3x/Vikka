@@ -1,3 +1,4 @@
+import { RequestEntry } from "./LiveRequests";
 import { useEffect, useState, useRef } from "react";
 import { supabase } from "../lib/supabase";
 import { createListingsService, LISTING_STATUS_LABELS, LISTING_TYPES, LISTING_CONDITIONS, LISTING_LOCATIONS, parsePrice, validateListingDraft, type ListingDraftInput, type ListingRecord } from "../services/listings";
@@ -102,13 +103,13 @@ export function LiveBrowse({ openItem, initialType = "All", initialCategory = "A
   </section>;
 }
 
-export function LiveDetail({ id, back }: { id: string; back: () => void }) {
+export function LiveDetail({ id, back, onLogin = back }: { id: string; back: () => void; onLogin?: () => void }) {
   const [item, setItem] = useState<ListingSummary | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [version, setVersion] = useState(0);
   useEffect(() => { let active = true; setLoading(true); void marketplace.fetchListingById(id).then(r => { if (!active) return; setItem(r.data?.listing ?? null); setError(r.error?.message ?? r.data?.photoError?.message ?? ""); setLoading(false); }); return () => { active = false; }; }, [id, version]);
-  return <main className="section"><button className="back-link" onClick={back}>← Back to listings</button>{loading ? <LoadingBlock /> : <>{error && <ErrorBlock message={error} onRetry={() => setVersion(v => v + 1)} />}{item && <div className="panel"><h1>{item.title}</h1><div className="review-images">{item.photos.map(p => <img key={p.id} src={p.url} alt={item.title} />)}</div><h2>{formatPrice(item)}</h2><p>{item.typeLabel} · {item.categoryName} · {item.condition} · {item.location}</p><p style={{ whiteSpace: "pre-wrap" }}>{item.description}</p>{item.guaranteeOptions.map(g => <p key={g}>{g}</p>)}<p className="helper">Request and booking actions are not connected in this release yet.</p></div>}</>}</main>;
+  return <main className="section"><button className="back-link" onClick={back}>← Back to listings</button>{loading ? <LoadingBlock /> : <>{error && <ErrorBlock message={error} onRetry={() => setVersion(v => v + 1)} />}{item && <div className="panel"><h1>{item.title}</h1><div className="review-images">{item.photos.map(p => <img key={p.id} src={p.url} alt={item.title} />)}</div><h2>{formatPrice(item)}</h2><p>{item.typeLabel} · {item.categoryName} · {item.condition} · {item.location}</p><p style={{ whiteSpace: "pre-wrap" }}>{item.description}</p>{item.guaranteeOptions.map(g => <p key={g}>{g}</p>)}<RequestEntry listing={item} onLogin={onLogin} /></div>}</>}</main>;
 }
 
 export function LiveAdminListings() {
