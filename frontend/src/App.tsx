@@ -340,7 +340,6 @@ export function Home({ navigate, openBrowse, onPost }: { navigate: (p: Page, sta
 
             <span className="way-footer">
               <span>Explore {way.name.toLowerCase()}</span>
-              <span className="way-arrow" aria-hidden="true"><Icon name="northeast" size={22} /></span>
             </span>
           </button>
         ))}
