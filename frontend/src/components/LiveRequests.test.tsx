@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { RequestsService, RequestRecord } from "../services/requests";
 const { getUser } = vi.hoisted(() => ({ getUser: vi.fn() }));
 vi.mock("../lib/supabase", () => ({ supabase: { auth: { getUser } } }));
+vi.mock("./CommunityFeatures", () => ({ RequestAftercare: () => null }));
 import { LiveRequests } from "./LiveRequests";
 const request = { id: "r1", listingId: "l1", listingTitle: "Camera", requesterId: "buyer", ownerId: "owner", requestType: "rent", status: "pending", rentalAgreement: { version: "rental-v1", clauses: ["Return the item on time."], item: "Camera", pickup_date: "2026-12-10", return_date: "2026-12-12", guarantee: "Visual check", daily_price: 100, total: 200 }, agreedPrice: null, ownerHandoverConfirmedAt: null, requesterHandoverConfirmedAt: null, decidedAt: null } as RequestRecord;
 function service(row = request) {
@@ -48,4 +49,53 @@ describe("Live request dashboards", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("could not be loaded");
     expect(screen.queryByText("Camera")).not.toBeInTheDocument();
   });
+});
+
+it.each(["sell", "exchange", "donate"] as const)("accepts a %s request without a rental checkbox", async requestType => {
+  const api = service({ ...request, requestType, rentalAgreement: null });
+  render(<LiveRequests section="Requests Received" service={api as unknown as RequestsService} />);
+  const accept = await screen.findByRole("button", { name: "Accept request" });
+  expect(accept).toBeEnabled();
+  expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+  fireEvent.click(accept);
+  await waitFor(() => expect(api.respondToRequest).toHaveBeenCalledWith("r1", "accepted", undefined, false));
+});
+
+it.each(["rent", "sell", "exchange", "donate"] as const)("requires physical confirmation before %s handover", async requestType => {
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+  const api = { ...service({ ...request, requestType, status: "accepted" }), confirmHandover: vi.fn().mockResolvedValue({ data: { id: "r1", status: "accepted" }, error: null }) };
+  render(<LiveRequests section="Requests Received" service={api as unknown as RequestsService} />);
+  const button = await screen.findByRole("button", { name: "Confirm physical handover" });
+  fireEvent.click(button);
+  expect(api.confirmHandover).not.toHaveBeenCalled();
+  confirm.mockReturnValue(true);
+  fireEvent.click(button);
+  await waitFor(() => expect(api.confirmHandover).toHaveBeenCalledWith("r1"));
+  await screen.findByRole("status");
+  confirm.mockRestore();
+});
+
+it("prevents owner return confirmation before customer reports return", async () => {
+  const api = service({ ...request, status: "handed_over", requesterReturnConfirmedAt: null, ownerReturnConfirmedAt: null });
+  render(<LiveRequests section="Requests Received" service={api as unknown as RequestsService} />);
+  expect(await screen.findByRole("button", { name: "Confirm returned item received" })).toBeDisabled();
+});
+
+it.each(["owner", "buyer"])("allows %s to confirm their rental return step", async userId => {
+  getUser.mockResolvedValue({ data: { user: { id: userId } }, error: null });
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+  const api = { ...service({ ...request, status: "handed_over", requesterReturnConfirmedAt: userId === "owner" ? new Date().toISOString() : null, ownerReturnConfirmedAt: null }), confirmReturn: vi.fn().mockResolvedValue({ data: { id: "r1", status: "handed_over" }, error: null }) };
+  render(<LiveRequests section={userId === "owner" ? "Requests Received" : "Requests Sent"} service={api as unknown as RequestsService} />);
+  fireEvent.click(await screen.findByRole("button", { name: userId === "owner" ? "Confirm returned item received" : "I returned the item" }));
+  await waitFor(() => expect(api.confirmReturn).toHaveBeenCalledWith("r1"));
+  await screen.findByRole("status");
+  confirm.mockRestore();
+});
+
+it.each(["sell", "exchange", "donate"] as const)("does not offer rental return actions for %s", async requestType => {
+  const api = service({ ...request, requestType, status: "completed" });
+  render(<LiveRequests section="Requests Received" service={api as unknown as RequestsService} />);
+  await screen.findByRole("heading", { name: "Camera" });
+  expect(screen.queryByRole("button", { name: /returned/ })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Confirm physical handover" })).not.toBeInTheDocument();
 });

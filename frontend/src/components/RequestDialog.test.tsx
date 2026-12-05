@@ -313,3 +313,27 @@ it("resets agreement when the selected guarantee changes", async () => {
   await user.click(screen.getByRole("radio", { name: "Temporary custody of NIC" }));
   expect(consent).not.toBeChecked();
 });
+
+it.each(["sell", "exchange", "donate"] as const)("submits %s without rental-only dates, guarantees or consent", async type => {
+  const user = userEvent.setup();
+  const service = makeService();
+  render(<RequestDialog listing={{ ...sellListing, type, typeLabel: type }} service={service} onClose={() => {}} />);
+  expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+  expect(screen.queryByRole("radio")).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Next month" })).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Send request" }));
+  await screen.findByRole("heading", { name: "Request sent" });
+  expect(service.submitRequest).toHaveBeenCalledWith("listing-2", expect.objectContaining({ startDate: null, endDate: null, selectedGuarantee: null, agreementAccepted: false, agreementVersion: null, agreementDetails: null }));
+  expect(service.fetchBookedRanges).not.toHaveBeenCalled();
+});
+
+it("requires a default guarantee even when a historical listing stores no options", async () => {
+  const user = userEvent.setup(); const service = makeService();
+  render(<RequestDialog listing={rentListing} service={service} onClose={() => {}} />);
+  for (const name of DEFAULT_RENTAL_GUARANTEES) expect(screen.getByRole("radio", { name })).not.toBeChecked();
+  await clickDay(user, day(2)); await clickDay(user, day(4));
+  await user.click(screen.getByRole("checkbox"));
+  await user.click(screen.getByRole("button", { name: "Send request" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Choose a guarantee");
+  expect(service.submitRequest).not.toHaveBeenCalled();
+});
