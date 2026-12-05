@@ -4,7 +4,7 @@ const mocks = vi.hoisted(() => ({ create: vi.fn(), update: vi.fn(), upload: vi.f
 vi.mock("../lib/supabase", () => ({ supabase: {} }));
 vi.mock("../services/listings", async importOriginal => ({ ...await importOriginal<object>(), createListingsService: () => ({ createDraftListing: mocks.create, updateOwnListing: mocks.update, uploadListingPhotos: mocks.upload, submitListingForReview: mocks.submit, fetchOwnListings: mocks.own }) }));
 vi.mock("../services/marketplace", async importOriginal => ({ ...await importOriginal<object>(), createMarketplaceService: () => ({ fetchCategories: mocks.categories, fetchApprovedListings: mocks.browse, fetchListingById: mocks.detail }) }));
-import { LiveListingForm, LiveDetail, LiveOwnListings } from "./LiveListings";
+import { ListingThumbnail, LiveListingForm, LiveDetail, LiveOwnListings } from "./LiveListings";
 const row = { id: "test-listing", title: "Camera", status: "pending", description: "Working camera with battery", location: "Malabe", listing_type: "sell" };
 beforeEach(() => {
   vi.clearAllMocks();
@@ -92,4 +92,17 @@ it("does not blindly retry an ambiguous initial draft save", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Submit for approval" }));
   expect(mocks.create).toHaveBeenCalledTimes(1);
   expect(screen.getByRole("button", { name: /Back to dashboard/ })).toBeEnabled();
+});
+
+it("renders a consistent placeholder for absent listing photos", () => {
+  const { container } = render(<ListingThumbnail title="Camera" />);
+  expect(screen.getByText("No photo")).toBeInTheDocument();
+  expect(container.querySelector(".listing-thumbnail")).not.toBeNull();
+});
+it("replaces broken listing images and recovers when the URL changes", () => {
+  const { rerender } = render(<ListingThumbnail title="Camera" url="/broken.jpg" />);
+  fireEvent.error(screen.getByRole("img", { name: "Camera" }));
+  expect(screen.getByText("Photo unavailable")).toBeInTheDocument();
+  rerender(<ListingThumbnail title="Camera" url="/new.jpg" />);
+  expect(screen.getByRole("img", { name: "Camera" })).toHaveAttribute("src", "/new.jpg");
 });
