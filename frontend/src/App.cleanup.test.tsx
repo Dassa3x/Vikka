@@ -78,3 +78,28 @@ it("administrators see their name and both destinations in the dropdown", () => 
   fireEvent.click(screen.getByRole("button", { name: "My account" }));
   expect(navigate).toHaveBeenCalledWith("dashboard", { dashboardSection: "Overview" });
 });
+it.each([['dasun thenura', 'Dasun'], ['  NIMAL   Perera ', 'Nimal'], ['සමන් පෙරේරා', 'සමන්'], ['', 'My account'], ['user@example.com', 'My account']])('formats the navbar name %s as %s', (name, expected) => {
+  render(<Header navigate={vi.fn()} openBrowse={vi.fn()} loggedIn accountName={name} isAdmin={false} />);
+  expect(screen.getByRole('button', { name: expected })).toBeInTheDocument();
+});
+it('closes the admin menu on outside interaction', () => {
+  const { container } = render(<Header navigate={vi.fn()} openBrowse={vi.fn()} loggedIn accountName="dasun thenura" isAdmin />);
+  fireEvent.click(container.querySelector('summary')!);
+  expect(container.querySelector('details')).toHaveAttribute('open');
+  expect(container.querySelector('summary')).toHaveTextContent('Dasun');
+  fireEvent.pointerDown(document.body);
+  expect(container.querySelector('details')).not.toHaveAttribute('open');
+});
+it('offers a posting action in the mobile menu and supports Escape', () => {
+  const navigate = vi.fn();
+  const { container } = render(<Header navigate={navigate} openBrowse={vi.fn()} loggedIn accountName="Dasun" isAdmin={false} />);
+  const menu = screen.getByRole('button', { name: 'Menu' });
+  fireEvent.click(menu);
+  expect(menu).toHaveAttribute('aria-expanded', 'true');
+  fireEvent.keyDown(menu, { key: 'Escape' });
+  expect(menu).toHaveAttribute('aria-expanded', 'false');
+  fireEvent.click(menu);
+  fireEvent.click(container.querySelector('.mobile-post-action')!);
+  expect(navigate).toHaveBeenCalledWith('post', undefined);
+  expect(menu).toHaveAttribute('aria-expanded', 'false');
+});

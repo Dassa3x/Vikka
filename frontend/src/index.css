@@ -1817,3 +1817,14 @@ input[type="checkbox"], input[type="radio"] {
   .account-direct { max-width: min(40vw, 180px); padding-inline: 6px; }
 }
 @media (prefers-reduced-motion: reduce) { .nav-chevron { transition: none; } }
+
+/* Keep posting accessible when the desktop CTA is hidden on phones. */
+.main-nav .mobile-post-action { display: none; }
+.nav-wrap > .brand, .menu-toggle { flex-shrink: 0; }
+@media (max-width: 760px) {
+  .main-nav .mobile-post-action { display: block; text-align: left; color: var(--primary); }
+  .nav-actions { flex: 1; justify-content: flex-end; }
+  .account-navigation, .account-direct { min-width: 0; }
+  .account-navigation summary, .account-direct { max-width: min(36vw, 180px); }
+  .menu-toggle { min-width: 44px; }
+}

@@ -122,9 +122,19 @@ function Brand({ onClick }: { onClick: () => void }) {
   );
 }
 
+export function navigationFirstName(name: string): string {
+  const first = name.trim().split(/\s+/u)[0];
+  if (!first || first.includes("@")) return "My account";
+  return first.charAt(0).toLocaleUpperCase() + first.slice(1).toLocaleLowerCase();
+}
+
 export function Header({ navigate, openBrowse, loggedIn, accountName, isAdmin }: { navigate: (p: Page, state?: Partial<RouteState>) => void; openBrowse: (tab?: string, category?: string) => void; loggedIn: boolean; accountName: string; isAdmin: boolean }) {
   const [open, setOpen] = useState(false);
   const [categoriesOpen, setCategoriesOpen] = useState(false);
+  const accountRef = useRef<HTMLDetailsElement>(null);
+  const headerRef = useRef<HTMLElement>(null);
+  const menuButtonRef = useRef<HTMLButtonElement>(null);
+  const displayName = navigationFirstName(accountName);
   const categoriesRef = useRef<HTMLDivElement>(null);
   const categoriesButtonRef = useRef<HTMLButtonElement>(null);
   const navItems = [["Rent", "Rent"], ["Buy", "Buy"], ["Exchange", "Exchange"], ["Donate", "Donate"]];
@@ -142,6 +152,8 @@ export function Header({ navigate, openBrowse, loggedIn, accountName, isAdmin }:
   useEffect(() => {
     const closeOutside = (event: PointerEvent) => {
       if (!categoriesRef.current?.contains(event.target as Node)) setCategoriesOpen(false);
+      if (accountRef.current && !accountRef.current.contains(event.target as Node)) accountRef.current.open = false;
+      if (!headerRef.current?.contains(event.target as Node)) setOpen(false);
     };
     document.addEventListener("pointerdown", closeOutside);
     return () => document.removeEventListener("pointerdown", closeOutside);
@@ -165,30 +177,33 @@ export function Header({ navigate, openBrowse, loggedIn, accountName, isAdmin }:
       items[(current - 1 + items.length) % items.length].focus();
     }
   };
-  return <header className="site-header">
+  return <header ref={headerRef} className="site-header" onKeyDown={event => {
+    if (event.key === "Escape" && open) { setOpen(false); setCategoriesOpen(false); menuButtonRef.current?.focus(); }
+  }}>
     <div className="nav-wrap">
       <Brand onClick={() => navigate("home")} />
-      <nav className={open ? "main-nav open" : "main-nav"} aria-label="Primary">
+      <nav id="primary-navigation" className={open ? "main-nav open" : "main-nav"} aria-label="Primary">
         <div className="nav-categories" ref={categoriesRef} onKeyDown={handleCategoryKeys}>
           <button ref={categoriesButtonRef} className={`categories-trigger ${categoriesOpen ? "active" : ""}`} aria-expanded={categoriesOpen} aria-controls="categories-menu" onClick={() => setCategoriesOpen(!categoriesOpen)} onKeyDown={(event) => { if (event.key === "ArrowDown") { event.preventDefault(); openCategoriesFromKeyboard(); } }}>Categories <span className="nav-chevron" aria-hidden="true"><Icon name="chevron" size={16} /></span></button>
           <div id="categories-menu" className={`categories-menu ${categoriesOpen ? "open" : ""}`} role="menu" aria-label="Categories">
             {categories.map(([category, icon]) => <button role="menuitem" key={category} onClick={() => { openBrowse("All", category); setCategoriesOpen(false); setOpen(false); }}><span className="nav-category-icon"><Icon name={icon} size={18} /></span><span>{category}</span></button>)}
           </div>
         </div>
+        <button className="mobile-post-action" onClick={() => { setOpen(false); navigate(loggedIn ? "post" : "auth", loggedIn ? undefined : { authMode: "register" }); }}>Post an item</button>
         {navItems.map(([item, tab]) => <button key={item} onClick={() => { openBrowse(tab); setOpen(false); }}>{item}</button>)}
         <button onClick={() => { navigate("home"); setOpen(false); window.setTimeout(() => document.querySelector("#how")?.scrollIntoView(), 0); }}>How It Works</button>
       </nav>
       <div className="nav-actions">
         <Button variant="ghost" className="icon-btn header-search" onClick={() => openBrowse()}><Icon name="search" /><span className="sr-only">Search</span></Button>
-        {loggedIn ? isAdmin ? <details className="account-navigation" onKeyDown={(event) => { if (event.key === "Escape") { event.currentTarget.open = false; event.currentTarget.querySelector("summary")?.focus(); } }}>
-          <summary><Icon name="user" /> <span className="account-name">{accountName || "Account"}</span> <span className="nav-chevron" aria-hidden="true"><Icon name="chevron" size={16} /></span></summary>
+        {loggedIn ? isAdmin ? <details ref={accountRef} className="account-navigation" onKeyDown={(event) => { if (event.key === "Escape") { event.currentTarget.open = false; event.currentTarget.querySelector("summary")?.focus(); } }}>
+          <summary><Icon name="user" /> <span className="account-name">{displayName}</span> <span className="nav-chevron" aria-hidden="true"><Icon name="chevron" size={16} /></span></summary>
           <div className="account-navigation-links">
             <button onClick={(event) => { event.currentTarget.closest("details")?.removeAttribute("open"); navigate("dashboard", { dashboardSection: "Overview" }); }}>My account</button>
             {isAdmin && <button onClick={(event) => { event.currentTarget.closest("details")?.removeAttribute("open"); navigate("admin", { adminSection: "Dashboard" }); }}>Admin dashboard</button>}
           </div>
-        </details> : <button className="account-direct" onClick={() => navigate("dashboard", { dashboardSection: "Overview" })}><Icon name="user" /><span className="account-name">{accountName || "My account"}</span></button> : <Button variant="ghost" className="header-login" onClick={() => navigate("auth", { authMode: "login" })}>Log in</Button>}
+        </details> : <button className="account-direct" onClick={() => navigate("dashboard", { dashboardSection: "Overview" })}><Icon name="user" /><span className="account-name">{displayName}</span></button> : <Button variant="ghost" className="header-login" onClick={() => navigate("auth", { authMode: "login" })}>Log in</Button>}
         <Button onClick={() => loggedIn ? navigate("post") : navigate("auth", { authMode: "register" })}><Icon name="plus" /> Post an item</Button>
-        <button className="menu-toggle" onClick={() => setOpen(!open)} aria-expanded={open}><Icon name={open ? "close" : "menu"} /><span className="sr-only">Menu</span></button>
+        <button ref={menuButtonRef} className="menu-toggle" onClick={() => { setOpen(!open); setCategoriesOpen(false); if (accountRef.current) accountRef.current.open = false; }} aria-controls="primary-navigation" aria-expanded={open}><Icon name={open ? "close" : "menu"} /><span className="sr-only">Menu</span></button>
       </div>
     </div>
   </header>;
@@ -1483,7 +1498,7 @@ export default function App() {
       setAccountEmail(session?.user.email ?? "");
       const version = ++identityVersion;
       const metadata = session?.user.user_metadata;
-      const fallbackName = [metadata?.full_name, metadata?.name, session?.user.email?.split("@")[0]]
+      const fallbackName = [metadata?.full_name, metadata?.name]
         .find(value => typeof value === "string" && value.trim())?.trim() ?? "";
       setAccountName(fallbackName);
       setIsAdmin(false);
