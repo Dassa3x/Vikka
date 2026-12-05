@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { DEFAULT_RENTAL_GUARANTEES } from "../lib/guarantees";
 import { createMarketplaceService } from "./marketplace";
 function client() {
   const chain: Record<string, ReturnType<typeof vi.fn>> = {};
@@ -23,6 +24,21 @@ describe("Public marketplace queries", () => {
     mock.rpc.mockResolvedValue({ data: null, error: { message: "offline" } });
     const result = await service.fetchApprovedListings();
     expect(result.data).toBeNull(); expect(result.error).not.toBeNull();
+  });
+  it("preserves legacy defaults but respects an explicitly empty owner choice", () => {
+    const { service } = client();
+    const listing = {
+      id: "rental-1", seller_id: "seller-1", title: "Tripod", description: "",
+      category_id: 1, listing_type: "rent" as const, price: 100, price_period: "day",
+      location: "Malabe", condition: "Good", status: "approved" as const,
+      rejection_reason: null, deactivated_at: null, guarantee_options: [],
+      pickup_location: null, created_at: "2026-12-05T00:00:00Z", updated_at: "2026-12-05T00:00:00Z",
+    };
+    const legacy = service.toSummary({ ...listing, guarantee_options_explicit: false }, new Map(), []);
+    expect(legacy.guaranteeOptions).toEqual([...DEFAULT_RENTAL_GUARANTEES]);
+
+    const explicit = service.toSummary({ ...listing, guarantee_options_explicit: true }, new Map(), []);
+    expect(explicit.guaranteeOptions).toEqual([]);
   });
   it("requires approved status on direct detail reads, including owner reads", async () => {
     const { service, chain } = client();

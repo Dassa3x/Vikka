@@ -1,6 +1,6 @@
 import { safeServiceCall } from "../lib/safe-service-call";
 import { WishlistButton } from "./Wishlist";
-import { DEFAULT_RENTAL_GUARANTEES, rentalGuarantees } from "../lib/guarantees";
+import { DEFAULT_RENTAL_GUARANTEES, MAX_CUSTOM_GUARANTEE_OPTIONS, MAX_RENTAL_GUARANTEE_OPTIONS, effectiveRentalGuarantees, rentalGuarantees } from "../lib/guarantees";
 import { ListingCommunity } from "./CommunityFeatures";
 import { RequestEntry } from "./LiveRequests";
 import { useEffect, useState, useRef } from "react";
@@ -16,6 +16,7 @@ const listings = createListingsService(supabase);
 const marketplace = createMarketplaceService(supabase);
 const moderation = createModerationService(supabase);
 const emptyDraft: ListingDraftInput = { listingType: "rent", title: "", description: "", categoryId: null, location: "", condition: "", price: null, guaranteeOptions: [...DEFAULT_RENTAL_GUARANTEES] };
+const isSuggestedGuarantee = (option: string) => (DEFAULT_RENTAL_GUARANTEES as readonly string[]).includes(option);
 
 export function ListingThumbnail({ url, title, unavailable = false }: { url?: string; title: string; unavailable?: boolean }) {
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
@@ -39,7 +40,7 @@ export function MarketplaceCard({ item, openItem }: { item: ListingSummary; open
 }
 
 export function LiveListingForm({ close, existing }: { close: () => void; existing?: ListingRecord }) {
-  const [draft, setDraft] = useState<ListingDraftInput>(existing ? { listingType: existing.listing_type, title: existing.title, description: existing.description ?? "", categoryId: existing.category_id, location: existing.location, condition: existing.condition ?? "", price: existing.price, guaranteeOptions: rentalGuarantees(existing.guarantee_options ?? []), pickupLocation: existing.pickup_location } : emptyDraft);
+  const [draft, setDraft] = useState<ListingDraftInput>(existing ? { listingType: existing.listing_type, title: existing.title, description: existing.description ?? "", categoryId: existing.category_id, location: existing.location, condition: existing.condition ?? "", price: existing.price, guaranteeOptions: effectiveRentalGuarantees(existing.guarantee_options ?? [], existing.guarantee_options_explicit === true), pickupLocation: existing.pickup_location } : emptyDraft);
   const [price, setPrice] = useState(existing?.price == null ? "" : String(existing.price));
   const [files, setFiles] = useState<File[]>([]);
   const [categories, setCategories] = useState<CategoryRecord[]>([]);
@@ -52,11 +53,14 @@ export function LiveListingForm({ close, existing }: { close: () => void; existi
   const [terms, setTerms] = useState(false);
   const lock = useRef(false);
   const patch = (value: Partial<ListingDraftInput>) => setDraft(current => ({ ...current, ...value }));
+  const customGuarantees = draft.guaranteeOptions
+    .map((option, index) => ({ option, index }))
+    .filter(({ option }) => !isSuggestedGuarantee(option));
   useEffect(() => { let active = true; void safeServiceCall(() => marketplace.fetchCategories()).then(result => { if (active) { if (result.error) setError(result.error.message); else setCategories(result.data); } }); return () => { active = false; }; }, []);
   async function save(submit: boolean) {
     if (lock.current || uncertainCreate) return;
     const parsed = parsePrice(draft.listingType, price);
-    const input = { ...draft, price: parsed.price, guaranteeOptions: draft.listingType === "rent" ? draft.guaranteeOptions.filter(g => !DEFAULT_RENTAL_GUARANTEES.includes(g)) : [] };
+    const input = { ...draft, price: parsed.price, guaranteeOptions: draft.listingType === "rent" ? rentalGuarantees(draft.guaranteeOptions) : [] };
     const validation = Object.values(validateListingDraft(input));
     if (parsed.error || validation.length || (submit && !terms)) { setError(parsed.error || validation.join(" ") || "Confirm the item follows the policy."); return; }
     lock.current = true; setBusy(true); setError("");
@@ -96,7 +100,52 @@ export function LiveListingForm({ close, existing }: { close: () => void; existi
         <label>General area<select value={draft.location} onChange={e => patch({ location: e.target.value })} required><option value="">Select area</option>{LISTING_LOCATIONS.map(l => <option key={l}>{l}</option>)}</select></label>
         <label>{draft.listingType === "rent" ? "Daily price (Rs.)" : "Price (Rs.)"}<input type="number" min="0" step="0.01" disabled={draft.listingType === "donate"} value={draft.listingType === "donate" ? "0" : price} onChange={e => setPrice(e.target.value)} /></label>
         {draft.listingType === "exchange" && <p>Cash amount is optional for exchanges. Describe the item you want in the description.</p>}
-        {draft.listingType === "rent" && <fieldset className="form-stack"><legend>Guarantee options</legend><p>NIC and CINEC ID are fixed platform defaults, where permitted. Add up to five alternatives. The renter chooses one option.</p>{draft.guaranteeOptions.map((option, i) => <div className="guarantee-row" key={i}><label>Guarantee option {i + 1}<textarea value={option} readOnly={i < 2} rows={3} maxLength={120} onChange={e => patch({ guaranteeOptions: draft.guaranteeOptions.map((g, j) => j === i ? e.target.value : g) })} /></label><button type="button" disabled={i < 2} onClick={() => patch({ guaranteeOptions: draft.guaranteeOptions.filter((_, j) => j !== i) })}>Remove option {i + 1}</button></div>)}<button type="button" className="btn btn-secondary" disabled={draft.guaranteeOptions.length >= 7} onClick={() => patch({ guaranteeOptions: [...draft.guaranteeOptions, ""] })}>Add custom guarantee</button><p className="helper">State whether an option is visual-only or temporary custody. Do not use ID custody where law or issuer rules prohibit it. Never copy, photograph or upload an ID. Provide a non-ID alternative if document custody is not permitted.</p></fieldset>}
+        {draft.listingType === "rent" && (
+          <fieldset className="form-stack">
+            <legend>Guarantee options</legend>
+            <p>Tick the guarantees you will offer. Add up to five custom options; the renter chooses from the options selected here.</p>
+            {DEFAULT_RENTAL_GUARANTEES.map(option => (
+              <label className="check-row" key={option}>
+                <input
+                  type="checkbox"
+                  checked={draft.guaranteeOptions.includes(option)}
+                  onChange={event => {
+                    const options = event.target.checked
+                      ? [...draft.guaranteeOptions, option]
+                      : draft.guaranteeOptions.filter(current => current !== option);
+                    patch({ guaranteeOptions: rentalGuarantees(options) });
+                  }}
+                />
+                <span>{option}</span>
+              </label>
+            ))}
+            {customGuarantees.map(({ option, index }, customIndex) => (
+              <div className="guarantee-row" key={`custom-${index}`}>
+                <label>Custom guarantee option {customIndex + 1}
+                  <textarea
+                    aria-label={`Custom guarantee option ${customIndex + 1}`}
+                    value={option}
+                    rows={3}
+                    maxLength={120}
+                    onChange={event => patch({ guaranteeOptions: draft.guaranteeOptions.map((current, currentIndex) => currentIndex === index ? event.target.value : current) })}
+                  />
+                </label>
+                <button
+                  type="button"
+                  aria-label={`Remove custom guarantee option ${customIndex + 1}`}
+                  onClick={() => patch({ guaranteeOptions: draft.guaranteeOptions.filter((_, currentIndex) => currentIndex !== index) })}
+                >Remove custom option {customIndex + 1}</button>
+              </div>
+            ))}
+            <button
+              type="button"
+              className="btn btn-secondary"
+              disabled={draft.guaranteeOptions.length >= MAX_RENTAL_GUARANTEE_OPTIONS || customGuarantees.length >= MAX_CUSTOM_GUARANTEE_OPTIONS}
+              onClick={() => patch({ guaranteeOptions: [...draft.guaranteeOptions, ""] })}
+            >Add custom guarantee</button>
+            <p className="helper">Say whether each option is a visual-only check or temporary custody. Do not use document custody where law or issuer rules prohibit it. Never copy, photograph or upload an ID. Remove any option you cannot safely offer.</p>
+          </fieldset>
+        )}
         {!existing && <PhotoPicker files={files} onChange={setFiles} disabled={busy || photosSaved} />}
         {photosSaved && <p>Saved photos are kept unchanged. They will not be uploaded twice.</p>}
         <label className="check-row"><input type="checkbox" checked={terms} onChange={e => setTerms(e.target.checked)} />I confirm this item follows the Terms and Prohibited Items policy.</label>

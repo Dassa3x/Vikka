@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { DEFAULT_RENTAL_GUARANTEES } from "../lib/guarantees";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({ create: vi.fn(), update: vi.fn(), upload: vi.fn(), submit: vi.fn(), categories: vi.fn(), browse: vi.fn(), detail: vi.fn(), own: vi.fn() }));
 vi.mock("../lib/supabase", () => ({ supabase: {} }));
@@ -23,7 +24,7 @@ async function fill() {
   fireEvent.change(screen.getByLabelText("Condition"), { target: { value: "Good" } });
   fireEvent.change(screen.getByLabelText("General area"), { target: { value: "Malabe" } });
   fireEvent.change(screen.getByLabelText("Daily price (Rs.)"), { target: { value: "100" } });
-  fireEvent.click(screen.getByRole("checkbox"));
+  fireEvent.click(screen.getByRole("checkbox", { name: /I confirm this item follows/ }));
 }
 describe("Live listing submission", () => {
   it("confirms success only after save, upload and submission", async () => {
@@ -63,18 +64,32 @@ describe("Live listing submission", () => {
   });
 });
 
-it("locks default CINEC/NIC custody options and saves a custom guarantee", async () => {
+it("lets the owner tick suggestions and add a custom option", async () => {
   await fill();
-  expect(screen.getByLabelText("Guarantee option 1")).toHaveValue("Temporary custody of CINEC Student ID until item return (where permitted)");
-  expect(screen.getByLabelText("Guarantee option 2")).toHaveValue("Temporary custody of NIC until item return (where permitted)");
-  expect(screen.getByLabelText("Guarantee option 1")).toHaveAttribute("readonly");
-  expect(screen.getByRole("button", { name: "Remove option 1" })).toBeDisabled();
-  expect(screen.getByRole("button", { name: "Remove option 2" })).toBeDisabled();
+  const cinec = screen.getByRole("checkbox", { name: DEFAULT_RENTAL_GUARANTEES[0] });
+  const nic = screen.getByRole("checkbox", { name: DEFAULT_RENTAL_GUARANTEES[1] });
+  expect(cinec).toBeChecked();
+  expect(nic).toBeChecked();
+
+  fireEvent.click(cinec);
+  expect(cinec).not.toBeChecked();
+  expect(nic).toBeChecked();
   fireEvent.click(screen.getByRole("button", { name: "Add custom guarantee" }));
-  fireEvent.change(screen.getByLabelText("Guarantee option 3"), { target: { value: "Sign a handover acknowledgement" } });
+  fireEvent.change(screen.getByLabelText("Custom guarantee option 1"), { target: { value: "Sign a handover acknowledgement" } });
   fireEvent.click(screen.getByRole("button", { name: "Submit for approval" }));
   await screen.findByText("Your listing is awaiting admin approval");
-  expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({ guaranteeOptions: expect.arrayContaining(["Sign a handover acknowledgement"]) }));
+  expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({ guaranteeOptions: [DEFAULT_RENTAL_GUARANTEES[1], "Sign a handover acknowledgement"] }));
+});
+
+it("lets the owner turn off both prefilled guarantees", async () => {
+  await fill();
+  fireEvent.click(screen.getByRole("checkbox", { name: DEFAULT_RENTAL_GUARANTEES[0] }));
+  fireEvent.click(screen.getByRole("checkbox", { name: DEFAULT_RENTAL_GUARANTEES[1] }));
+  expect(screen.getByRole("checkbox", { name: DEFAULT_RENTAL_GUARANTEES[0] })).not.toBeChecked();
+  expect(screen.getByRole("checkbox", { name: DEFAULT_RENTAL_GUARANTEES[1] })).not.toBeChecked();
+  fireEvent.click(screen.getByRole("button", { name: "Submit for approval" }));
+  await screen.findByText("Your listing is awaiting admin approval");
+  expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({ guaranteeOptions: [] }));
 });
 it("handles an unexpected upload rejection and retains the draft for retry", async () => {
   mocks.upload.mockRejectedValueOnce(new Error("internal upload failure"));

@@ -88,12 +88,17 @@ describe("validateListingDraft", () => {
     expect(validateListingDraft({ ...validDraft, listingType: "donate", price: 10 }).price).toBeTruthy();
   });
 
-  it("limits guarantee options to five", () => {
+  it("allows up to five custom guarantees in addition to the two suggestions", () => {
+    const defaults = [
+      "Temporary custody of CINEC Student ID until item return (where permitted)",
+      "Temporary custody of NIC until item return (where permitted)",
+    ];
+    expect(validateListingDraft({ ...validDraft, guaranteeOptions: [...defaults, "a", "b", "c", "d", "e"] })).toEqual({});
     const errors = validateListingDraft({
       ...validDraft,
       guaranteeOptions: ["a", "b", "c", "d", "e", "f"],
     });
-    expect(errors.guaranteeOptions).toMatch(/at most 5/i);
+    expect(errors.guaranteeOptions).toMatch(/at most 5 custom/i);
   });
 
   it("treats the pickup location as optional but limits its length", () => {

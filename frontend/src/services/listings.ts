@@ -16,6 +16,7 @@
  */
 
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { DEFAULT_RENTAL_GUARANTEES, MAX_CUSTOM_GUARANTEE_OPTIONS, MAX_RENTAL_GUARANTEE_OPTIONS } from "../lib/guarantees";
 import { fetchSignedPhotos, type SignedPhotos } from "./photos";
 import { fail, ok, toServiceError, type PartialResult, type ServiceError, type ServiceResult } from "./types";
 
@@ -47,7 +48,7 @@ export const MAX_PHOTO_BYTES = 8 * 1024 * 1024;
 export const ALLOWED_PHOTO_TYPES = ["image/jpeg", "image/png"] as const;
 export const PHOTO_BUCKET = "listing-review";
 export const RENT_PRICE_PERIOD = "day";
-export const MAX_GUARANTEES = 5;
+export const MAX_GUARANTEES = MAX_RENTAL_GUARANTEE_OPTIONS;
 export const MAX_PRICE = 99_999_999.99;
 /** Matches the listings_pickup_location_length check on the server. */
 export const MAX_PICKUP_LOCATION = 200;
@@ -79,6 +80,8 @@ export type ListingRecord = {
   rejection_reason: string | null;
   deactivated_at: string | null;
   guarantee_options: string[];
+  /** False on listings created before owners could edit/remove the prefilled suggestions. */
+  guarantee_options_explicit?: boolean;
   /** Where the owner meets the other participant to hand over; never a home address. */
   pickup_location: string | null;
   created_at: string;
@@ -183,8 +186,11 @@ export function validateListingDraft(input: ListingDraftInput): ListingValidatio
   }
 
   const guarantees = input.guaranteeOptions.map((option) => option.trim()).filter(Boolean);
+  const customGuarantees = guarantees.filter((option) => !DEFAULT_RENTAL_GUARANTEES.includes(option as (typeof DEFAULT_RENTAL_GUARANTEES)[number]));
   if (guarantees.length > MAX_GUARANTEES) {
-    errors.guaranteeOptions = `Add at most ${MAX_GUARANTEES} guarantee options.`;
+    errors.guaranteeOptions = `Offer at most ${MAX_GUARANTEES} guarantee options in total.`;
+  } else if (customGuarantees.length > MAX_CUSTOM_GUARANTEE_OPTIONS) {
+    errors.guaranteeOptions = `Add at most ${MAX_CUSTOM_GUARANTEE_OPTIONS} custom guarantee options.`;
   } else if (guarantees.some((option) => option.length > 120)) {
     errors.guaranteeOptions = "Each guarantee option must be 120 characters or fewer.";
   }
@@ -295,6 +301,7 @@ function toListingRow(input: ListingDraftInput, sellerId: string) {
     location: input.location.trim(),
     condition: input.condition.trim(),
     guarantee_options: input.guaranteeOptions.map((option) => option.trim()).filter(Boolean),
+    guarantee_options_explicit: true,
     // Not part of the re-review trigger: editing it keeps an approved listing
     // published, and does not invalidate requests that were already sent.
     pickup_location: (input.pickupLocation ?? "").trim() || null,

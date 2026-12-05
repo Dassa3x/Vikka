@@ -8,7 +8,7 @@ insert into public.listings(id,seller_id,title,category_id,listing_type,price,pr
 values('bb555555-0000-4000-8000-000000000001','aa555555-0000-4000-8000-000000000001','Consent fixture',(select id from public.categories limit 1),'rent',100,'day','Malabe','Good','approved',array['Refundable deposit']);
 select set_config('test.start',((now() at time zone 'Asia/Colombo')::date+2)::text,true);
 select set_config('test.end',((now() at time zone 'Asia/Colombo')::date+4)::text,true);
-select set_config('test.guarantee','Temporary custody of NIC until item return (where permitted)',true);
+select set_config('test.guarantee','Refundable deposit',true);
 select set_config('test.details',jsonb_build_object('item','Consent fixture','pickup_date',current_setting('test.start'),'return_date',current_setting('test.end'),'guarantee',current_setting('test.guarantee'),'daily_price',100,'total',200)::text,true);
 select set_config('request.jwt.claims','{"sub":"aa555555-0000-4000-8000-000000000002","role":"authenticated"}',true);
 set local role authenticated;

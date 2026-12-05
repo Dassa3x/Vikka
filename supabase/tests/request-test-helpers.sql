@@ -7,7 +7,10 @@ declare l public.listings%rowtype; g text; details jsonb;
 begin
  select * into l from public.listings where id=p_listing_id;
  if l.listing_type='rent' then
- g:='Temporary custody of NIC until item return (where permitted)';
+ g:=l.guarantee_options[1];
+ if not l.guarantee_options_explicit then
+   g:=coalesce(g,'Temporary custody of NIC until item return (where permitted)');
+ end if;
  details:=jsonb_build_object('item',l.title,'pickup_date',p_start_date,'return_date',p_end_date,'guarantee',g,'daily_price',l.price,'total',l.price*(p_end_date-p_start_date));
  end if;
  return public.submit_request(p_listing_id,p_start_date,p_end_date,p_message,g,true,'rental-v2',details);
