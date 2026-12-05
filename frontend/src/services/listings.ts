@@ -53,6 +53,24 @@ export const MAX_PRICE = 99_999_999.99;
 /** Matches the listings_pickup_location_length check on the server. */
 export const MAX_PICKUP_LOCATION = 200;
 
+export type ListingInputLimits = {
+  maxListingPhotos: number;
+  maxPhotoBytes: number;
+  maxTitleChars: number;
+  maxDescriptionChars: number;
+  maxPrice: number;
+  maxGuaranteeOptions: number;
+};
+
+export const DEFAULT_LISTING_INPUT_LIMITS: ListingInputLimits = {
+  maxListingPhotos: MAX_PHOTOS,
+  maxPhotoBytes: MAX_PHOTO_BYTES,
+  maxTitleChars: 120,
+  maxDescriptionChars: 2000,
+  maxPrice: MAX_PRICE,
+  maxGuaranteeOptions: MAX_GUARANTEES,
+};
+
 export const LISTING_LOCATIONS = [
   "CINEC Campus",
   "Malabe",
@@ -125,11 +143,13 @@ export type ListingField =
   | "pickupLocation";
 
 export type ListingValidationErrors = Partial<Record<ListingField, string>>;
+export type ListingValidationRules = { requiresCondition?: boolean };
 
 /** Parses the price typed by the seller into the value the database expects. */
 export function parsePrice(
   listingType: ListingType,
   raw: string,
+  maxPrice = MAX_PRICE,
 ): { price: number | null; error?: string } {
   if (listingType === "donate") return { price: 0 };
 
@@ -147,8 +167,8 @@ export function parsePrice(
   }
 
   const value = Number(text);
-  if (!Number.isFinite(value) || value > MAX_PRICE) {
-    return { price: null, error: "Enter an amount below Rs. 100,000,000." };
+  if (!Number.isFinite(value) || value > maxPrice) {
+    return { price: null, error: `Enter an amount at or below Rs. ${new Intl.NumberFormat("en-LK", { maximumFractionDigits: 2 }).format(maxPrice)}.` };
   }
   if (listingType !== "exchange" && value <= 0) {
     return { price: null, error: "Enter a price greater than zero." };
@@ -157,38 +177,44 @@ export function parsePrice(
   return { price: value };
 }
 
-export function validateListingDraft(input: ListingDraftInput): ListingValidationErrors {
+export function validateListingDraft(
+  input: ListingDraftInput,
+  limits: Partial<ListingInputLimits> = {},
+  rules: ListingValidationRules = {},
+): ListingValidationErrors {
+  const currentLimits = { ...DEFAULT_LISTING_INPUT_LIMITS, ...limits };
+  const requiresCondition = rules.requiresCondition !== false;
   const errors: ListingValidationErrors = {};
 
   const title = input.title.trim();
   if (title.length < 3) errors.title = "Enter a title of at least 3 characters.";
-  else if (title.length > 120) errors.title = "Title must be 120 characters or fewer.";
+  else if (title.length > currentLimits.maxTitleChars) errors.title = `Title must be ${currentLimits.maxTitleChars} characters or fewer.`;
 
   const description = input.description.trim();
   if (description.length < 10) errors.description = "Describe the item in at least 10 characters.";
-  else if (description.length > 2000) {
-    errors.description = "Description must be 2000 characters or fewer.";
+  else if (description.length > currentLimits.maxDescriptionChars) {
+    errors.description = `Description must be ${currentLimits.maxDescriptionChars} characters or fewer.`;
   }
 
   if (!input.categoryId) errors.categoryId = "Select a category.";
   if (!input.location.trim()) errors.location = "Select a general area.";
-  if (!input.condition.trim()) errors.condition = "Select the condition.";
+  if (requiresCondition && !input.condition.trim()) errors.condition = "Select the condition.";
 
   const price = input.price;
   if (input.listingType === "donate") {
     if (price !== 0) errors.price = "Donations must be free.";
   } else if (input.listingType === "exchange") {
-    if (price !== null && (!Number.isFinite(price) || price < 0 || price > MAX_PRICE)) {
+    if (price !== null && (!Number.isFinite(price) || price < 0 || price > currentLimits.maxPrice)) {
       errors.price = "The optional amount must be zero or more.";
     }
-  } else if (price === null || !Number.isFinite(price) || price <= 0 || price > MAX_PRICE) {
+  } else if (price === null || !Number.isFinite(price) || price <= 0 || price > currentLimits.maxPrice) {
     errors.price = "Enter a price greater than zero.";
   }
 
   const guarantees = input.guaranteeOptions.map((option) => option.trim()).filter(Boolean);
   const customGuarantees = guarantees.filter((option) => !DEFAULT_RENTAL_GUARANTEES.includes(option as (typeof DEFAULT_RENTAL_GUARANTEES)[number]));
-  if (guarantees.length > MAX_GUARANTEES) {
-    errors.guaranteeOptions = `Offer at most ${MAX_GUARANTEES} guarantee options in total.`;
+  if (guarantees.length > currentLimits.maxGuaranteeOptions) {
+    errors.guaranteeOptions = `Offer at most ${currentLimits.maxGuaranteeOptions} guarantee options in total.`;
   } else if (customGuarantees.length > MAX_CUSTOM_GUARANTEE_OPTIONS) {
     errors.guaranteeOptions = `Add at most ${MAX_CUSTOM_GUARANTEE_OPTIONS} custom guarantee options.`;
   } else if (guarantees.some((option) => option.length > 120)) {
@@ -225,22 +251,27 @@ export function toListingError(error: unknown, fallback: string, denied: string)
 }
 
 /** Returns a message for one file, or null when the file is acceptable. */
-export function checkPhotoFile(file: File): string | null {
+export function checkPhotoFile(file: File, maxPhotoBytes = MAX_PHOTO_BYTES): string | null {
   if (!(ALLOWED_PHOTO_TYPES as readonly string[]).includes(file.type)) {
     return "Only JPG and PNG photos are allowed.";
   }
   if (file.size <= 0) return "This file is empty.";
-  if (file.size > MAX_PHOTO_BYTES) return "Each photo must be 8 MB or smaller.";
+  if (file.size > maxPhotoBytes) return `Each photo must be ${maxPhotoBytes / (1024 * 1024)} MB or smaller.`;
   return null;
 }
 
 /** Checks a selection of new files against the files already chosen. */
-export function checkPhotoSelection(files: File[], existingCount = 0): string | null {
-  if (existingCount + files.length > MAX_PHOTOS) {
-    return `A listing can have at most ${MAX_PHOTOS} photos.`;
+export function checkPhotoSelection(
+  files: File[],
+  existingCount = 0,
+  maxPhotos = MAX_PHOTOS,
+  maxPhotoBytes = MAX_PHOTO_BYTES,
+): string | null {
+  if (existingCount + files.length > maxPhotos) {
+    return `A listing can have at most ${maxPhotos} photos.`;
   }
   for (const file of files) {
-    const problem = checkPhotoFile(file);
+    const problem = checkPhotoFile(file, maxPhotoBytes);
     if (problem) return `${file.name}: ${problem}`;
   }
   return null;
@@ -318,8 +349,10 @@ export function createListingsService(client: SupabaseClient) {
   /** Creates a draft listing owned by the logged-in user. */
   async function createDraftListing(
     input: ListingDraftInput,
+    limits: Partial<ListingInputLimits> = {},
+    rules: ListingValidationRules = {},
   ): Promise<ServiceResult<ListingRecord>> {
-    const errors = validateListingDraft(input);
+    const errors = validateListingDraft(input, limits, rules);
     if (hasValidationErrors(errors)) {
       return fail({ code: "validation", message: "Please fix the highlighted fields.", fields: errors });
     }
@@ -358,8 +391,10 @@ export function createListingsService(client: SupabaseClient) {
   async function updateOwnListing(
     listingId: string,
     input: ListingDraftInput,
+    limits: Partial<ListingInputLimits> = {},
+    rules: ListingValidationRules = {},
   ): Promise<ServiceResult<ListingRecord>> {
-    const errors = validateListingDraft(input);
+    const errors = validateListingDraft(input, limits, rules);
     if (hasValidationErrors(errors)) {
       return fail({ code: "validation", message: "Please fix the highlighted fields.", fields: errors });
     }
@@ -400,8 +435,10 @@ export function createListingsService(client: SupabaseClient) {
   async function uploadListingPhotos(
     listingId: string,
     files: File[],
+    limits: Partial<ListingInputLimits> = {},
   ): Promise<ServiceResult<ListingImageRecord[]>> {
     if (files.length === 0) return ok([]);
+    const currentLimits = { ...DEFAULT_LISTING_INPUT_LIMITS, ...limits };
 
     try {
       const user = await currentUser();
@@ -417,7 +454,7 @@ export function createListingsService(client: SupabaseClient) {
       }
 
       const existingCount = existing?.length ?? 0;
-      const selectionProblem = checkPhotoSelection(files, existingCount);
+      const selectionProblem = checkPhotoSelection(files, existingCount, currentLimits.maxListingPhotos, currentLimits.maxPhotoBytes);
       if (selectionProblem) {
         return fail({ code: "invalid_photo", message: selectionProblem });
       }

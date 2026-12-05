@@ -66,6 +66,23 @@ describe("validateListingDraft", () => {
     expect(validateListingDraft(validDraft)).toEqual({});
   });
 
+  it("applies the current marketplace limits and category condition rule", () => {
+    expect(parsePrice("sell", "150", 100).error).toMatch(/at or below/i);
+    expect(validateListingDraft({ ...validDraft, title: "A title longer than this limit", description: "A description longer than the configured limit", condition: "", price: 150, guaranteeOptions: ["one", "two"] }, {
+      maxTitleChars: 10,
+      maxDescriptionChars: 20,
+      maxPrice: 100,
+      maxGuaranteeOptions: 1,
+    }, { requiresCondition: false })).toMatchObject({
+      title: expect.stringMatching(/10 characters or fewer/),
+      description: expect.stringMatching(/20 characters or fewer/),
+      price: expect.any(String),
+      guaranteeOptions: expect.stringMatching(/at most 1/),
+    });
+    expect(validateListingDraft({ ...validDraft, condition: "" }, {}, { requiresCondition: false }).condition).toBeUndefined();
+    expect(validateListingDraft({ ...validDraft, condition: "" }, {}, { requiresCondition: true }).condition).toBeTruthy();
+  });
+
   it("reports every missing field", () => {
     const errors = validateListingDraft({
       ...validDraft,
@@ -128,6 +145,12 @@ describe("photo rules", () => {
     expect(checkPhotoSelection(three, 0)).toBeNull();
     expect(checkPhotoSelection([file("4.png", "image/png", 10)], 3)).toMatch(/at most 3/i);
     expect(checkPhotoSelection([file("4.png", "image/png", 10)], 0)).toBeNull();
+  });
+
+  it("uses configurable photo-count and byte limits", () => {
+    const photo = file("2.png", "image/png", 1024 * 1024 + 1);
+    expect(checkPhotoSelection([photo], 0, 2, 1024 * 1024)).toMatch(/1 MB or smaller/i);
+    expect(checkPhotoSelection([file("1.png", "image/png", 10)], 1, 1, 1024 * 1024)).toMatch(/at most 1/i);
   });
 
   it("names the file that breaks a rule", () => {

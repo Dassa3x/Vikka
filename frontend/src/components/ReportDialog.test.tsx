@@ -5,16 +5,16 @@ import { ReportDialog } from "./ReportDialog";
 import type { ReportsService } from "../services/reports";
 import { fail, ok } from "../services/types";
 
-function makeService(overrides: Partial<ReportsService> = {}): ReportsService {
+function makeService(
+  overrides: Partial<Pick<ReportsService, "submitReport">> = {},
+): Pick<ReportsService, "submitReport"> {
   return {
     submitReport: vi.fn(async () => ok({ id: "report-1", status: "open" as const })),
-    fetchReports: vi.fn(async () => ok([])),
-    resolveReport: vi.fn(),
     ...overrides,
   };
 }
 
-const renderDialog = (service: ReportsService, loggedIn = true, onLogin = vi.fn()) => {
+const renderDialog = (service: Pick<ReportsService, "submitReport">, loggedIn = true, onLogin = vi.fn()) => {
   render(
     <ReportDialog
       listingId="listing-1"

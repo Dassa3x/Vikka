@@ -1,9 +1,9 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { DEFAULT_RENTAL_GUARANTEES } from "../lib/guarantees";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-const mocks = vi.hoisted(() => ({ create: vi.fn(), update: vi.fn(), upload: vi.fn(), submit: vi.fn(), categories: vi.fn(), browse: vi.fn(), detail: vi.fn(), own: vi.fn() }));
+const mocks = vi.hoisted(() => ({ create: vi.fn(), update: vi.fn(), upload: vi.fn(), submit: vi.fn(), categories: vi.fn(), browse: vi.fn(), detail: vi.fn(), own: vi.fn(), fetchOwnListing: vi.fn(), fetchOwnListingPhotos: vi.fn(), removePhoto: vi.fn() }));
 vi.mock("../lib/supabase", () => ({ supabase: {} }));
-vi.mock("../services/listings", async importOriginal => ({ ...await importOriginal<object>(), createListingsService: () => ({ createDraftListing: mocks.create, updateOwnListing: mocks.update, uploadListingPhotos: mocks.upload, submitListingForReview: mocks.submit, fetchOwnListings: mocks.own }) }));
+vi.mock("../services/listings", async importOriginal => ({ ...await importOriginal<object>(), createListingsService: () => ({ createDraftListing: mocks.create, updateOwnListing: mocks.update, uploadListingPhotos: mocks.upload, submitListingForReview: mocks.submit, fetchOwnListings: mocks.own, fetchOwnListing: mocks.fetchOwnListing, fetchOwnListingPhotos: mocks.fetchOwnListingPhotos, removeListingPhoto: mocks.removePhoto }) }));
 vi.mock("../services/marketplace", async importOriginal => ({ ...await importOriginal<object>(), createMarketplaceService: () => ({ fetchCategories: mocks.categories, fetchApprovedListings: mocks.browse, fetchListingById: mocks.detail }) }));
 import { MarketplaceCard, ListingThumbnail, LiveListingForm, LiveDetail, LiveOwnListings } from "./LiveListings";
 const row = { id: "test-listing", title: "Camera", status: "pending", description: "Working camera with battery", location: "Malabe", listing_type: "sell" };
@@ -14,6 +14,9 @@ beforeEach(() => {
   mocks.update.mockResolvedValue({ data: row, error: null });
   mocks.upload.mockResolvedValue({ data: [], error: null });
   mocks.submit.mockResolvedValue({ data: row, error: null });
+  mocks.fetchOwnListing.mockResolvedValue({ data: { listing: row, images: [] }, error: null });
+  mocks.fetchOwnListingPhotos.mockResolvedValue({ data: { photos: {}, failedListingIds: [] }, error: null });
+  mocks.removePhoto.mockResolvedValue({ data: { storageRemoved: true }, error: null });
 });
 async function fill() {
   render(<LiveListingForm close={vi.fn()} />);
@@ -31,7 +34,7 @@ describe("Live listing submission", () => {
     await fill(); fireEvent.click(screen.getByRole("button", { name: "Submit for approval" }));
     await screen.findByRole("heading", { name: "Your listing is awaiting admin approval" });
     expect(mocks.create).toHaveBeenCalledTimes(1);
-    expect(mocks.upload).toHaveBeenCalledWith("test-listing", []);
+    expect(mocks.upload).toHaveBeenCalledWith("test-listing", [], expect.any(Object));
     expect(mocks.submit).toHaveBeenCalledWith("test-listing");
   });
   it("does not submit or pretend success after photo failure; retry uses the existing draft", async () => {
@@ -62,6 +65,34 @@ describe("Live listing submission", () => {
     render(<LiveOwnListings />);
     await waitFor(() => expect(screen.getByText("Review feedback: Add a clearer description")).toBeInTheDocument());
   });
+  it("lets a seller add photos while editing a listing returned for corrections", async () => {
+    const existing = {
+      ...row,
+      seller_id: "seller-1",
+      status: "rejected",
+      listing_type: "sell",
+      category_id: 6,
+      price: 2500,
+      price_period: null,
+      condition: "Good",
+      rejection_reason: "Add clear photos",
+      deactivated_at: null,
+      guarantee_options: [],
+      guarantee_options_explicit: true,
+      pickup_location: null,
+      created_at: "2026-12-03T08:00:00Z",
+      updated_at: "2026-12-03T08:00:00Z",
+    } as unknown as import("../services/listings").ListingRecord;
+    render(<LiveListingForm existing={existing} close={vi.fn()} />);
+    await screen.findByText("No photos are saved on this listing yet.");
+    const photo = new File([new Uint8Array([1, 2, 3])], "multimeter.jpg", { type: "image/jpeg" });
+    fireEvent.change(screen.getByTestId("photo-input"), { target: { files: [photo] } });
+    fireEvent.click(screen.getByRole("checkbox", { name: /I confirm this item follows/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Submit for approval" }));
+    await screen.findByRole("heading", { name: "Your listing is awaiting admin approval" });
+    expect(mocks.upload).toHaveBeenCalledWith("test-listing", [photo], expect.any(Object));
+    expect(mocks.submit).toHaveBeenCalledWith("test-listing");
+  });
 });
 
 it("lets the owner tick suggestions and add a custom option", async () => {
@@ -78,7 +109,7 @@ it("lets the owner tick suggestions and add a custom option", async () => {
   fireEvent.change(screen.getByLabelText("Custom guarantee option 1"), { target: { value: "Sign a handover acknowledgement" } });
   fireEvent.click(screen.getByRole("button", { name: "Submit for approval" }));
   await screen.findByText("Your listing is awaiting admin approval");
-  expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({ guaranteeOptions: [DEFAULT_RENTAL_GUARANTEES[1], "Sign a handover acknowledgement"] }));
+  expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({ guaranteeOptions: [DEFAULT_RENTAL_GUARANTEES[1], "Sign a handover acknowledgement"] }), expect.any(Object), expect.any(Object));
 });
 
 it("lets the owner turn off both prefilled guarantees", async () => {
@@ -89,7 +120,7 @@ it("lets the owner turn off both prefilled guarantees", async () => {
   expect(screen.getByRole("checkbox", { name: DEFAULT_RENTAL_GUARANTEES[1] })).not.toBeChecked();
   fireEvent.click(screen.getByRole("button", { name: "Submit for approval" }));
   await screen.findByText("Your listing is awaiting admin approval");
-  expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({ guaranteeOptions: [] }));
+  expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({ guaranteeOptions: [] }), expect.any(Object), expect.any(Object));
 });
 it("handles an unexpected upload rejection and retains the draft for retry", async () => {
   mocks.upload.mockRejectedValueOnce(new Error("internal upload failure"));

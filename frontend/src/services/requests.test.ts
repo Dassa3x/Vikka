@@ -386,6 +386,7 @@ const issueRow = {
   request_type: "rent",
   request_status: "handed_over" as const,
   reporter_role: "owner" as const,
+  issue_type: "return_dispute" as const,
   reason: "Wrong accessories returned",
   description: null,
   status: "open" as const,
@@ -403,7 +404,7 @@ describe("request issues", () => {
       }),
     });
 
-    const result = await fake.service.reportRequestIssue("request-1", "  Wrong accessories  ", "  extra  ");
+    const result = await fake.service.reportRequestIssue("request-1", "  Wrong accessories  ", "  extra  ", "condition_or_damage");
 
     expect(result.data).toEqual({
       id: "issue-1",
@@ -415,6 +416,7 @@ describe("request issues", () => {
       p_request_id: "request-1",
       p_reason: "Wrong accessories",
       p_description: "extra",
+      p_issue_type: "condition_or_damage",
     });
   });
 
@@ -461,6 +463,7 @@ describe("request issues", () => {
         requestType: "rent",
         requestStatus: "handed_over",
         reporterRole: "owner",
+        issueType: "return_dispute",
         reason: "Wrong accessories returned",
         description: null,
         status: "open",
@@ -473,7 +476,7 @@ describe("request issues", () => {
 
   it("asks the admin queue for the chosen status, defaulting to open", async () => {
     const fake = fakeRpc({
-      admin_list_request_issues: () => ({
+      admin_list_request_issues_dashboard: () => ({
         data: [
           {
             ...issueRow,
@@ -505,7 +508,7 @@ describe("request issues", () => {
 
   it("maps the admin-only refusal", async () => {
     const fake = fakeRpc({
-      admin_list_request_issues: () => ({
+      admin_list_request_issues_dashboard: () => ({
         data: null,
         error: { code: "42501", message: "Only admins can see transaction issues" },
       }),
@@ -517,7 +520,7 @@ describe("request issues", () => {
     expect(result.error?.message).toBe("Only admins can see transaction issues");
   });
 
-  it("records an admin decision with an optional trimmed note", async () => {
+  it("records an admin decision with a required trimmed reason", async () => {
     const fake = fakeRpc({
       admin_resolve_request_issue: () => ({
         data: { id: "issue-1", status: "dismissed", resolved_at: "2026-12-11T09:00:00Z", resolution_note: "Not a real problem" },
@@ -540,6 +543,8 @@ describe("request issues", () => {
     });
 
     const before = fake.calls.length;
+    const tooShort = await fake.service.resolveAdminRequestIssue("issue-1", "resolved", "no");
+    expect(tooShort.error?.code).toBe("validation");
     const tooLong = await fake.service.resolveAdminRequestIssue("issue-1", "resolved", "x".repeat(MAX_ISSUE_DESCRIPTION + 1));
     expect(tooLong.error?.code).toBe("validation");
     expect(fake.calls.length).toBe(before);

@@ -2,7 +2,7 @@ begin;
 
 -- Day 3 (03 Dec 2026) - ratings (migration 20261203105000_ratings.sql).
 
-select plan(29);
+select plan(30);
 
 -- ===== Fixture (as superuser) =====
 insert into auth.users (id, email, email_confirmed_at, raw_user_meta_data)
@@ -297,9 +297,14 @@ select lives_ok(
   'The owner deactivates the rated listing'
 );
 
-select throws_ok(
+select lives_ok(
   $sql$delete from public.listings where id = 'c0000000-0000-4000-8000-000000000001'$sql$,
-  '23503',
+  'A direct DELETE is filtered when ratings and request history depend on the listing'
+);
+
+select is(
+  (select count(*)::int from public.listings where id = 'c0000000-0000-4000-8000-000000000001'),
+  1,
   'A listing with requests and ratings cannot be deleted'
 );
 

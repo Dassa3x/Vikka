@@ -167,4 +167,21 @@ input[type="checkbox"], input[type="radio"] {
   .listing-card-meta { font-size: .7rem; }
   .listing-card-details { padding-top: 7px; font-size: .72rem; }
 }
+
+@media (max-width: 1050px) {
+  .admin-metric-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .admin-settings-layout { grid-template-columns:1fr; }
+  .admin-listing-grid { grid-template-columns:1fr; }
+}
+@media (max-width: 760px) {
+  .admin-metric-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .admin-search-row { grid-template-columns:1fr; align-items:stretch; }
+  .admin-user-result { grid-template-columns:1fr; align-items:start; gap:5px; }
+  .admin-limit-grid { grid-template-columns:1fr; }
+  .admin-audit-entry>div small { width:100%; margin-left:0; }
+  .account-moderation-notice { padding-inline:16px; }
+}
+@media (max-width: 420px) {
+  .admin-metric-grid { grid-template-columns:1fr; }
+}
 </style></head><body><main><div class="brand">Vikka.lk</div><p class="preview-note">DESIGN PREVIEW · Example item and dates. This page does not create a request, store consent or collect any identity information.</p><h1>Review your rental</h1><p><strong>Camera rental — example</strong><br>Pickup: 10 Dec 2026 · Return: 12 Dec 2026<br>Total: Rs. 1,000<br>Guarantee: Temporary custody of NIC until item return (where permitted)</p><section aria-label="Rental agreement"><div class="compact-consent"><label class="agreement-consent"><input type="checkbox"/><span>I have read and agree to the Rental Agreement, my selected guarantee and to return the item by the selected return date.</span></label><a class="agreement-link" href="/rental-agreement.html" target="_blank" rel="noopener noreferrer">Read Rental Agreement (opens in a new tab)</a></div></section><button id="preview-send" disabled>Send request — preview only</button><p id="preview-status" role="status"></p><p><a href="/">Back to the live marketplace</a></p></main><script>const checkbox=document.querySelector('input[type=checkbox]');const button=document.getElementById('preview-send');checkbox.addEventListener('change',()=>{button.disabled=!checkbox.checked});button.addEventListener('click',()=>{document.getElementById('preview-status').textContent='Visual preview only. Nothing was submitted. Use an approved listing in the marketplace to make a real request.'});</script></body></html>

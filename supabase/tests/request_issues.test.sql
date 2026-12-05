@@ -329,7 +329,8 @@ select is(
 select is(
   (select public.admin_resolve_request_issue(
      current_setting('vikka.issue_handover_owner')::uuid,
-     'dismissed'
+     'dismissed',
+     'The submitted statement is not supported by the transaction evidence.'
    ) ->> 'status'),
   'dismissed',
   'The admin dismisses the owner''s report'

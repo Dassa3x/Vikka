@@ -1,7 +1,10 @@
 import { WishlistPage } from "./components/Wishlist";
-import { LiveNotifications, LiveNotificationsBell, LiveReviews, LiveListingReports, LiveDisputes, UnreadBadge } from "./components/CommunityFeatures";
+import { LiveNotifications, LiveNotificationsBell, LiveReviews, UnreadBadge } from "./components/CommunityFeatures";
 import { LiveRequests, LiveOverview } from "./components/LiveRequests";
-import { LiveListingForm, LiveOwnListings, LiveBrowse, LiveDetail, LiveAdminListings } from "./components/LiveListings";
+import { LiveListingForm, LiveOwnListings, LiveBrowse, LiveDetail } from "./components/LiveListings";
+import { AdminDashboard } from "./components/AdminDashboard";
+import { AccountModerationNotice } from "./components/AccountModerationNotice";
+import { MarketplaceRulesPanel } from "./components/MarketplaceRulesPanel";
 import type { Session } from "@supabase/supabase-js";
 import { CSSProperties, FormEvent, KeyboardEvent as ReactKeyboardEvent, ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import handoffPusher from "./assets/handoff-pusher.png";
@@ -1382,29 +1385,27 @@ function AccountSettings({
 }
 
 export function Admin({ navigate, section, onSection }: { navigate: (p: Page, state?: Partial<RouteState>) => void; section: string; onSection: (section: string) => void }) {
-  const sections = ["Listing Approval", "Listing Reports", "Transaction Issues", "Notifications"];
+  const sections = ["Dashboard", "Listing Approval", "Published Listings", "Hidden Listings", "Reports", "Transaction Issues", "Users", "Categories & Rules", "Audit Log", "Notifications"];
   return <main className="portal admin">
     <aside className="portal-side">
       <Brand onClick={() => navigate("home")} />
       <Badge tone="neutral">Admin portal</Badge>
       <nav aria-label="Admin navigation">
-        {sections.map(name => <button type="button" key={name} className={section === name || (section === "Dashboard" && name === "Listing Approval") ? "active" : ""} aria-current={section === name ? "page" : undefined} onClick={() => onSection(name)}>
+        {sections.map(name => <button type="button" key={name} className={section === name ? "active" : ""} aria-current={section === name ? "page" : undefined} onClick={() => onSection(name)}>
           <span>{name}</span>{name === "Notifications" && <UnreadBadge />}
         </button>)}
       </nav>
       <Button variant="ghost" onClick={() => navigate("home")}>← Public marketplace</Button>
     </aside>
     <section className="portal-main">
-      <h1>{section === "Dashboard" ? "Listing Approval" : section}</h1>
+      <div className="portal-top"><div><span className="eyebrow">Vikka operations</span><h1>{section}</h1></div></div>
       {section === "Notifications"
         ? <LiveNotifications
           onRequests={() => navigate("dashboard", { dashboardSection: "Requests Received" })}
           onListings={() => navigate("dashboard", { dashboardSection: "My Listings" })}
           onReviewListing={() => onSection("Listing Approval")}
         />
-        : section === "Listing Reports" ? <LiveListingReports />
-          : section === "Transaction Issues" ? <LiveDisputes />
-            : <LiveAdminListings />}
+        : <AdminDashboard section={section} onSection={onSection} />}
     </section>
   </main>;
 }
@@ -1447,7 +1448,7 @@ export function InfoPage({ title, goBack, navigate }: { title: string; goBack: (
     "About Vikka.lk": ["An academic-demo marketplace for renting, buying, exchanging and donating items.", ["Browse approved listings and send requests.", "Users arrange payment and collection directly.", "Campus verification is not currently available."]],
   };
   const [intro, bullets] = content[title] ?? ["This information page is not available.", ["Use the marketplace navigation to find an available page."]];
-  return <main className="info-page section"><button className="back-link" onClick={goBack}>← Back</button><Badge tone="verified">Vikka.lk guide</Badge><h1>{title}</h1><p className="info-lead">{intro}</p><section className="panel info-panel">{bullets.map((item) => <div key={item}><Icon name="check" /><span>{item}</span></div>)}</section>{title === "Report this listing" && <p>Open the actual listing and choose Report this listing to send a report to the admin team.</p>}<Button variant="secondary" onClick={() => navigate("home")}>Return home</Button></main>;
+  return <main className="info-page section"><button className="back-link" onClick={goBack}>← Back</button><Badge tone="verified">Vikka.lk guide</Badge><h1>{title}</h1><p className="info-lead">{intro}</p>{title === "Terms" ? <MarketplaceRulesPanel section="rules" /> : title === "Prohibited items" ? <MarketplaceRulesPanel section="prohibited" /> : <section className="panel info-panel">{bullets.map((item) => <div key={item}><Icon name="check" /><span>{item}</span></div>)}</section>}{title === "Report this listing" && <p>Open the actual listing and choose Report this listing to send a report to the admin team.</p>}<Button variant="secondary" onClick={() => navigate("home")}>Return home</Button></main>;
 }
 
 export function Footer({ navigate, openBrowse }: { navigate: (p: Page, state?: Partial<RouteState>) => void; openBrowse: (tab?: string) => void }) {
@@ -1782,6 +1783,7 @@ export default function App() {
   return <div className="app">
     {loading && <div className={loadingLeaving ? "vikka-loader is-leaving" : "vikka-loader"}><VikkaLoadingScreen progress={loadingProgress} message={loadingMessage} /></div>}
     {!standalone && <Header navigate={navigate} openBrowse={openBrowse} loggedIn={loggedIn} accountName={accountName} isAdmin={isAdmin} />}
+    {loggedIn && <AccountModerationNotice />}
     {pageContent}
     {page === "home" && loggedIn && <LiveNotificationsBell
       onReviewListing={() => isAdmin
