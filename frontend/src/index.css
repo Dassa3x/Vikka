@@ -1725,3 +1725,10 @@ section.handoff {
 .agreement-consent small { display: block; margin-top: 5px; font-weight: 400; color: var(--muted); }
 .rental-agreement>.helper { padding: 0 20px; font-size: .75rem; }
 @media(max-width: 600px) { .agreement-heading, .agreement-summary { padding: 16px; } .agreement-consent { padding: 16px; } }
+
+/* Compact request consent; full terms stay available without losing the draft. */
+.compact-consent { font-size: .85rem; }
+.form-stack .compact-consent .agreement-consent, .compact-consent .agreement-consent { padding: 8px 0; border: 0; background: transparent; font-weight: 400; }
+.agreement-link { display: inline-block; margin: 0 0 8px 32px; color: var(--primary); text-decoration: underline; font-size: .8rem; }
+.footer-grid a { color: var(--muted); text-decoration: none; }
+.footer-grid a:hover { color: var(--primary); }

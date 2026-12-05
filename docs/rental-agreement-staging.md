@@ -46,3 +46,9 @@ Source files: `20261205003000_rental_agreement_consent.sql` and `20261205004000_
 - Real-browser desktop/mobile and two-account acceptance remain pending. The static design preview does not replace these tests. Legal/institutional suitability has not been verified.
 
 No dependencies changed, PR merges, or production writes.
+
+## Compact request UI follow-up
+
+The request dialog now shows only mandatory unchecked consent and a link to the full English Rental Agreement. Existing date/price/guarantee fields remain in place; no duplicate large agreement panel. The footer links to Rental Agreement directly below Privacy under Legal. Terms open in a separate tab so the request draft stays intact. The full recorded agreement remains visible in request records. Backend consent enforcement and version are unchanged.
+
+`npm run build` generates `/rental-agreement.html` from the same clause constants as the consent snapshot, along with the updated backend-free `/agreement-preview.html`.

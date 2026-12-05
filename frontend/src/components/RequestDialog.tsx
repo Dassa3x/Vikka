@@ -232,7 +232,7 @@ export function RequestDialog({
               />
             </label>
 
-            {isRent && <RentalAgreementPanel agreement={{ version: RENTAL_AGREEMENT_VERSION, clauses: RENTAL_AGREEMENT_CLAUSES, item: listing.title, pickup_date: startDate, return_date: endDate, guarantee: guarantee || null, daily_price: listing.price, total: total ?? 0 }} checked={agreementAccepted} onChange={setAgreementAccepted} disabled={busy} />}
+            {isRent && <RentalAgreementPanel compact agreement={{ version: RENTAL_AGREEMENT_VERSION, clauses: RENTAL_AGREEMENT_CLAUSES, item: listing.title, pickup_date: startDate, return_date: endDate, guarantee: guarantee || null, daily_price: listing.price, total: total ?? 0 }} checked={agreementAccepted} onChange={setAgreementAccepted} disabled={busy} />}
             <div className="no-payment">
               <strong>No payment is collected here.</strong>
               <p>Vikka.lk does not process payments. Arrange payment and collection directly.</p>
