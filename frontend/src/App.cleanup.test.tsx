@@ -1,0 +1,51 @@
+import { fireEvent, render, screen } from "@testing-library/react";
+import { beforeEach, expect, it, vi } from "vitest";
+vi.mock("./lib/supabase", () => ({ supabase: { auth: {} } }));
+vi.mock("./components/LiveListings", () => ({ LiveBrowse: () => <div>Live catalogue</div>, LiveListingForm: () => null, LiveOwnListings: () => null, LiveDetail: () => null, LiveAdminListings: () => null }));
+vi.mock("./components/CommunityFeatures", () => ({ LiveNotifications: () => null, LiveReviews: () => null, LiveListingReports: () => null, LiveDisputes: () => null, UnreadBadge: () => null }));
+import { Home, Header, Dashboard, InfoPage, Footer } from "./App";
+beforeEach(() => {
+  vi.stubGlobal("IntersectionObserver", class { observe() {} disconnect() {} });
+});
+it("sends the typed home search to the live catalogue", () => {
+  const browse = vi.fn();
+  render(<Home navigate={vi.fn()} openBrowse={browse} onPost={vi.fn()} />);
+  fireEvent.change(screen.getByRole("textbox", { name: "Search items" }), { target: { value: "  camera  " } });
+  fireEvent.click(screen.getByRole("button", { name: "Search" }));
+  expect(browse).toHaveBeenCalledWith("All", "All categories", "camera");
+});
+it("uses the real post action rather than a prototype modal", () => {
+  const post = vi.fn();
+  render(<Home navigate={vi.fn()} openBrowse={vi.fn()} onPost={post} />);
+  fireEvent.click(screen.getByRole("button", { name: "Post an item" }));
+  expect(post).toHaveBeenCalledTimes(1);
+});
+it("routes category choices using current catalogue names", () => {
+  const browse = vi.fn();
+  render(<Header navigate={vi.fn()} openBrowse={browse} loggedIn={false} accountName="" isAdmin={false} />);
+  fireEvent.click(screen.getByRole("button", { name: "Categories" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Cameras & Accessories" }));
+  expect(browse).toHaveBeenCalledWith("All", "Cameras & Accessories");
+  expect(screen.queryByRole("menuitem", { name: "Furniture" })).not.toBeInTheDocument();
+});
+it("unknown dashboard sections never show sample requests or fake actions", () => {
+  const section = vi.fn();
+  render(<Dashboard section="Unknown" navigate={vi.fn()} onSection={section} onPost={vi.fn()} accountEmail="test@example.com" accountName="Test" onLogout={vi.fn()} />);
+  expect(screen.getByText("Section unavailable")).toBeInTheDocument();
+  expect(screen.queryByText("Canon EOS 80D camera kit")).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Back to overview" }));
+  expect(section).toHaveBeenCalledWith("Overview");
+});
+it("unknown member pages do not invent ratings or production-ready claims", () => {
+  render(<InfoPage title="Kasun’s student profile" goBack={vi.fn()} navigate={vi.fn()} />);
+  expect(screen.getByText("This information page is not available.")).toBeInTheDocument();
+  expect(screen.queryByText(/4.9 from 12 reviews/)).not.toBeInTheDocument();
+});
+it("footer keeps actionable guides and a separate agreement link", () => {
+  const navigate = vi.fn();
+  render(<Footer navigate={navigate} openBrowse={vi.fn()} />);
+  fireEvent.click(screen.getByRole("button", { name: "Help centre" }));
+  expect(navigate).toHaveBeenCalledWith("info", { infoTitle: "Help centre" });
+  expect(screen.getByRole("link", { name: "Rental Agreement" })).toHaveAttribute("href", "/rental-agreement.html");
+  expect(screen.getByText(/Academic demo/)).toBeInTheDocument();
+});

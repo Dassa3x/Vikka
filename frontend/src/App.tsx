@@ -31,7 +31,6 @@ import {
 } from "./lib/validation";
 
 type Page = "home" | "browse" | "detail" | "auth" | "dashboard" | "post" | "admin" | "info";
-type ListingType = "Rent" | "Sell" | "Exchange" | "Donate";
 type AuthMode = "register" | "login" | "forgot" | "sent" | "reset" | "exists";
 type BrowseState = { tab: string; query: string; empty: boolean; category: string };
 type RouteState = {
@@ -56,11 +55,6 @@ function routeUrl(route: RouteState): string {
   return `#/${route.page}${route.page === "detail" && route.listingId ? `/${encodeURIComponent(route.listingId)}` : ""}`;
 }
 
-
-function demoFeedback(message: string) {
-  window.dispatchEvent(new CustomEvent("vikka:feedback", { detail: message }));
-}
-
 const photos = {
   desk: "https://images.unsplash.com/photo-1542317854-f9596ae570f7?auto=format&fit=crop&w=1200&q=85",
   camera: "https://images.unsplash.com/photo-1630583206477-f232a811f672?auto=format&fit=crop&w=1200&q=85",
@@ -70,15 +64,6 @@ const photos = {
   headphones: "https://images.unsplash.com/photo-1607102291356-76abe1f5fdae?auto=format&fit=crop&w=1200&q=85",
   laptop: "https://images.unsplash.com/photo-1646911996830-187b66019a2d?auto=format&fit=crop&w=1200&q=85",
 };
-
-const listings = [
-  { id: 1, type: "Rent" as ListingType, category: "Cameras", title: "Canon EOS 80D camera kit", price: "Rs. 750 / day", condition: "Excellent", location: "CINEC Campus", rating: "4.9", image: photos.camera },
-  { id: 2, type: "Sell" as ListingType, category: "Calculators", title: "Casio scientific calculator", price: "Rs. 4,500", condition: "Like new", location: "Malabe", rating: "4.8", image: photos.tech },
-  { id: 3, type: "Exchange" as ListingType, category: "Electronics", title: "Noise-cancelling headphones", price: "Looking for: Mini projector", condition: "Good", location: "CINEC Hostel", rating: "4.7", image: photos.headphones },
-  { id: 4, type: "Donate" as ListingType, category: "Books & Notes", title: "First-year engineering notes", price: "Free", condition: "Good", location: "Kaduwela", rating: "5.0", image: photos.desk },
-  { id: 5, type: "Sell" as ListingType, category: "Electronics", title: "Aluminium laptop stand", price: "Rs. 3,200 · Negotiable", condition: "Excellent", location: "Millennium City", rating: "4.6", image: photos.laptop },
-  { id: 6, type: "Rent" as ListingType, category: "Cameras", title: "50mm portrait lens", price: "Rs. 500 / day", condition: "Excellent", location: "Malabe", rating: "4.9", image: photos.lens },
-];
 
 const Icon = ({ name, size = 20 }: { name: string; size?: number }) => {
   const paths: Record<string, ReactNode> = {
@@ -120,8 +105,7 @@ const Icon = ({ name, size = 20 }: { name: string; size?: number }) => {
 function Button({ children, variant = "primary", onClick, type = "button", disabled = false, className = "" }: {
   children: ReactNode; variant?: "primary" | "secondary" | "ghost" | "danger"; onClick?: () => void; type?: "button" | "submit"; disabled?: boolean; className?: string;
 }) {
-  const fallback = type === "button" ? () => demoFeedback("This prototype action is ready for backend integration.") : undefined;
-  return <button className={`btn btn-${variant} ${className}`} onClick={onClick ?? fallback} type={type} disabled={disabled}>{children}</button>;
+  return <button className={`btn btn-${variant} ${className}`} onClick={onClick} type={type} disabled={disabled || (type === "button" && !onClick)}>{children}</button>;
 }
 
 function Badge({ children, tone = "neutral" }: { children: ReactNode; tone?: string }) {
@@ -144,13 +128,14 @@ export function Header({ navigate, openBrowse, loggedIn, accountName, isAdmin }:
   const categoriesButtonRef = useRef<HTMLButtonElement>(null);
   const navItems = [["Rent", "Rent"], ["Buy", "Buy"], ["Exchange", "Exchange"], ["Donate", "Donate"]];
   const categories = [
-    ["Electronics", "electronics"],
-    ["Books & Notes", "book"],
+    ["Electronics & Accessories", "electronics"],
+    ["Books & Study Materials", "book"],
     ["Calculators", "calculator"],
-    ["Cameras", "camera"],
+    ["Cameras & Accessories", "camera"],
     ["Sports Equipment", "sports"],
-    ["Art & Design", "art"],
-    ["Furniture", "furniture"],
+    ["Stationery & Art Supplies", "art"],
+    ["Hostel Essentials", "furniture"],
+    ["Clothing & Accessories", "grid"],
     ["Other", "grid"],
   ];
   useEffect(() => {
@@ -208,26 +193,8 @@ export function Header({ navigate, openBrowse, loggedIn, accountName, isAdmin }:
   </header>;
 }
 
-function ListingCard({ item, onOpen }: { item: typeof listings[number]; onOpen: (item: typeof listings[number]) => void }) {
-  const [saved, setSaved] = useState(false);
-  return <article className="listing-card">
-    <div className="card-image-wrap">
-      <button className="card-image-link" onClick={() => onOpen(item)} aria-label={`View ${item.title}`}>
-        <img src={item.image} alt={item.title} className="card-image" />
-      </button>
-      <Badge tone={item.type.toLowerCase()}>{item.type}</Badge>
-      <button className={`save-btn ${saved ? "saved" : ""}`} onClick={() => setSaved(!saved)} aria-label={saved ? "Remove from wishlist" : "Add to wishlist"}><Icon name="heart" /></button>
-    </div>
-    <button className="card-copy" onClick={() => onOpen(item)}>
-      <div className="card-top"><span>{item.condition}</span><span><Icon name="pin" size={15} />{item.location}</span></div>
-      <h3>{item.title}</h3>
-      <p className="price">{item.price}</p>
-      <div className="owner-line"><span className="avatar avatar-sm">KD</span><span>Kasun D.</span><span className="rating">★ {item.rating}</span></div>
-    </button>
-  </article>;
-}
-
-function Home({ navigate, openBrowse, openItem }: { navigate: (p: Page, state?: Partial<RouteState>) => void; openBrowse: (tab?: string, category?: string) => void; openItem: (i: typeof listings[number]) => void }) {
+export function Home({ navigate, openBrowse, onPost }: { navigate: (p: Page, state?: Partial<RouteState>) => void; openBrowse: (tab?: string, category?: string, query?: string) => void; onPost: () => void }) {
+  const [query, setQuery] = useState("");
   const waysRef = useRef<HTMLElement>(null);
   const [waysVisible, setWaysVisible] = useState(false);
   useEffect(() => {
@@ -278,10 +245,10 @@ function Home({ navigate, openBrowse, openItem }: { navigate: (p: Page, state?: 
         <Badge tone="verified"><Icon name="shield" size={14} /> Built for the campus community</Badge>
         <h1>Good things deserve a <em>second story.</em></h1>
         <p>Rent, buy, exchange or share what you need—within a campus community you can trust.</p>
-        <form className="hero-search" onSubmit={(e) => { e.preventDefault(); openBrowse(); }}>
-          <Icon name="search" /><input aria-label="Search items" placeholder="Search cameras, calculators, books and more" /><Button type="submit">Search</Button>
+        <form className="hero-search" onSubmit={(e) => { e.preventDefault(); openBrowse("All", "All categories", query.trim()); }}>
+          <Icon name="search" /><input aria-label="Search items" value={query} onChange={e => setQuery(e.target.value)} placeholder="Search cameras, calculators, books and more" /><Button type="submit">Search</Button>
         </form>
-        <div className="hero-actions"><Button onClick={() => openBrowse()}>Browse items <Icon name="arrow" /></Button><Button variant="secondary" onClick={() => navigate("auth", { authMode: "register" })}>Post an item</Button></div>
+        <div className="hero-actions"><Button onClick={() => openBrowse()}>Browse items <Icon name="arrow" /></Button><Button variant="secondary" onClick={onPost}>Post an item</Button></div>
         <div className="trust-row"><span><Icon name="check" /> Email-verified accounts</span><span><Icon name="check" /> No hidden fees</span><span><Icon name="check" /> Contact stays private</span></div>
       </div>
       <div className="hero-collage reveal delay">
@@ -294,10 +261,10 @@ function Home({ navigate, openBrowse, openItem }: { navigate: (p: Page, state?: 
         </div>
 
         <div className="collage-float collage-small-wrap top">
-          <img src={photos.headphones} alt="Headphones available to exchange" className="collage-small" />
+          <img src={photos.headphones} alt="Illustrative headphones" className="collage-small" />
         </div>
         <div className="collage-float collage-small-wrap bottom">
-          <img src={photos.laptop} alt="Laptop stand for sale" className="collage-small" />
+          <img src={photos.laptop} alt="Illustrative laptop stand" className="collage-small" />
         </div>
 
       </div>
@@ -429,18 +396,8 @@ function Home({ navigate, openBrowse, openItem }: { navigate: (p: Page, state?: 
   </main>;
 }
 
-function Modal({ children, onClose, wide = false }: { children: ReactNode; onClose: () => void; wide?: boolean }) {
-  return <div className="modal-backdrop" role="presentation" onMouseDown={onClose}><div className={`modal ${wide ? "modal-wide" : ""}`} role="dialog" aria-modal="true" onMouseDown={(e) => e.stopPropagation()}><button className="modal-close" onClick={onClose} aria-label="Close"><Icon name="close" /></button>{children}</div></div>;
-}
-
 function Success({ icon, title, copy, children }: { icon: string; title: string; copy: string; children?: ReactNode }) {
   return <div className="success-state"><span className="success-icon"><Icon name={icon} size={30} /></span><h3>{title}</h3><p>{copy}</p>{children}</div>;
-}
-
-function Rating({ title, onDone }: { title: string; onDone: () => void }) {
-  const [rating, setRating] = useState(0); const [done, setDone] = useState(false);
-  if (done) return <Success icon="check" title="Review submitted" copy="Thanks for helping students trade with confidence."><Button onClick={onDone}>Done</Button></Success>;
-  return <div className="flow-body rating-form"><h3>{title}</h3><p>Your review will be linked to this completed transaction.</p><div className="stars" aria-label="Rating">{[1, 2, 3, 4, 5].map(n => <button className={rating >= n ? "active" : ""} key={n} onClick={() => setRating(n)} aria-label={`${n} stars`}>★</button>)}</div><label>Short review (optional)<textarea placeholder="What went well?" /></label><Button className="full" disabled={!rating} onClick={() => setDone(true)}>Submit review</Button></div>;
 }
 
 function PasswordInput({
@@ -1178,7 +1135,7 @@ const dashboardNav = [
   },
 ];
 
-function Dashboard({
+export function Dashboard({
   section,
   navigate,
   onSection,
@@ -1197,7 +1154,6 @@ function Dashboard({
   onLogout: () => void;
   isAdmin?: boolean;
 }) {
-  const [notice, setNotice] = useState("");
   const [menuOpen, setMenuOpen] = useState(false);
   const initials =
     accountName.trim().split(/\s+/).filter(Boolean).slice(0, 2)
@@ -1295,13 +1251,6 @@ function Dashboard({
           </Button>
         </div>
 
-        {notice && (
-          <div className="toast-inline">
-            <Icon name="check" />
-            {notice}
-          </div>
-        )}
-
         {section === "Overview" ? (
           <LiveOverview onSection={onSection} />
         ) : section === "Notifications" ? (
@@ -1317,105 +1266,11 @@ function Dashboard({
         ) : section === "Account Settings" ? (
           <AccountSettings accountName={accountName} accountEmail={accountEmail} />
         ) : (
-          <RequestSection
-            key={section}
-            name={section}
-            onAction={(message) => setNotice(message)}
-          />
+          <section className="panel"><h2>Section unavailable</h2><p>Choose a section from the menu to view your real activity.</p><Button onClick={() => onSection("Overview")}>Back to overview</Button></section>
         )}
       </section>
     </main>
   );
-}
-
-function Overview({ setSection }: { setSection: (v: string) => void }) {
-  const stats = [
-    ["Active listings", "3", "+1 this month"],
-    ["Pending requests", "2", "Needs attention"],
-    ["Upcoming returns", "1", "Due on Friday"],
-    ["Unread notifications", "3", "View updates"],
-  ];
-
-  const activity = [
-    ["New rental request", "Canon EOS camera · 10–12 Oct", "12 min ago"],
-    ["Listing approved", "Aluminium laptop stand", "Yesterday"],
-    ["Return reminder", "Tripod is due this Friday", "2 days ago"],
-  ];
-
-  return (
-    <>
-      <div className="stat-grid">
-        {stats.map(([title, value, note]) => (
-          <button
-            type="button"
-            key={title}
-            onClick={() => {
-              if (title === "Active listings") setSection("My Listings");
-              else if (title === "Pending requests") setSection("Requests Received");
-              else if (title === "Upcoming returns") setSection("Rental Bookings");
-              else if (title === "Unread notifications") setSection("Notifications");
-            }}
-          >
-            <span>{title}</span>
-            <strong>{value}</strong>
-            <small>{note}</small>
-          </button>
-        ))}
-      </div>
-
-      <div className="dashboard-columns">
-        <section className="panel">
-          <div className="panel-title">
-            <h2>Recent activity</h2>
-            <button
-              type="button"
-              onClick={() => setSection("Notifications")}
-            >
-              View all
-            </button>
-          </div>
-
-          {activity.map(([title, description, time]) => (
-            <div className="activity" key={title}>
-              <span><Icon name="bell" /></span>
-              <div>
-                <strong>{title}</strong>
-                <p>{description}</p>
-              </div>
-              <small>{time}</small>
-            </div>
-          ))}
-        </section>
-
-        <section className="panel">
-          <div className="panel-title">
-            <h2>Upcoming</h2>
-          </div>
-          <div className="upcoming">
-            <Badge tone="warning">Return due</Badge>
-            <span>Friday, 16 October</span>
-            <h3>Manfrotto travel tripod</h3>
-            <p>Return to Amaya near CINEC Campus</p>
-            <Button
-              variant="secondary"
-              onClick={() => setSection("Rental Bookings")}
-            >
-              View booking
-            </Button>
-          </div>
-        </section>
-      </div>
-    </>
-  );
-}
-
-function Notifications() {
-  return <section className="panel notification-list"><div className="panel-title"><h2>Recent updates</h2><button onClick={() => demoFeedback("All notifications marked as read.")}>Mark all as read</button></div>{[
-    ["Listing approved", "Your laptop stand is now visible in the marketplace.", "2 min ago", "success"],
-    ["Rental request accepted", "Kasun accepted your camera request. Contact details are now available.", "1 hour ago", "info"],
-    ["Return due tomorrow", "Remember to return the travel tripod by 6:00 PM.", "Yesterday", "warning"],
-    ["Report update", "Admin reviewed your report and marked it resolved.", "3 days ago", "neutral"],
-  ].map(([a, b, c, t]) => <div className="notification" key={a}><span className={`notice-dot ${t}`} /><div><strong>{a}</strong><p>{b}</p><small>{c} · Email notification also sent</small></div></div>)}</section>;
 }
 
 function AccountSettings({
@@ -1501,242 +1356,6 @@ function AccountSettings({
   );
 }
 
-function RequestSection({
-  name,
-  onAction,
-}: {
-  name: string;
-  onAction: (message: string) => void;
-}) {
-  const [filter, setFilter] = useState("All statuses");
-  const [detailsOpen, setDetailsOpen] = useState(false);
-
-  const emptySections: Record<
-    string,
-    { icon: string; title: string; message: string }
-  > = {
-    "Exchange Offers": {
-      icon: "grid",
-      title: "No exchange offers yet",
-      message: "Offers you make or receive for an item will appear here.",
-    },
-    "Donation Requests": {
-      icon: "heart",
-      title: "No donation requests yet",
-      message: "Requests for items you donate will appear here.",
-    },
-    Wishlist: {
-      icon: "heart",
-      title: "Your wishlist is empty",
-      message: "Save items you like to find them here later.",
-    },
-    Reviews: {
-      icon: "star",
-      title: "No reviews yet",
-      message: "Reviews will appear here after completed exchanges.",
-    },
-  };
-
-  const sections: Record<
-    string,
-    {
-      title: string;
-      image: string;
-      imageAlt: string;
-      status: string;
-      summary: string;
-      note: string;
-      details: string;
-    }
-  > = {
-    "Requests Sent": {
-      title: "Canon EOS 80D camera kit",
-      image: photos.camera,
-      imageAlt: "Canon camera",
-      status: "Pending",
-      summary: "Rental request · 10–12 October · Rs. 1,500",
-      note: "Waiting for the owner to respond",
-      details:
-        "Your request has been sent. Contact details stay hidden until the owner accepts it.",
-    },
-    "Requests Received": {
-      title: "Aluminium laptop stand",
-      image: photos.laptop,
-      imageAlt: "Laptop stand",
-      status: "Pending",
-      summary: "Purchase request · Kasun Perera · Rs. 3,200",
-      note: "A student is waiting for your response",
-      details:
-        "Review this student's request before accepting or declining it.",
-    },
-    "Rental Bookings": {
-      title: "50mm portrait lens",
-      image: photos.lens,
-      imageAlt: "Portrait lens",
-      status: "Active",
-      summary: "14–16 October · Return due 16 October · Rs. 1,500",
-      note: "Rental in progress",
-      details:
-        "Agree on the handover and return arrangements with the owner.",
-    },
-    Purchases: {
-      title: "Casio scientific calculator",
-      image: photos.calculator,
-      imageAlt: "Scientific calculator",
-      status: "Completed",
-      summary: "Purchased on 8 October · Rs. 4,500",
-      note: "Purchase complete",
-      details:
-        "The purchase is complete. You can review the seller after handover.",
-    },
-  };
-
-  const item = sections[name];
-  const [status, setStatus] = useState(item?.status ?? "");
-
-  if (emptySections[name]) {
-    const content = emptySections[name];
-
-    return (
-      <div className="empty-state panel">
-        <span>
-          <Icon name={content.icon} size={30} />
-        </span>
-        <h2>{content.title}</h2>
-        <p>{content.message}</p>
-      </div>
-    );
-  }
-
-  if (!item) return null;
-
-  const changeStatus = (newStatus: string) => {
-    setStatus(newStatus);
-    onAction(`Demo: ${name.toLowerCase()} marked ${newStatus.toLowerCase()}.`);
-  };
-
-  const visible = filter === "All statuses" || filter === status;
-  const badgeTone =
-    status === "Pending"
-      ? "warning"
-      : ["Active", "Accepted", "Completed"].includes(status)
-        ? "success"
-        : "neutral";
-
-  const steps = [
-    "Pending",
-    "Accepted",
-    "Active",
-    "Return Due",
-    "Completed",
-  ];
-
-  return (
-    <section className="panel">
-      <div className="panel-title">
-        <h2>{name}</h2>
-
-        <select
-          aria-label={`Filter ${name} by status`}
-          value={filter}
-          onChange={(event) => setFilter(event.target.value)}
-        >
-          {[
-            "All statuses",
-            "Pending",
-            "Accepted",
-            "Active",
-            "Completed",
-            "Cancelled",
-            "Declined",
-          ].map((option) => (
-            <option key={option}>{option}</option>
-          ))}
-        </select>
-      </div>
-
-      {visible ? (
-        <>
-          <div className="request-card">
-            <img src={item.image} alt={item.imageAlt} />
-
-            <div>
-              <Badge tone={badgeTone}>{status}</Badge>
-              <h3>{item.title}</h3>
-              <p>{item.summary}</p>
-              <small>{item.note}</small>
-            </div>
-
-            <div className="request-actions">
-              {name === "Requests Received" && status === "Pending" ? (
-                <>
-                  <Button onClick={() => changeStatus("Accepted")}>
-                    Accept
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    onClick={() => changeStatus("Declined")}
-                  >
-                    Decline
-                  </Button>
-                </>
-              ) : (
-                <Button
-                  variant="secondary"
-                  onClick={() => setDetailsOpen(!detailsOpen)}
-                >
-                  {detailsOpen
-                    ? "Hide details"
-                    : name === "Rental Bookings"
-                      ? "View booking"
-                      : name === "Purchases"
-                        ? "View purchase"
-                        : "View request"}
-                </Button>
-              )}
-
-              {name === "Requests Sent" && status === "Pending" && (
-                <Button
-                  variant="ghost"
-                  onClick={() => changeStatus("Cancelled")}
-                >
-                  Cancel request
-                </Button>
-              )}
-            </div>
-          </div>
-
-          {detailsOpen && (
-            <p className="request-extra">{item.details}</p>
-          )}
-
-          {(name === "Requests Sent" ||
-            name === "Rental Bookings") &&
-            status !== "Cancelled" && (
-              <div className="status-strip">
-                {steps.map((step, index) => (
-                  <span
-                    className={
-                      index <= steps.indexOf(status) ? "active" : ""
-                    }
-                    key={step}
-                  >
-                    <i>{index + 1}</i>
-                    {step}
-                  </span>
-                ))}
-              </div>
-            )}
-        </>
-      ) : (
-        <div className="request-filter-empty">
-          No {name.toLowerCase()} with the status “{filter}”.
-        </div>
-      )}
-    </section>
-  );
-}
-
 function Admin({ navigate, section, onSection }: { navigate: (p: Page, state?: Partial<RouteState>) => void; section: string; onSection: (section: string) => void }) {
   return <main className="portal admin"><aside className="portal-side"><Brand onClick={() => navigate("home")} /><Badge tone="neutral">Admin portal</Badge><nav>{["Listing Approval", "Listing Reports", "Transaction Issues"].map(name => <button key={name} className={section === name ? "active" : ""} onClick={() => onSection(name)}>{name}</button>)}</nav><Button variant="ghost" onClick={() => navigate("home")}>← Public marketplace</Button></aside><section className="portal-main"><h1>{section === "Dashboard" ? "Listing Approval" : section}</h1>{section === "Listing Reports" ? <LiveListingReports /> : section === "Transaction Issues" ? <LiveDisputes /> : <LiveAdminListings />}</section></main>;
 }
@@ -1767,23 +1386,23 @@ function AdminAccessDenied({ goHome }: { goHome: () => void }) {
   );
 }
 
-function InfoPage({ title, goBack, navigate }: { title: string; goBack: () => void; navigate: (p: Page, state?: Partial<RouteState>) => void }) {
+export function InfoPage({ title, goBack, navigate }: { title: string; goBack: () => void; navigate: (p: Page, state?: Partial<RouteState>) => void }) {
   const content: Record<string, [string, string[]]> = {
     "Safety on Vikka.lk": ["Meet safely, protect your information, and inspect every item before completing an exchange.", ["Meet in a busy campus location.", "Use identity-document custody only if explicitly agreed and permitted by law and the issuing institution. Never copy or upload IDs.", "Contact details appear only after a request is accepted."]],
     "Privacy": ["Your student registration number, phone number, recovery email, and sensitive details are never shown publicly.", ["We use general areas, not permanent addresses.", "Vikka.lk does not request live GPS locations.", "Identity-document images are not accepted."]],
     "Terms": ["Use Vikka.lk respectfully and only for genuine campus transactions.", ["Listings require admin approval.", "Users arrange payment and collection directly.", "Prohibited or misleading listings may be removed."]],
     "Prohibited items": ["Some items cannot be listed in the campus marketplace.", ["Weapons, illegal drugs, and stolen goods", "Student IDs, bank cards, and fake documents", "Prescription medicine, alcohol, tobacco, and counterfeit products"]],
-    "Help centre": ["Find help with listings, requests, returns, and account access.", ["Requests and contact privacy", "Listing approval and edits", "Returns, reports, and reviews"]],
-    "Contact": ["Need help with this prototype?", ["Use the in-app report path for transaction issues.", "Request and listing-review updates are available in-app. Marketplace email notifications are not enabled.", "No SMS or push notifications are used."]],
+    "Help centre": ["Find help with listings, requests, returns, and account access.", ["Post an item, then track its approval in Dashboard → My Listings.", "Send a request from a listing. Track it in Requests Sent or Requests Received. Contacts appear after acceptance.", "Confirm physical handover only after the exchange happens. For rentals, report return and let the owner confirm receipt.", "Save a listing from its detail page and find it in Dashboard → Wishlist.", "Use Report this listing on a listing, or report an issue from a handed-over/completed request. Reviews are available after completion.", "Use Forgot password on the login page for account recovery."]],
+    "Contact": ["Need help using Vikka?", ["Use the in-app report path for transaction issues.", "Request and listing-review updates are available in-app. Marketplace email notifications are not enabled.", "No SMS or push notifications are used."]],
     "Report this listing": ["Tell the moderation team what is wrong with this listing.", ["Misleading description", "Prohibited or unsafe item", "Duplicate, unavailable, or suspicious listing"]],
-    "Kasun’s student profile": ["A privacy-safe summary of this marketplace member.", ["★ 4.9 from 12 reviews", "8 completed campus exchanges", "Member since September 2025"]],
+    "About Vikka.lk": ["An academic-demo marketplace for renting, buying, exchanging and donating items.", ["Browse approved listings and send requests.", "Users arrange payment and collection directly.", "Campus verification is not currently available."]],
   };
-  const [intro, bullets] = content[title] ?? ["This Vikka.lk information page is connected and ready for production content.", ["Clear campus guidance", "Privacy-first behavior", "Support for the campus community"]];
+  const [intro, bullets] = content[title] ?? ["This information page is not available.", ["Use the marketplace navigation to find an available page."]];
   return <main className="info-page section"><button className="back-link" onClick={goBack}>← Back</button><Badge tone="verified">Vikka.lk guide</Badge><h1>{title}</h1><p className="info-lead">{intro}</p><section className="panel info-panel">{bullets.map((item) => <div key={item}><Icon name="check" /><span>{item}</span></div>)}</section>{title === "Report this listing" && <p>Open the actual listing and choose Report this listing to send a report to the admin team.</p>}<Button variant="secondary" onClick={() => navigate("home")}>Return home</Button></main>;
 }
 
 export function Footer({ navigate, openBrowse }: { navigate: (p: Page, state?: Partial<RouteState>) => void; openBrowse: (tab?: string) => void }) {
-  return <footer><div className="section footer-grid"><div><Brand onClick={() => navigate("home")} /><p>Rent. Sell. Exchange. Share.<br />A trusted marketplace for campus life.</p></div><div><strong>Marketplace</strong>{["Browse", "Rent", "Buy", "Exchange", "Donate"].map(x => <button onClick={() => openBrowse(x === "Browse" ? "All" : x)} key={x}>{x}</button>)}</div><div><strong>Support</strong>{["How it works", "Safety", "Help centre", "Contact"].map(x => <button onClick={() => x === "How it works" ? (navigate("home"), window.setTimeout(() => document.querySelector("#how")?.scrollIntoView(), 0)) : navigate("info", { infoTitle: x === "Safety" ? "Safety on Vikka.lk" : x })} key={x}>{x}</button>)}</div><div><strong>Legal</strong>{["Terms", "Privacy", "Rental Agreement", "Prohibited items"].map(x => x === "Rental Agreement" ? <a key={x} href="/rental-agreement.html" target="_blank" rel="noopener noreferrer">{x}</a> : <button onClick={() => navigate("info", { infoTitle: x })} key={x}>{x}</button>)}</div></div><div className="footer-bottom section"><span>© 2026 Vikka.lk · Interactive prototype</span></div></footer>;
+  return <footer><div className="section footer-grid"><div><Brand onClick={() => navigate("home")} /><p>Rent. Sell. Exchange. Share.<br />A trusted marketplace for campus life.</p></div><div><strong>Marketplace</strong>{["Browse", "Rent", "Buy", "Exchange", "Donate"].map(x => <button onClick={() => openBrowse(x === "Browse" ? "All" : x)} key={x}>{x}</button>)}</div><div><strong>Support</strong>{["How it works", "Safety", "Help centre", "Contact"].map(x => <button onClick={() => x === "How it works" ? (navigate("home"), window.setTimeout(() => document.querySelector("#how")?.scrollIntoView(), 0)) : navigate("info", { infoTitle: x === "Safety" ? "Safety on Vikka.lk" : x })} key={x}>{x}</button>)}</div><div><strong>Legal</strong>{["Terms", "Privacy", "Rental Agreement", "Prohibited items"].map(x => x === "Rental Agreement" ? <a key={x} href="/rental-agreement.html" target="_blank" rel="noopener noreferrer">{x}</a> : <button onClick={() => navigate("info", { infoTitle: x })} key={x}>{x}</button>)}</div></div><div className="footer-bottom section"><span>© 2026 Vikka.lk · Academic demo</span></div></footer>;
 }
 
 
@@ -1839,7 +1458,7 @@ function VikkaLoadingScreen({ progress, message }: { progress: number; message: 
 
 export default function App() {
   const initialRoute: RouteState = window.history.state?.vikka ? window.history.state : routeFromHash(window.location.hash);
-  const [route, setRoute] = useState<RouteState>(initialRoute); const [browseState, setBrowseState] = useState<BrowseState>(initialRoute.browse ?? defaultBrowse); const [flow, setFlow] = useState<"rental" | "sale" | null>(null); const [loggedIn, setLoggedIn] = useState(false); const [signIn, setSignIn] = useState(false); const [feedback, setFeedback] = useState("");
+  const [route, setRoute] = useState<RouteState>(initialRoute); const [browseState, setBrowseState] = useState<BrowseState>(initialRoute.browse ?? defaultBrowse); const [loggedIn, setLoggedIn] = useState(false); const [feedback, setFeedback] = useState("");
   const [accountEmail, setAccountEmail] = useState("");
   const [accountName, setAccountName] = useState("");
   const [isAdmin, setIsAdmin] = useState(false);
@@ -1958,7 +1577,7 @@ export default function App() {
   const [loadingProgress, setLoadingProgress] = useState(8);
   const [loadingMessage, setLoadingMessage] = useState("Warming up your campus marketplace...");
 
-  const page = route.page; const selected = listings.find(item => item.id === route.listingId) ?? listings[0];
+  const page = route.page;
   const navigate = useCallback((nextPage: Page, state: Partial<RouteState> = {}) => {
     const next: RouteState = { ...route, ...state, vikka: true, index: route.index + 1, page: nextPage, browse: state.browse ?? browseState };
     window.history.pushState(next, "", routeUrl(next));
@@ -2007,10 +1626,9 @@ export default function App() {
     }
   }, [authReady, loggedIn, page, route]);
   useEffect(() => {
-    const onPop = (event: PopStateEvent) => { const next: RouteState = event.state?.vikka ? event.state : routeFromHash(window.location.hash); setRoute(next); setBrowseState(next.browse ?? defaultBrowse); setFlow(null); setSignIn(false); };
-    const onFeedback = (event: Event) => { setFeedback((event as CustomEvent<string>).detail); window.setTimeout(() => setFeedback(""), 2600); };
-    window.addEventListener("popstate", onPop); window.addEventListener("vikka:feedback", onFeedback);
-    return () => { window.removeEventListener("popstate", onPop); window.removeEventListener("vikka:feedback", onFeedback); };
+    const onPop = (event: PopStateEvent) => { const next: RouteState = event.state?.vikka ? event.state : routeFromHash(window.location.hash); setRoute(next); setBrowseState(next.browse ?? defaultBrowse); };
+    window.addEventListener("popstate", onPop);
+    return () => { window.removeEventListener("popstate", onPop); };
   }, []);
   useEffect(() => {
     let cancelled = false;
@@ -2082,11 +1700,9 @@ export default function App() {
     };
   }, []);
 
-  const openBrowse = (tab = "All", category?: string) => { const next = { ...browseState, tab: tab === "Buy" ? "Buy" : tab, category: category ?? browseState.category, empty: false }; setBrowseState(next); navigate("browse", { browse: next }); };
-  const openItem = (item: typeof listings[number]) => navigate("detail", { listingId: item.id });
-  const protectedAction = () => loggedIn ? setFlow(selected.type === "Rent" ? "rental" : "sale") : setSignIn(true);
+  const openBrowse = (tab = "All", category = "All categories", query = "") => { const next = { ...browseState, tab, category, query, empty: false }; setBrowseState(next); navigate("browse", { browse: next }); };
   let pageContent: ReactNode;
-  if (page === "home") pageContent = <Home navigate={navigate} openBrowse={openBrowse} openItem={openItem} />;
+  if (page === "home") pageContent = <Home navigate={navigate} openBrowse={openBrowse} onPost={() => loggedIn ? navigate("post") : navigate("auth", { authMode: "login" })} />;
   else if (page === "browse") pageContent = <LiveBrowse key={`${browseState.tab}:${browseState.category}:${browseState.query}`} openItem={(id) => navigate("detail", { listingId: id })} initialType={browseState.tab} initialCategory={browseState.category} initialSearch={browseState.query} />;
   else if (page === "detail") pageContent = <LiveDetail id={String(route.listingId ?? "")} back={() => goBack("browse")} onLogin={() => navigate("auth", { authMode: "login" })} />;
   else if (page === "auth") pageContent = <AuthFlow mode={route.authMode ?? "register"} setMode={(authMode) => setRoute(current => ({ ...current, authMode }))} goBack={() => goBack("home")} onHome={() => navigate("home")} done={() => { setLoggedIn(true); navigate("dashboard", { dashboardSection: "Overview" }) }} />;
@@ -2116,6 +1732,5 @@ export default function App() {
     {pageContent}
     {!standalone && <Footer navigate={navigate} openBrowse={openBrowse} />}
     {feedback && <div className="global-toast" role="status"><Icon name="check" />{feedback}</div>}
-    {signIn && <Modal onClose={() => setSignIn(false)}><div className="signin-dialog"><span><Icon name="shield" size={30} /></span><h2>Sign in to continue</h2><p>Log in to your Vikka account to continue.</p><Button className="full" onClick={() => { setSignIn(false); navigate("auth", { authMode: "register" }) }}>Create account</Button><Button variant="secondary" className="full" onClick={() => { setSignIn(false); navigate("auth", { authMode: "login" }) }}>Log in</Button><small>Guests can browse listings, prices and general locations, but cannot send requests, save items or post listings.</small></div></Modal>}
   </div>;
 }
