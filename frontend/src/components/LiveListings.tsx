@@ -1,3 +1,4 @@
+import { WishlistButton } from "./Wishlist";
 import { DEFAULT_RENTAL_GUARANTEES, rentalGuarantees } from "../lib/guarantees";
 import { ListingCommunity } from "./CommunityFeatures";
 import { RequestEntry } from "./LiveRequests";
@@ -112,7 +113,7 @@ export function LiveDetail({ id, back, onLogin = back }: { id: string; back: () 
   const [loading, setLoading] = useState(true);
   const [version, setVersion] = useState(0);
   useEffect(() => { let active = true; setLoading(true); void marketplace.fetchListingById(id).then(r => { if (!active) return; setItem(r.data?.listing ?? null); setError(r.error?.message ?? r.data?.photoError?.message ?? ""); setLoading(false); }); return () => { active = false; }; }, [id, version]);
-  return <main className="section"><button className="back-link" onClick={back}>← Back to listings</button>{loading ? <LoadingBlock /> : <>{error && <ErrorBlock message={error} onRetry={() => setVersion(v => v + 1)} />}{item && <div className="panel"><h1>{item.title}</h1><div className="review-images">{item.photos.map(p => <img key={p.id} src={p.url} alt={item.title} />)}</div><h2>{formatPrice(item)}</h2><p>{item.typeLabel} · {item.categoryName} · {item.condition} · {item.location}</p><p style={{ whiteSpace: "pre-wrap" }}>{item.description}</p>{item.guaranteeOptions.map(g => <p key={g}>{g}</p>)}<RequestEntry listing={item} onLogin={onLogin} /><ListingCommunity id={item.id} title={item.title} onLogin={onLogin} /></div>}</>}</main>;
+  return <main className="section"><button className="back-link" onClick={back}>← Back to listings</button>{loading ? <LoadingBlock /> : <>{error && <ErrorBlock message={error} onRetry={() => setVersion(v => v + 1)} />}{item && <div className="panel"><h1>{item.title}</h1><div className="review-images">{item.photos.map(p => <img key={p.id} src={p.url} alt={item.title} />)}</div><h2>{formatPrice(item)}</h2><p>{item.typeLabel} · {item.categoryName} · {item.condition} · {item.location}</p><p style={{ whiteSpace: "pre-wrap" }}>{item.description}</p>{item.guaranteeOptions.map(g => <p key={g}>{g}</p>)}<WishlistButton listingId={item.id} onLogin={onLogin} /><RequestEntry listing={item} onLogin={onLogin} /><ListingCommunity id={item.id} title={item.title} onLogin={onLogin} /></div>}</>}</main>;
 }
 
 export function LiveAdminListings() {

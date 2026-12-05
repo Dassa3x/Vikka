@@ -1,3 +1,4 @@
+import { WishlistPage } from "./components/Wishlist";
 import { LiveNotifications, LiveReviews, LiveListingReports, LiveDisputes, UnreadBadge } from "./components/CommunityFeatures";
 import { LiveRequests, LiveOverview } from "./components/LiveRequests";
 import { LiveListingForm, LiveOwnListings, LiveBrowse, LiveDetail, LiveAdminListings } from "./components/LiveListings";
@@ -1307,6 +1308,8 @@ function Dashboard({
           <LiveNotifications onRequests={() => onSection("All Requests")} onListings={() => onSection("My Listings")} />
         ) : section === "Reviews" ? (
           <LiveReviews />
+        ) : section === "Wishlist" ? (
+          <WishlistPage openItem={id => navigate("detail", { listingId: id })} browse={() => navigate("browse")} onLogin={() => navigate("auth", { authMode: "login" })} />
         ) : section === "My Listings" ? (
           <LiveOwnListings />
         ) : ["All Requests", "Requests Sent", "Requests Received", "Rental Bookings", "Purchases", "Exchange Offers", "Donation Requests"].includes(section) ? (

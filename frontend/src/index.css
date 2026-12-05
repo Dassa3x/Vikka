@@ -1732,3 +1732,10 @@ section.handoff {
 .agreement-link { display: inline-block; margin: 0 0 8px 32px; color: var(--primary); text-decoration: underline; font-size: .8rem; }
 .footer-grid a { color: var(--muted); text-decoration: none; }
 .footer-grid a:hover { color: var(--primary); }
+
+/* Private wishlist: flexible cards/actions on narrow screens. */
+.wishlist-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 16px; }
+.wishlist-item { min-width: 0; padding: 18px; border: 1px solid var(--line); border-radius: 12px; overflow-wrap: anywhere; }
+.wishlist-item h3 { margin-top: 0; }
+.wishlist-control { margin-block: 16px; }
+.wishlist-control .btn { white-space: normal; max-width: 100%; }
