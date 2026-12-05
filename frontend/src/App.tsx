@@ -1270,7 +1270,11 @@ export function Dashboard({
         {section === "Overview" ? (
           <LiveOverview onSection={onSection} />
         ) : section === "Notifications" ? (
-          <LiveNotifications onRequests={() => onSection("All Requests")} onListings={() => onSection("My Listings")} />
+          <LiveNotifications
+            onRequests={() => onSection("All Requests")}
+            onListings={() => onSection("My Listings")}
+            onReviewListing={isAdmin ? () => navigate("admin", { adminSection: "Listing Approval" }) : undefined}
+          />
         ) : section === "Reviews" ? (
           <LiveReviews />
         ) : section === "Wishlist" ? (
@@ -1378,7 +1382,31 @@ function AccountSettings({
 }
 
 export function Admin({ navigate, section, onSection }: { navigate: (p: Page, state?: Partial<RouteState>) => void; section: string; onSection: (section: string) => void }) {
-  return <main className="portal admin"><aside className="portal-side"><Brand onClick={() => navigate("home")} /><Badge tone="neutral">Admin portal</Badge><nav>{["Listing Approval", "Listing Reports", "Transaction Issues"].map(name => <button key={name} className={section === name ? "active" : ""} onClick={() => onSection(name)}>{name}</button>)}</nav><Button variant="ghost" onClick={() => navigate("home")}>← Public marketplace</Button></aside><section className="portal-main"><h1>{section === "Dashboard" ? "Listing Approval" : section}</h1>{section === "Listing Reports" ? <LiveListingReports /> : section === "Transaction Issues" ? <LiveDisputes /> : <LiveAdminListings />}</section></main>;
+  const sections = ["Listing Approval", "Listing Reports", "Transaction Issues", "Notifications"];
+  return <main className="portal admin">
+    <aside className="portal-side">
+      <Brand onClick={() => navigate("home")} />
+      <Badge tone="neutral">Admin portal</Badge>
+      <nav aria-label="Admin navigation">
+        {sections.map(name => <button type="button" key={name} className={section === name || (section === "Dashboard" && name === "Listing Approval") ? "active" : ""} aria-current={section === name ? "page" : undefined} onClick={() => onSection(name)}>
+          <span>{name}</span>{name === "Notifications" && <UnreadBadge />}
+        </button>)}
+      </nav>
+      <Button variant="ghost" onClick={() => navigate("home")}>← Public marketplace</Button>
+    </aside>
+    <section className="portal-main">
+      <h1>{section === "Dashboard" ? "Listing Approval" : section}</h1>
+      {section === "Notifications"
+        ? <LiveNotifications
+          onRequests={() => navigate("dashboard", { dashboardSection: "Requests Received" })}
+          onListings={() => navigate("dashboard", { dashboardSection: "My Listings" })}
+          onReviewListing={() => onSection("Listing Approval")}
+        />
+        : section === "Listing Reports" ? <LiveListingReports />
+          : section === "Transaction Issues" ? <LiveDisputes />
+            : <LiveAdminListings />}
+    </section>
+  </main>;
 }
 
 function AdminAccessDenied({ goHome }: { goHome: () => void }) {

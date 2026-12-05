@@ -2,7 +2,7 @@ import { safeServiceCall } from "../lib/safe-service-call";
 /**
  * In-app notifications.
  *
- * The list is read from the database, where the request trigger wrote it.
+ * The list is read from the database, where request and listing triggers write it.
  * Marking as read is a database write; nothing is shown as read unless the
  * server confirmed it.
  */
@@ -26,11 +26,13 @@ export function NotificationsPanel({
   onChanged,
   onOpenRequests,
   onOpenListings,
+  onReviewListing,
 }: {
   service: NotificationsService;
   onChanged?: () => void;
   onOpenRequests?: () => void;
   onOpenListings?: () => void;
+  onReviewListing?: () => void;
 }) {
   const [items, setItems] = useState<AppNotification[]>([]);
   const [unreadOnly, setUnreadOnly] = useState(false);
@@ -118,7 +120,7 @@ export function NotificationsPanel({
       </div>
 
       <p className="helper">
-        Notifications are written when a request changes or an admin reviews a listing. Overdue rentals are shown on the request itself, not here.
+        Notifications are written when a request changes, an admin reviews a listing, or a listing enters the review queue. Overdue rentals are shown on the request itself, not here.
       </p>
 
       {actionError && (
@@ -153,7 +155,9 @@ export function NotificationsPanel({
                   Mark as read
                 </button>
               )}
-              {onOpenListings && notification.listingId && !notification.requestId && <button type="button" className="btn btn-secondary" onClick={onOpenListings}>Open My Listings</button>}
+              {notification.kind === "listing_submitted"
+                ? onReviewListing && <button type="button" className="btn btn-secondary" onClick={onReviewListing}>Open approval queue</button>
+                : onOpenListings && notification.listingId && !notification.requestId && <button type="button" className="btn btn-secondary" onClick={onOpenListings}>Open My Listings</button>}
               {onOpenRequests && notification.requestId && (
                 <button type="button" className="btn btn-secondary" onClick={onOpenRequests}>
                   Open requests

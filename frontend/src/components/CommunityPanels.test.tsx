@@ -6,13 +6,22 @@ import type { NotificationsService } from "../services/notifications";
 import type { RatingsService } from "../services/ratings";
 
 describe("Community panels", () => {
-  it("opens My Listings for a listing-review notification, not requests", async () => {
+  it("opens My Listings for a listing-decision notification, not requests", async () => {
     const onListings = vi.fn();
     const service = { fetchNotifications: vi.fn().mockResolvedValue({ data: [{ id: "n1", title: "Listing approved", body: "Camera published", kind: "listing_approved", listingId: "l1", requestId: null, readAt: null, createdAt: new Date().toISOString() }], error: null }), markRead: vi.fn(), markAllRead: vi.fn() };
     render(<NotificationsPanel service={service as unknown as NotificationsService} onOpenListings={onListings} onOpenRequests={vi.fn()} />);
     fireEvent.click(await screen.findByRole("button", { name: "Open My Listings" }));
     expect(onListings).toHaveBeenCalled();
     expect(screen.queryByRole("button", { name: "Open requests" })).not.toBeInTheDocument();
+  });
+  it("opens the admin approval queue for a newly submitted listing notification", async () => {
+    const onReviewListing = vi.fn();
+    const onOpenListings = vi.fn();
+    const service = { fetchNotifications: vi.fn().mockResolvedValue({ data: [{ id: "n2", title: "New listing awaiting review", body: "Laptop bag is waiting for admin review.", kind: "listing_submitted", listingId: "l2", requestId: null, readAt: null, createdAt: new Date().toISOString() }], error: null }), markRead: vi.fn(), markAllRead: vi.fn() };
+    render(<NotificationsPanel service={service as unknown as NotificationsService} onReviewListing={onReviewListing} onOpenListings={onOpenListings} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Open approval queue" }));
+    expect(onReviewListing).toHaveBeenCalledOnce();
+    expect(onOpenListings).not.toHaveBeenCalled();
   });
   it("shows failed notification writes without calling onChanged", async () => {
     const onChanged = vi.fn();
