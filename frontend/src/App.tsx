@@ -178,14 +178,14 @@ export function Header({ navigate, openBrowse, loggedIn, accountName, isAdmin }:
         <button onClick={() => { navigate("home"); setOpen(false); window.setTimeout(() => document.querySelector("#how")?.scrollIntoView(), 0); }}>How It Works</button>
       </nav>
       <div className="nav-actions">
-        <Button variant="ghost" className="icon-btn" onClick={() => openBrowse()}><Icon name="search" /><span className="sr-only">Search</span></Button>
+        <Button variant="ghost" className="icon-btn header-search" onClick={() => openBrowse()}><Icon name="search" /><span className="sr-only">Search</span></Button>
         {loggedIn ? <details className="account-navigation" onKeyDown={(event) => { if (event.key === "Escape") { event.currentTarget.open = false; event.currentTarget.querySelector("summary")?.focus(); } }}>
-          <summary><Icon name="user" /> {accountName || "Account"} <span aria-hidden="true">⌄</span></summary>
+          <summary><Icon name="user" /> <span className="account-name">{accountName || "Account"}</span> <span aria-hidden="true">⌄</span></summary>
           <div className="account-navigation-links">
             <button onClick={(event) => { event.currentTarget.closest("details")?.removeAttribute("open"); navigate("dashboard", { dashboardSection: "Overview" }); }}>My account</button>
             {isAdmin && <button onClick={(event) => { event.currentTarget.closest("details")?.removeAttribute("open"); navigate("admin", { adminSection: "Dashboard" }); }}>Admin dashboard</button>}
           </div>
-        </details> : <Button variant="ghost" onClick={() => navigate("auth", { authMode: "login" })}>Log in</Button>}
+        </details> : <Button variant="ghost" className="header-login" onClick={() => navigate("auth", { authMode: "login" })}>Log in</Button>}
         <Button onClick={() => loggedIn ? navigate("post") : navigate("auth", { authMode: "register" })}><Icon name="plus" /> Post an item</Button>
         <button className="menu-toggle" onClick={() => setOpen(!open)} aria-expanded={open}><Icon name={open ? "close" : "menu"} /><span className="sr-only">Menu</span></button>
       </div>
@@ -1356,7 +1356,7 @@ function AccountSettings({
   );
 }
 
-function Admin({ navigate, section, onSection }: { navigate: (p: Page, state?: Partial<RouteState>) => void; section: string; onSection: (section: string) => void }) {
+export function Admin({ navigate, section, onSection }: { navigate: (p: Page, state?: Partial<RouteState>) => void; section: string; onSection: (section: string) => void }) {
   return <main className="portal admin"><aside className="portal-side"><Brand onClick={() => navigate("home")} /><Badge tone="neutral">Admin portal</Badge><nav>{["Listing Approval", "Listing Reports", "Transaction Issues"].map(name => <button key={name} className={section === name ? "active" : ""} onClick={() => onSection(name)}>{name}</button>)}</nav><Button variant="ghost" onClick={() => navigate("home")}>← Public marketplace</Button></aside><section className="portal-main"><h1>{section === "Dashboard" ? "Listing Approval" : section}</h1>{section === "Listing Reports" ? <LiveListingReports /> : section === "Transaction Issues" ? <LiveDisputes /> : <LiveAdminListings />}</section></main>;
 }
 

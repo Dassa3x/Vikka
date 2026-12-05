@@ -1,3 +1,4 @@
+import { useDialogInteraction } from "../lib/use-dialog-interaction";
 import { rentalGuarantees } from "../lib/guarantees";
 import { RentalAgreementPanel } from "./RentalAgreementPanel";
 import { RENTAL_AGREEMENT_VERSION, RENTAL_AGREEMENT_CLAUSES } from "../lib/rental-agreement";
@@ -54,6 +55,7 @@ export function RequestDialog({
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
   const [busy, setBusy] = useState(false);
+  const dialogRef = useDialogInteraction(onClose, busy);
   const [error, setError] = useState("");
   const [result, setResult] = useState<RequestActionResult | null>(null);
   const [booked, setBooked] = useState<BookedRange[]>([]);
@@ -161,7 +163,7 @@ export function RequestDialog({
 
   return (
     <div className="modal-backdrop" role="presentation" onMouseDown={() => { if (!busy) onClose(); }}>
-      <div className="modal" role="dialog" aria-modal="true" aria-label="Send a request" onMouseDown={(event) => event.stopPropagation()}>
+      <div ref={dialogRef} tabIndex={-1} className="modal request-dialog" role="dialog" aria-modal="true" aria-label="Send a request" onMouseDown={(event) => event.stopPropagation()}>
         <button type="button" className="modal-close" disabled={busy} onClick={onClose} aria-label="Close">
           ×
         </button>

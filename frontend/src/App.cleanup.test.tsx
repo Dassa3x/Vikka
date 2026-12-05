@@ -49,3 +49,11 @@ it("footer keeps actionable guides and a separate agreement link", () => {
   expect(screen.getByRole("link", { name: "Rental Agreement" })).toHaveAttribute("href", "/rental-agreement.html");
   expect(screen.getByText(/Academic demo/)).toBeInTheDocument();
 });
+it("keeps an explicitly styled guest login action available for narrow navigation", () => {
+  const navigate = vi.fn();
+  render(<Header navigate={navigate} openBrowse={vi.fn()} loggedIn={false} accountName="" isAdmin={false} />);
+  const login = screen.getByRole("button", { name: "Log in" });
+  expect(login).toHaveClass("header-login");
+  fireEvent.click(login);
+  expect(navigate).toHaveBeenCalledWith("auth", { authMode: "login" });
+});
