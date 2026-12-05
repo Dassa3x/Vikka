@@ -15,6 +15,7 @@ export default defineConfig(({ mode }) => {
     CF_PAGES: process.env.CF_PAGES,
     CF_PAGES_BRANCH: process.env.CF_PAGES_BRANCH,
     VITE_PROFILE_DETAILS_ENABLED: process.env.VITE_PROFILE_DETAILS_ENABLED,
+    VITE_SUPABASE_URL: process.env.VITE_SUPABASE_URL,
   })
 
   return {
