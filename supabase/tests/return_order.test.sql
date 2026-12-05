@@ -92,7 +92,7 @@ select set_config('request.jwt.claims', '{"sub":"d0000000-0000-4000-8000-0000000
 set local role authenticated;
 
 select is(
-  (select public.submit_request(
+  (select test_support.submit_request(
      'e6000000-0000-4000-8000-000000000001',
      (now() at time zone 'Asia/Colombo')::date + 5,
      (now() at time zone 'Asia/Colombo')::date + 7
@@ -106,7 +106,7 @@ select set_config('request.jwt.claims', '{"sub":"d0000000-0000-4000-8000-0000000
 set local role authenticated;
 
 select is(
-  (select public.respond_to_request(
+  (select test_support.respond_to_request(
      (select id from public.requests
        where listing_id = 'e6000000-0000-4000-8000-000000000001'
          and requester_id = 'd0000000-0000-4000-8000-00000000000b'),
@@ -283,7 +283,7 @@ select set_config('request.jwt.claims', '{"sub":"d0000000-0000-4000-8000-0000000
 set local role authenticated;
 
 select lives_ok(
-  $sql$select public.submit_request('e6000000-0000-4000-8000-000000000004')$sql$,
+  $sql$select test_support.submit_request('e6000000-0000-4000-8000-000000000004')$sql$,
   'User B requests L4 (a sale)'
 );
 
@@ -292,7 +292,7 @@ select set_config('request.jwt.claims', '{"sub":"d0000000-0000-4000-8000-0000000
 set local role authenticated;
 
 select lives_ok(
-  $sql$select public.respond_to_request(
+  $sql$select test_support.respond_to_request(
          (select id from public.requests
            where listing_id = 'e6000000-0000-4000-8000-000000000004'
              and requester_id = 'd0000000-0000-4000-8000-00000000000b'),

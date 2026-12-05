@@ -87,7 +87,7 @@ select set_config('request.jwt.claims', '{"sub":"af000000-0000-4000-8000-0000000
 set local role authenticated;
 
 select lives_ok(
-  $sql$select public.submit_request('bf000000-0000-4000-8000-000000000001')$sql$,
+  $sql$select test_support.submit_request('bf000000-0000-4000-8000-000000000001')$sql$,
   'User B requests the camera'
 );
 
@@ -105,7 +105,7 @@ select set_config('request.jwt.claims', '{"sub":"af000000-0000-4000-8000-0000000
 set local role authenticated;
 
 select is(
-  (select public.respond_to_request(current_setting('vikka.req_camera')::uuid, 'accepted', null) ->> 'status'),
+  (select test_support.respond_to_request(current_setting('vikka.req_camera')::uuid, 'accepted', null) ->> 'status'),
   'accepted',
   'The owner accepts the camera request'
 );
@@ -144,7 +144,7 @@ select set_config('request.jwt.claims', '{"sub":"af000000-0000-4000-8000-0000000
 set local role authenticated;
 
 select throws_ok(
-  $sql$select public.submit_request('bf000000-0000-4000-8000-000000000001')$sql$,
+  $sql$select test_support.submit_request('bf000000-0000-4000-8000-000000000001')$sql$,
   '22023',
   'transferred through a completed request',
   'A second buyer cannot request a transferred item'
@@ -264,7 +264,7 @@ select set_config('request.jwt.claims', '{"sub":"af000000-0000-4000-8000-0000000
 set local role authenticated;
 
 select lives_ok(
-  $sql$select public.submit_request(
+  $sql$select test_support.submit_request(
          'bf000000-0000-4000-8000-000000000002',
          (now() at time zone 'Asia/Colombo')::date + 10,
          (now() at time zone 'Asia/Colombo')::date + 12
@@ -286,7 +286,7 @@ select set_config('request.jwt.claims', '{"sub":"af000000-0000-4000-8000-0000000
 set local role authenticated;
 
 select is(
-  (select public.respond_to_request(current_setting('vikka.req_projector')::uuid, 'accepted', null) ->> 'status'),
+  (select test_support.respond_to_request(current_setting('vikka.req_projector')::uuid, 'accepted', null) ->> 'status'),
   'accepted',
   'The owner accepts the rental'
 );
@@ -354,7 +354,7 @@ select set_config('request.jwt.claims', '{"sub":"af000000-0000-4000-8000-0000000
 set local role authenticated;
 
 select is(
-  (select public.submit_request(
+  (select test_support.submit_request(
             'bf000000-0000-4000-8000-000000000002',
             (now() at time zone 'Asia/Colombo')::date + 20,
             (now() at time zone 'Asia/Colombo')::date + 21
@@ -369,7 +369,7 @@ select set_config('request.jwt.claims', '{"sub":"af000000-0000-4000-8000-0000000
 set local role authenticated;
 
 select lives_ok(
-  $sql$select public.submit_request('bf000000-0000-4000-8000-000000000003')$sql$,
+  $sql$select test_support.submit_request('bf000000-0000-4000-8000-000000000003')$sql$,
   'User B offers an exchange for the hub'
 );
 
@@ -378,7 +378,7 @@ select set_config('request.jwt.claims', '{"sub":"af000000-0000-4000-8000-0000000
 set local role authenticated;
 
 select is(
-  (select public.respond_to_request(
+  (select test_support.respond_to_request(
             (select id from public.requests
               where listing_id = 'bf000000-0000-4000-8000-000000000003'
                 and requester_id = 'af000000-0000-4000-8000-00000000000b'),
@@ -433,7 +433,7 @@ select set_config('request.jwt.claims', '{"sub":"af000000-0000-4000-8000-0000000
 set local role authenticated;
 
 select throws_ok(
-  $sql$select public.submit_request('bf000000-0000-4000-8000-000000000003')$sql$,
+  $sql$select test_support.submit_request('bf000000-0000-4000-8000-000000000003')$sql$,
   '22023',
   'transferred through a completed request',
   'A transferred exchange item cannot be requested again'
@@ -445,7 +445,7 @@ select set_config('request.jwt.claims', '{"sub":"af000000-0000-4000-8000-0000000
 set local role authenticated;
 
 select lives_ok(
-  $sql$select public.submit_request('bf000000-0000-4000-8000-000000000004')$sql$,
+  $sql$select test_support.submit_request('bf000000-0000-4000-8000-000000000004')$sql$,
   'User B requests the donation of the notebook'
 );
 
@@ -454,7 +454,7 @@ select set_config('request.jwt.claims', '{"sub":"af000000-0000-4000-8000-0000000
 set local role authenticated;
 
 select is(
-  (select public.respond_to_request(
+  (select test_support.respond_to_request(
             (select id from public.requests
               where listing_id = 'bf000000-0000-4000-8000-000000000004'
                 and requester_id = 'af000000-0000-4000-8000-00000000000b'),
@@ -506,7 +506,7 @@ select set_config('request.jwt.claims', '{"sub":"af000000-0000-4000-8000-0000000
 set local role authenticated;
 
 select lives_ok(
-  $sql$select public.submit_request('bf000000-0000-4000-8000-000000000006')$sql$,
+  $sql$select test_support.submit_request('bf000000-0000-4000-8000-000000000006')$sql$,
   'User B requests the calculator'
 );
 
@@ -515,7 +515,7 @@ select set_config('request.jwt.claims', '{"sub":"af000000-0000-4000-8000-0000000
 set local role authenticated;
 
 select is(
-  (select public.respond_to_request(
+  (select test_support.respond_to_request(
             (select id from public.requests
               where listing_id = 'bf000000-0000-4000-8000-000000000006'
                 and requester_id = 'af000000-0000-4000-8000-00000000000b'),
@@ -553,7 +553,7 @@ select set_config('request.jwt.claims', '{"sub":"af000000-0000-4000-8000-0000000
 set local role authenticated;
 
 select is(
-  (select public.submit_request('bf000000-0000-4000-8000-000000000006') ->> 'status'),
+  (select test_support.submit_request('bf000000-0000-4000-8000-000000000006') ->> 'status'),
   'pending',
   'The calculator is still available after the cancellation'
 );
@@ -564,7 +564,7 @@ select set_config('request.jwt.claims', '{"sub":"af000000-0000-4000-8000-0000000
 set local role authenticated;
 
 select is(
-  (select public.submit_request('bf000000-0000-4000-8000-000000000005') ->> 'status'),
+  (select test_support.submit_request('bf000000-0000-4000-8000-000000000005') ->> 'status'),
   'pending',
   'User B sends a pending request for the tripod'
 );
@@ -583,7 +583,7 @@ select set_config('request.jwt.claims', '{"sub":"af000000-0000-4000-8000-0000000
 set local role authenticated;
 
 select is(
-  (select public.submit_request('bf000000-0000-4000-8000-000000000005') ->> 'status'),
+  (select test_support.submit_request('bf000000-0000-4000-8000-000000000005') ->> 'status'),
   'pending',
   'User C sends another pending request for the same tripod'
 );
@@ -602,7 +602,7 @@ select set_config('request.jwt.claims', '{"sub":"af000000-0000-4000-8000-0000000
 set local role authenticated;
 
 select is(
-  (select public.respond_to_request(current_setting('vikka.req_tripod_c')::uuid, 'accepted', null) ->> 'status'),
+  (select test_support.respond_to_request(current_setting('vikka.req_tripod_c')::uuid, 'accepted', null) ->> 'status'),
   'accepted',
   'The owner accepts User C request while User B waits'
 );
@@ -635,7 +635,7 @@ select is(
 
 -- The pending request of User B can no longer be accepted.
 select throws_ok(
-  $sql$select public.respond_to_request(current_setting('vikka.req_tripod_b')::uuid, 'accepted', null)$sql$,
+  $sql$select test_support.respond_to_request(current_setting('vikka.req_tripod_b')::uuid, 'accepted', null)$sql$,
   '22023',
   'transferred through a completed request',
   'The pending request cannot be accepted on a transferred listing'

@@ -22,7 +22,7 @@ Scope: real listing → request (rent/sell/exchange/donate) → owner accept/dec
 
 ## Privacy correction
 
-Audit found the hosted `request_contact_details` function exposed participant email/phone even while pending, contradicting the app's acceptance-only promise. Applied the staging-only migration named `request_contact_after_acceptance`; source is `supabase/migrations/20261205001000_request_contact_after_acceptance.sql`.
+Audit found the hosted `request_contact_details` function exposed participant email/phone even while pending, contradicting the app's acceptance-only promise. Applied the staging-only migration named `request_contact_after_acceptance`; source is `supabase/migrations/20261205004404_request_contact_after_acceptance.sql`.
 
 It requires a participant identity AND accepted/handed-over/completed status before returning contacts, with fixed empty search_path and authenticated-only execute permission. No existing rows were modified. Production was not changed.
 

@@ -227,13 +227,13 @@ select set_config('request.jwt.claims', '{"sub":"aa000000-0000-4000-8000-0000000
 set local role authenticated;
 
 select throws_ok(
-  $sql$select public.submit_request('ba000000-0000-4000-8000-000000000009', null, null, 'Still available?')$sql$,
+  $sql$select test_support.submit_request('ba000000-0000-4000-8000-000000000009', null, null, 'Still available?')$sql$,
   '42501',
   'A deactivated listing cannot receive requests'
 );
 
 select lives_ok(
-  $sql$select public.submit_request('ba000000-0000-4000-8000-000000000005', null, null, 'Is it available?')$sql$,
+  $sql$select test_support.submit_request('ba000000-0000-4000-8000-000000000005', null, null, 'Is it available?')$sql$,
   'User B sends a request for a published listing'
 );
 
@@ -298,13 +298,14 @@ select throws_ok(
 
 -- ===== Seller C: an ineligible account cannot edit =====
 reset role;
+update auth.users set email_confirmed_at=null where id='aa000000-0000-4000-8000-00000000000d';
 select set_config('request.jwt.claims', '{"sub":"aa000000-0000-4000-8000-00000000000d","role":"authenticated"}', true);
 set local role authenticated;
 
 select throws_ok(
   $sql$update public.listings set title = 'Edited without registration number' where id = 'ba000000-0000-4000-8000-00000000000b'$sql$,
   '42501',
-  'An account without a registration number cannot edit its listing'
+  'An account without email confirmation cannot edit its listing'
 );
 
 reset role;

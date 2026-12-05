@@ -16,7 +16,7 @@ const filter = process.argv[2]?.toLowerCase() ?? "";
 const fixtures = await readFile(path.join(import.meta.dirname, "fixtures.sql"), "utf8");
 
 const { db, migrations } = await createDatabase({
-  afterMigrations: [await pgtapShimSql(), fixtures],
+  afterMigrations: [await pgtapShimSql(), fixtures, await readFile(path.join(repoRoot, "supabase/tests/request-test-helpers.sql"), "utf8")],
 });
 
 console.log(`# applied ${migrations.length} migrations`);

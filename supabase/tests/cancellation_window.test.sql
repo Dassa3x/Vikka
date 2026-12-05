@@ -68,7 +68,7 @@ select set_config('request.jwt.claims', '{"sub":"ca000000-0000-4000-8000-0000000
 set local role authenticated;
 
 select lives_ok(
-  $sql$select public.submit_request('cf000000-0000-4000-8000-000000000001')$sql$,
+  $sql$select test_support.submit_request('cf000000-0000-4000-8000-000000000001')$sql$,
   'User B sends a pending request for L1'
 );
 
@@ -109,7 +109,7 @@ select set_config('request.jwt.claims', '{"sub":"ca000000-0000-4000-8000-0000000
 set local role authenticated;
 
 select lives_ok(
-  $sql$select public.submit_request('cf000000-0000-4000-8000-000000000002')$sql$,
+  $sql$select test_support.submit_request('cf000000-0000-4000-8000-000000000002')$sql$,
   'User B sends a request for L2'
 );
 
@@ -118,7 +118,7 @@ select set_config('request.jwt.claims', '{"sub":"ca000000-0000-4000-8000-0000000
 set local role authenticated;
 
 select is(
-  (select public.respond_to_request(
+  (select test_support.respond_to_request(
      (select id from public.requests
        where listing_id = 'cf000000-0000-4000-8000-000000000002'
          and requester_id = 'ca000000-0000-4000-8000-00000000000b'),
@@ -157,7 +157,7 @@ select set_config('request.jwt.claims', '{"sub":"ca000000-0000-4000-8000-0000000
 set local role authenticated;
 
 select lives_ok(
-  $sql$select public.submit_request('cf000000-0000-4000-8000-000000000003')$sql$,
+  $sql$select test_support.submit_request('cf000000-0000-4000-8000-000000000003')$sql$,
   'User B sends a request for L3'
 );
 
@@ -166,7 +166,7 @@ select set_config('request.jwt.claims', '{"sub":"ca000000-0000-4000-8000-0000000
 set local role authenticated;
 
 select lives_ok(
-  $sql$select public.respond_to_request(
+  $sql$select test_support.respond_to_request(
          (select id from public.requests
            where listing_id = 'cf000000-0000-4000-8000-000000000003'
              and requester_id = 'ca000000-0000-4000-8000-00000000000b'),
@@ -203,7 +203,7 @@ select set_config('request.jwt.claims', '{"sub":"ca000000-0000-4000-8000-0000000
 set local role authenticated;
 
 select lives_ok(
-  $sql$select public.submit_request('cf000000-0000-4000-8000-000000000004')$sql$,
+  $sql$select test_support.submit_request('cf000000-0000-4000-8000-000000000004')$sql$,
   'User B sends a request for L4'
 );
 
@@ -212,7 +212,7 @@ select set_config('request.jwt.claims', '{"sub":"ca000000-0000-4000-8000-0000000
 set local role authenticated;
 
 select lives_ok(
-  $sql$select public.respond_to_request(
+  $sql$select test_support.respond_to_request(
          (select id from public.requests
            where listing_id = 'cf000000-0000-4000-8000-000000000004'
              and requester_id = 'ca000000-0000-4000-8000-00000000000b'),
@@ -272,7 +272,7 @@ select set_config('request.jwt.claims', '{"sub":"ca000000-0000-4000-8000-0000000
 set local role authenticated;
 
 select lives_ok(
-  $sql$select public.submit_request('cf000000-0000-4000-8000-000000000005')$sql$,
+  $sql$select test_support.submit_request('cf000000-0000-4000-8000-000000000005')$sql$,
   'User B sends a request for L5'
 );
 
@@ -281,7 +281,7 @@ select set_config('request.jwt.claims', '{"sub":"ca000000-0000-4000-8000-0000000
 set local role authenticated;
 
 select lives_ok(
-  $sql$select public.respond_to_request(
+  $sql$select test_support.respond_to_request(
          (select id from public.requests
            where listing_id = 'cf000000-0000-4000-8000-000000000005'
              and requester_id = 'ca000000-0000-4000-8000-00000000000b'),
@@ -315,7 +315,7 @@ select set_config('request.jwt.claims', '{"sub":"ca000000-0000-4000-8000-0000000
 set local role authenticated;
 
 select lives_ok(
-  $sql$select public.submit_request(
+  $sql$select test_support.submit_request(
          'cf000000-0000-4000-8000-000000000006',
          (now() at time zone 'Asia/Colombo')::date + 5,
          (now() at time zone 'Asia/Colombo')::date + 7
@@ -328,7 +328,7 @@ select set_config('request.jwt.claims', '{"sub":"ca000000-0000-4000-8000-0000000
 set local role authenticated;
 
 select is(
-  (select public.respond_to_request(
+  (select test_support.respond_to_request(
      (select id from public.requests
        where listing_id = 'cf000000-0000-4000-8000-000000000006'
          and requester_id = 'ca000000-0000-4000-8000-00000000000b'),
@@ -394,7 +394,7 @@ select set_config('request.jwt.claims', '{"sub":"ca000000-0000-4000-8000-0000000
 set local role authenticated;
 
 select lives_ok(
-  $sql$select public.submit_request(
+  $sql$select test_support.submit_request(
          'cf000000-0000-4000-8000-000000000007',
          (now() at time zone 'Asia/Colombo')::date + 5,
          (now() at time zone 'Asia/Colombo')::date + 7
@@ -407,7 +407,7 @@ select set_config('request.jwt.claims', '{"sub":"ca000000-0000-4000-8000-0000000
 set local role authenticated;
 
 select lives_ok(
-  $sql$select public.respond_to_request(
+  $sql$select test_support.respond_to_request(
          (select id from public.requests
            where listing_id = 'cf000000-0000-4000-8000-000000000007'
              and requester_id = 'ca000000-0000-4000-8000-00000000000b'),
@@ -463,7 +463,7 @@ select set_config('request.jwt.claims', '{"sub":"ca000000-0000-4000-8000-0000000
 set local role authenticated;
 
 select lives_ok(
-  $sql$select public.submit_request('cf000000-0000-4000-8000-000000000008')$sql$,
+  $sql$select test_support.submit_request('cf000000-0000-4000-8000-000000000008')$sql$,
   'User B sends a request for L8'
 );
 
@@ -472,7 +472,7 @@ select set_config('request.jwt.claims', '{"sub":"ca000000-0000-4000-8000-0000000
 set local role authenticated;
 
 select lives_ok(
-  $sql$select public.respond_to_request(
+  $sql$select test_support.respond_to_request(
          (select id from public.requests
            where listing_id = 'cf000000-0000-4000-8000-000000000008'
              and requester_id = 'ca000000-0000-4000-8000-00000000000b'),
@@ -530,7 +530,7 @@ select set_config('request.jwt.claims', '{"sub":"ca000000-0000-4000-8000-0000000
 set local role authenticated;
 
 select lives_ok(
-  $sql$select public.submit_request('cf000000-0000-4000-8000-000000000009')$sql$,
+  $sql$select test_support.submit_request('cf000000-0000-4000-8000-000000000009')$sql$,
   'User B sends a request for L9'
 );
 
@@ -539,7 +539,7 @@ select set_config('request.jwt.claims', '{"sub":"ca000000-0000-4000-8000-0000000
 set local role authenticated;
 
 select is(
-  (select public.respond_to_request(
+  (select test_support.respond_to_request(
      (select id from public.requests
        where listing_id = 'cf000000-0000-4000-8000-000000000009'
          and requester_id = 'ca000000-0000-4000-8000-00000000000b'),
@@ -586,7 +586,7 @@ select set_config('request.jwt.claims', '{"sub":"ca000000-0000-4000-8000-0000000
 set local role authenticated;
 
 select lives_ok(
-  $sql$select public.submit_request('cf000000-0000-4000-8000-000000000010')$sql$,
+  $sql$select test_support.submit_request('cf000000-0000-4000-8000-000000000010')$sql$,
   'User B sends a request for L10'
 );
 
@@ -595,7 +595,7 @@ select set_config('request.jwt.claims', '{"sub":"ca000000-0000-4000-8000-0000000
 set local role authenticated;
 
 select lives_ok(
-  $sql$select public.respond_to_request(
+  $sql$select test_support.respond_to_request(
          (select id from public.requests
            where listing_id = 'cf000000-0000-4000-8000-000000000010'
              and requester_id = 'ca000000-0000-4000-8000-00000000000b'),

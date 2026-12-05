@@ -35,7 +35,7 @@ The actual live flow remains listing detail → Request rental → choose dates/
 - `rental_agreement_consent`: nullable agreement version/customer/owner timestamps, guard trigger, consent-aware submit/respond overloads.
 - `bind_rental_consent_to_displayed_details`: eight-argument submit RPC, comparison of displayed summary, revocation of authenticated execution on the intermediate seven-argument helper.
 
-Source files: `20261205003000_rental_agreement_consent.sql` and `20261205004000_bind_rental_consent_details.sql`. Connector reported version=null for both names. Production untouched; older local/hosted migration drift remains—do not blindly push the complete local migration folder to another database.
+Source files: `20261205012309_rental_agreement_consent.sql` and `20261205012408_bind_rental_consent_details.sql`. Connector reported version=null for both names. Production untouched; older local/hosted migration drift remains—do not blindly push the complete local migration folder to another database.
 
 ## Verification
 

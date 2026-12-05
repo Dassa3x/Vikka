@@ -67,7 +67,7 @@ select set_config('request.jwt.claims', '{"sub":"a5000000-0000-4000-8000-0000000
 set local role authenticated;
 
 select lives_ok(
-  $sql$select public.submit_request(
+  $sql$select test_support.submit_request(
          'b5000000-0000-4000-8000-000000000001',
          (now() at time zone 'Asia/Colombo')::date + 2,
          (now() at time zone 'Asia/Colombo')::date + 4,
@@ -97,7 +97,7 @@ select is(
 );
 
 select throws_ok(
-  $sql$select public.submit_request(
+  $sql$select test_support.submit_request(
          'b5000000-0000-4000-8000-000000000001',
          (now() at time zone 'Asia/Colombo')::date + 2,
          (now() at time zone 'Asia/Colombo')::date + 4,
@@ -108,19 +108,19 @@ select throws_ok(
 );
 
 select throws_ok(
-  $sql$select public.submit_request('b5000000-0000-4000-8000-000000000003', null, null, 'not approved yet')$sql$,
+  $sql$select test_support.submit_request('b5000000-0000-4000-8000-000000000003', null, null, 'not approved yet')$sql$,
   '42501',
   'A request for a listing that is not approved is refused'
 );
 
 select throws_ok(
-  $sql$select public.submit_request('b5000000-0000-4000-8000-000000000001', null, null, 'no dates')$sql$,
+  $sql$select test_support.submit_request('b5000000-0000-4000-8000-000000000001', null, null, 'no dates')$sql$,
   '22023',
   'A rental request without dates is refused'
 );
 
 select throws_ok(
-  $sql$select public.submit_request(
+  $sql$select test_support.submit_request(
          'b5000000-0000-4000-8000-000000000001',
          (now() at time zone 'Asia/Colombo')::date + 4,
          (now() at time zone 'Asia/Colombo')::date + 2,
@@ -131,7 +131,7 @@ select throws_ok(
 );
 
 select throws_ok(
-  $sql$select public.submit_request(
+  $sql$select test_support.submit_request(
          'b5000000-0000-4000-8000-000000000001',
          (now() at time zone 'Asia/Colombo')::date - 1,
          (now() at time zone 'Asia/Colombo')::date + 2,
@@ -142,7 +142,7 @@ select throws_ok(
 );
 
 select throws_ok(
-  $sql$select public.submit_request(
+  $sql$select test_support.submit_request(
          'b5000000-0000-4000-8000-000000000001',
          (now() at time zone 'Asia/Colombo')::date + 1,
          (now() at time zone 'Asia/Colombo')::date + 20,
@@ -153,7 +153,7 @@ select throws_ok(
 );
 
 select throws_ok(
-  $sql$select public.submit_request(
+  $sql$select test_support.submit_request(
          'b5000000-0000-4000-8000-000000000002',
          (now() at time zone 'Asia/Colombo')::date + 1,
          (now() at time zone 'Asia/Colombo')::date + 2,
@@ -174,13 +174,13 @@ select throws_ok(
 );
 
 select lives_ok(
-  $sql$select public.submit_request('b5000000-0000-4000-8000-000000000002', null, null, 'Is it still available?')$sql$,
+  $sql$select test_support.submit_request('b5000000-0000-4000-8000-000000000002', null, null, 'Is it still available?')$sql$,
   'User B sends a purchase request for the calculator'
 );
 
 -- ===== User B cannot answer their own request =====
 select throws_ok(
-  $sql$select public.respond_to_request(
+  $sql$select test_support.respond_to_request(
          (select id from public.requests where listing_id = 'b5000000-0000-4000-8000-000000000001'),
          'accepted', 'self accept'
        )$sql$,
@@ -200,13 +200,13 @@ select is(
 );
 
 select throws_ok(
-  $sql$select public.submit_request('b5000000-0000-4000-8000-000000000001', null, null, 'own item')$sql$,
+  $sql$select test_support.submit_request('b5000000-0000-4000-8000-000000000001', null, null, 'own item')$sql$,
   '42501',
   'Seller A cannot request their own listing, with or without dates'
 );
 
 select throws_ok(
-  $sql$select public.submit_request(
+  $sql$select test_support.submit_request(
          'b5000000-0000-4000-8000-000000000001',
          (now() at time zone 'Asia/Colombo')::date + 1,
          (now() at time zone 'Asia/Colombo')::date + 2,
@@ -217,7 +217,7 @@ select throws_ok(
 );
 
 select throws_ok(
-  $sql$select public.respond_to_request(
+  $sql$select test_support.respond_to_request(
          (select id from public.requests where listing_id = 'b5000000-0000-4000-8000-000000000001'),
          'maybe', null
        )$sql$,
@@ -226,7 +226,7 @@ select throws_ok(
 );
 
 select lives_ok(
-  $sql$select public.respond_to_request(
+  $sql$select test_support.respond_to_request(
          (select id from public.requests where listing_id = 'b5000000-0000-4000-8000-000000000001'),
          'accepted', 'Collect from the campus gate'
        )$sql$,
@@ -242,7 +242,7 @@ select is(
 );
 
 select is(
-  (select (public.respond_to_request(
+  (select (test_support.respond_to_request(
             (select id from public.requests where listing_id = 'b5000000-0000-4000-8000-000000000002'),
             'rejected', 'Sold already') ->> 'overlap_protected')),
   'true',
@@ -250,7 +250,7 @@ select is(
 );
 
 select throws_ok(
-  $sql$select public.respond_to_request(
+  $sql$select test_support.respond_to_request(
          (select id from public.requests where listing_id = 'b5000000-0000-4000-8000-000000000001'),
          'rejected', 'changed my mind'
        )$sql$,
@@ -272,7 +272,7 @@ select set_config('request.jwt.claims', '{"sub":"a5000000-0000-4000-8000-0000000
 set local role authenticated;
 
 select lives_ok(
-  $sql$select public.submit_request('b5000000-0000-4000-8000-000000000002', null, null, 'Second try')$sql$,
+  $sql$select test_support.submit_request('b5000000-0000-4000-8000-000000000002', null, null, 'Second try')$sql$,
   'After a rejection User B can request the calculator again'
 );
 
@@ -324,11 +324,11 @@ select is(
 );
 
 select throws_ok(
-  $sql$select public.respond_to_request(
+  $sql$select test_support.respond_to_request(
          (select id from public.requests where listing_id = 'b5000000-0000-4000-8000-000000000002' limit 1),
          'accepted', 'admin override'
        )$sql$,
-  'P0002',
+  '42501',
   'An admin cannot accept a request they do not own'
 );
 

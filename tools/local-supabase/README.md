@@ -106,3 +106,23 @@ generated for the run and is removed afterwards.
 - The links do not expire, the rate limits of the hosted project are not
   applied (unless `emailRateLimit` is set in code) and the redirect allow list
   is not checked.
+
+## Current integrated schema
+
+`npm run test:sql` applies the full current migration chain, loads
+`supabase/tests/request-test-helpers.sql` (test-only, SECURITY INVOKER), and runs
+all `*.test.sql` files. When running the SQL files with a different test runner,
+load that helper file into the disposable test database first. Never install
+these helpers into staging/production.
+
+The current contract is confirmed-email marketplace access, acceptance-only
+contact disclosure and rental-v2 consent. Historical student-only expectations
+have been replaced accordingly. `src/smoke.ts`, `src/seed.ts` and
+`src/concurrency-test.ts` still contain older registration/consent assumptions;
+their old reported results do not validate the integrated schema. They need
+porting before use. The current validated entry point is `npm run test:sql`.
+
+Migration filenames have been reconciled with staging versions. If reusing a
+persistent **local test** `.data` directory created before the rename, use a
+fresh test directory rather than replaying renamed migrations over it. Do not
+modify hosted migration history based on this local harness.

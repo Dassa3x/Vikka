@@ -41,7 +41,7 @@ Work is on `arena/f88eb94a-vikka`; preview https://arena-f88eb94a-vikka.vikka.pa
 
 ## Staging migration
 
-Applied through the authorized connector as `request_guarantees_and_listing_notifications` (connector returned version=null). Repo source: `supabase/migrations/20261205002000_request_guarantees_and_listing_notifications.sql`.
+Applied through the authorized connector as `request_guarantees_and_listing_notifications` (connector returned version=null). Repo source: `supabase/migrations/20261205005852_request_guarantees_and_listing_notifications.sql`.
 
 Changes: selected guarantee column, insert/update guard trigger, five-argument submission RPC with authenticated-only execution, expanded notification-kind check and listing-decision notification trigger. No existing accounts, roles, listings or request fields were modified. New column is nullable for historical rows.
 

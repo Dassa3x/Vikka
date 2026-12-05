@@ -1,4 +1,22 @@
-# PR #17 / #19 consolidation audit — NOT merge-ready
+# PR #17 / #19 consolidation audit
+
+## Resolution — supersedes the initial findings below
+
+- Missing `demo_accounts` and `public_marketplace` migrations reconstructed from read-only staging schema inspection. They contain schema/functions/permissions only, no account creation, role assignment, demo enrollment or credentials. Operator/admin maintenance functions are defined but never called by the migration.
+- Six local migration filenames now match staging-generated version identifiers. Earlier mappings below are historical. No live migration replay or history repair was performed.
+- Current SQL suite: **807 passed, 0 failed, 31 files** on a fresh local database with the full migration chain.
+- Historical rental fixtures use explicit SECURITY INVOKER test helpers supplying v2 consent/details; actual production RPCs and guards remain unchanged. The new `rental_v2_consent.test.sql` directly tests old RPC bypass refusal, stale/false consent, server evidence, owner permissions and contact privacy without those helpers.
+- Obsolete student-domain/mandatory-registration expectations were replaced with confirmed-email/closed-campus-registration tests. Unconfirmed-account storage and listing negative tests remain. The test count is not directly comparable to the old student-only suite; this is a policy update, not skipped failures.
+- Frontend: **269 passing tests / 19 files**; frontend/tooling typecheck and production build pass.
+- Real staging authenticated RPC rollback probe passed using freshly generated temporary personal-email identities: old submit refusal, false customer/owner consent refusal, pending contact denial, acceptance, contact availability and frozen six-clause v2 evidence. Every fixture rolled back. Existing accounts/listings/requests unchanged by this work.
+- GitHub review restriction was removed by the owner; PR reported CLEAN, no review required. No protection settings were changed by the agent.
+- Browser/mobile acceptance remains unverified. The imported older smoke/concurrency harnesses have not been ported/run against current consent rules; no success is claimed for them. Supported current automated verification is `npm test`, `npm run typecheck`, `npm run build` in frontend and `npm run test:sql` plus `npx tsc --noEmit` in tools/local-supabase.
+
+### Database operations note
+
+Schema-only reconstruction deliberately does not recreate historical demo-account data. This is not a byte-for-byte reproduction of data-provisioning statements. The local file versions match staging, but operators must still review a database deployment diff rather than run a blind db push. No production database migration is part of this merge.
+
+## Initial audit (historical)
 
 ## Sources and boundaries
 

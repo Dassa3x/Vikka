@@ -60,7 +60,7 @@ select set_config('request.jwt.claims', '{"sub":"b2000000-0000-4000-8000-0000000
 set local role authenticated;
 
 select lives_ok(
-  $sql$select public.submit_request('c2000000-0000-4000-8000-000000000001', null, null, 'Is it available?')$sql$,
+  $sql$select test_support.submit_request('c2000000-0000-4000-8000-000000000001', null, null, 'Is it available?')$sql$,
   'The buyer sends a request for the lamp'
 );
 
@@ -89,7 +89,7 @@ select is(
 );
 
 select lives_ok(
-  $sql$select public.respond_to_request(
+  $sql$select test_support.respond_to_request(
          (select id from public.requests where listing_id = 'c2000000-0000-4000-8000-000000000001'),
          'accepted', null
        )$sql$,
@@ -236,12 +236,12 @@ select set_config('request.jwt.claims', '{"sub":"b2000000-0000-4000-8000-0000000
 set local role authenticated;
 
 select lives_ok(
-  $sql$select public.submit_request('c2000000-0000-4000-8000-000000000002', (now() at time zone 'Asia/Colombo')::date + 5, (now() at time zone 'Asia/Colombo')::date + 7, 'Two days')$sql$,
+  $sql$select test_support.submit_request('c2000000-0000-4000-8000-000000000002', (now() at time zone 'Asia/Colombo')::date + 5, (now() at time zone 'Asia/Colombo')::date + 7, 'Two days')$sql$,
   'The third student requests the camera'
 );
 
 select lives_ok(
-  $sql$select public.submit_request('c2000000-0000-4000-8000-000000000003', (now() at time zone 'Asia/Colombo')::date + 5, (now() at time zone 'Asia/Colombo')::date + 7, 'Two days')$sql$,
+  $sql$select test_support.submit_request('c2000000-0000-4000-8000-000000000003', (now() at time zone 'Asia/Colombo')::date + 5, (now() at time zone 'Asia/Colombo')::date + 7, 'Two days')$sql$,
   'The third student requests the tripod'
 );
 
@@ -250,7 +250,7 @@ select set_config('request.jwt.claims', '{"sub":"b2000000-0000-4000-8000-0000000
 set local role authenticated;
 
 select lives_ok(
-  $sql$select public.respond_to_request(
+  $sql$select test_support.respond_to_request(
          (select id from public.requests where listing_id = 'c2000000-0000-4000-8000-000000000002'),
          'rejected', 'Not this week'
        )$sql$,
@@ -258,7 +258,7 @@ select lives_ok(
 );
 
 select lives_ok(
-  $sql$select public.respond_to_request(
+  $sql$select test_support.respond_to_request(
          (select id from public.requests where listing_id = 'c2000000-0000-4000-8000-000000000003'),
          'accepted', null
        )$sql$,

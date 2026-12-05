@@ -1,7 +1,7 @@
 begin;
 
 -- Day 1 (03 Dec 2026) - review follow-up (PR #16): a photo row that breaks
--- the path rule, and an owner who no longer meets the student-eligibility
+-- the path rule, and an owner whose email is unconfirmed under the current access
 -- rule (migrations 20261203090000, 20261203091000, 20261203092000).
 --
 -- The review question: can such an owner delete the row and its Storage
@@ -13,15 +13,15 @@ select plan(62);
 -- ===== Fixture (as superuser) =====
 insert into auth.users (id, email, email_confirmed_at, raw_user_meta_data)
 values
-  ('a8000000-0000-4000-8000-000000000001', 'legacy.noreg@student.cinec.edu', now(), '{"full_name":"Legacy No Number"}'::jsonb),
-  ('a8000000-0000-4000-8000-000000000002', 'legacy.personal@gmail.com', now(), '{"full_name":"Legacy Personal"}'::jsonb),
+  ('a8000000-0000-4000-8000-000000000001', 'legacy.noreg@student.cinec.edu', null, '{"full_name":"Legacy No Number"}'::jsonb),
+  ('a8000000-0000-4000-8000-000000000002', 'legacy.personal@gmail.com', null, '{"full_name":"Legacy Personal"}'::jsonb),
   ('a8000000-0000-4000-8000-000000000003', 'legacy.unconfirmed@student.cinec.edu', null, '{"full_name":"Legacy Unconfirmed"}'::jsonb),
   ('a8000000-0000-4000-8000-000000000004', 'legacy.student@student.cinec.edu', now(), '{"full_name":"Legacy Student"}'::jsonb),
   ('a8000000-0000-4000-8000-000000000005', 'legacy.other@student.cinec.edu', now(), '{"full_name":"Legacy Other"}'::jsonb),
   ('a8000000-0000-4000-8000-000000000006', 'legacy.admin@local.test', now(), '{"full_name":"Legacy Admin"}'::jsonb);
 
--- A registration number for everyone except the "no number yet" student and
--- the staff admin, so that each account fails eligibility for one reason.
+-- Historical registration metadata is retained; only email confirmation
+-- controls current marketplace access.
 update public.profiles set registration_no = 'TEST/LEGACY/' || upper(right(id::text, 3))
 where id in (
   'a8000000-0000-4000-8000-000000000002',
@@ -178,8 +178,8 @@ set local role authenticated;
 select throws_ok(
   $sql$delete from public.listing_images where id = 'c8000000-0000-4000-8000-000000000001'$sql$,
   '42501',
-  'Only accounts with a confirmed student.cinec.edu email and a saved registration number can add or remove listing photos',
-  'A student without a registration number cannot delete the invalid row'
+  'Confirm your email address before you add or remove listing photos',
+  'An unconfirmed campus account cannot delete the invalid row'
 );
 
 reset role;
@@ -189,8 +189,8 @@ set local role authenticated;
 select throws_ok(
   $sql$delete from public.listing_images where id = 'c8000000-0000-4000-8000-000000000002'$sql$,
   '42501',
-  'Only accounts with a confirmed student.cinec.edu email and a saved registration number can add or remove listing photos',
-  'A personal address cannot delete the invalid row'
+  'Confirm your email address before you add or remove listing photos',
+  'An unconfirmed personal account cannot delete the invalid row'
 );
 
 reset role;
@@ -200,7 +200,7 @@ set local role authenticated;
 select throws_ok(
   $sql$delete from public.listing_images where id = 'c8000000-0000-4000-8000-000000000004'$sql$,
   '42501',
-  'Only accounts with a confirmed student.cinec.edu email and a saved registration number can add or remove listing photos',
+  'Confirm your email address before you add or remove listing photos',
   'An unconfirmed address cannot delete the invalid row'
 );
 

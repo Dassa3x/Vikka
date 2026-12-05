@@ -144,6 +144,7 @@ select is(
 );
 
 -- ===== Seller B, no registration number =====
+update auth.users set email_confirmed_at=null where id='a9000000-0000-4000-8000-00000000000b';
 select set_config('request.jwt.claims', '{"sub":"a9000000-0000-4000-8000-00000000000b","role":"authenticated"}', true);
 set local role authenticated;
 
@@ -153,7 +154,7 @@ select throws_ok(
                'a9000000-0000-4000-8000-00000000000b/b9000000-0000-4000-8000-000000000002/other.jpg',
                'a9000000-0000-4000-8000-00000000000b')$sql$,
   '42501',
-  'A seller without a registration number cannot upload'
+  'A seller without email confirmation cannot upload'
 );
 
 select lives_ok(

@@ -55,7 +55,7 @@ select set_config('request.jwt.claims', '{"sub":"ac000000-0000-4000-8000-0000000
 set local role authenticated;
 
 select lives_ok(
-  $sql$select public.submit_request(
+  $sql$select test_support.submit_request(
          'bc000000-0000-4000-8000-000000000001',
          (now() at time zone 'Asia/Colombo')::date + 10,
          (now() at time zone 'Asia/Colombo')::date + 12,
@@ -73,35 +73,15 @@ select is(
   'The request stores the listing terms as they are when it is sent'
 );
 
--- The product decision of 03 Dec 2026 replaced the acceptance-only rule: the
--- two participants see each other's contact details from the moment the
--- request is sent. The list view still hides the names until acceptance
--- (the next check); only the protected function shares them.
-select is(
-  (select (public.request_contact_details(
-            (select id from public.requests
-              where listing_id = 'bc000000-0000-4000-8000-000000000001'
-                and requester_id = 'ac000000-0000-4000-8000-00000000000b')
-          ) ->> 'participant')),
-  'owner',
-  'The requester sees the owner contact details as soon as the request is sent'
-);
-
-select is(
-  (select ((public.request_contact_details(
-              (select id from public.requests
-                where listing_id = 'bc000000-0000-4000-8000-000000000001'
-                  and requester_id = 'ac000000-0000-4000-8000-00000000000b')
-            ) ->> 'phone_verified')
-          || '/'
-          || (public.request_contact_details(
-              (select id from public.requests
-                where listing_id = 'bc000000-0000-4000-8000-000000000001'
-                  and requester_id = 'ac000000-0000-4000-8000-00000000000b')
-            ) ? 'registration_no')::text)),
-  'false/false',
-  'The phone is flagged unverified and the registration number is never returned'
-);
+-- Neither participant can disclose contact details while pending.
+select throws_ok($sql$select public.request_contact_details((select id from public.requests where listing_id='bc000000-0000-4000-8000-000000000001' and requester_id='ac000000-0000-4000-8000-00000000000b'))$sql$, '22023', 'Pending requester cannot read contacts');
+reset role;
+select set_config('request.jwt.claims','{"sub":"ac000000-0000-4000-8000-00000000000a","role":"authenticated"}',true);
+set local role authenticated;
+select throws_ok($sql$select public.request_contact_details((select id from public.requests where listing_id='bc000000-0000-4000-8000-000000000001' and requester_id='ac000000-0000-4000-8000-00000000000b'))$sql$, '22023', 'Pending owner cannot read contacts');
+reset role;
+select set_config('request.jwt.claims','{"sub":"ac000000-0000-4000-8000-00000000000b","role":"authenticated"}',true);
+set local role authenticated;
 
 select is(
   (select count(*)::int from public.list_my_requests('sent')
@@ -116,7 +96,7 @@ select set_config('request.jwt.claims', '{"sub":"ac000000-0000-4000-8000-0000000
 set local role authenticated;
 
 select is(
-  (select (public.respond_to_request(
+  (select (test_support.respond_to_request(
             (select id from public.requests
               where listing_id = 'bc000000-0000-4000-8000-000000000001'
                 and requester_id = 'ac000000-0000-4000-8000-00000000000b'),
@@ -135,7 +115,7 @@ select is(
 );
 
 select lives_ok(
-  $sql$select public.respond_to_request(
+  $sql$select test_support.respond_to_request(
          (select id from public.requests
            where listing_id = 'bc000000-0000-4000-8000-000000000001'
              and requester_id = 'ac000000-0000-4000-8000-00000000000b'),
@@ -209,7 +189,7 @@ select set_config('request.jwt.claims', '{"sub":"ac000000-0000-4000-8000-0000000
 set local role authenticated;
 
 select throws_ok(
-  $sql$select public.submit_request(
+  $sql$select test_support.submit_request(
          'bc000000-0000-4000-8000-000000000001',
          (now() at time zone 'Asia/Colombo')::date + 11,
          (now() at time zone 'Asia/Colombo')::date + 13,
@@ -220,7 +200,7 @@ select throws_ok(
 );
 
 select throws_ok(
-  $sql$select public.submit_request(
+  $sql$select test_support.submit_request(
          'bc000000-0000-4000-8000-000000000001',
          (now() at time zone 'Asia/Colombo')::date + 12,
          (now() at time zone 'Asia/Colombo')::date + 14,
@@ -231,7 +211,7 @@ select throws_ok(
 );
 
 select lives_ok(
-  $sql$select public.submit_request(
+  $sql$select test_support.submit_request(
          'bc000000-0000-4000-8000-000000000001',
          (now() at time zone 'Asia/Colombo')::date + 13,
          (now() at time zone 'Asia/Colombo')::date + 15,
@@ -264,7 +244,7 @@ select set_config('request.jwt.claims', '{"sub":"ac000000-0000-4000-8000-0000000
 set local role authenticated;
 
 select lives_ok(
-  $sql$select public.respond_to_request(
+  $sql$select test_support.respond_to_request(
          (select id from public.requests
            where listing_id = 'bc000000-0000-4000-8000-000000000001'
              and requester_id = 'ac000000-0000-4000-8000-00000000000c'),
@@ -314,7 +294,7 @@ select throws_ok(
              and requester_id = 'ac000000-0000-4000-8000-00000000000b')
        )$sql$,
   '22023',
-  'no longer shared because this request was cancelled',
+  'Contact details are shared only after acceptance and are unavailable for cancelled or declined requests',
   'Contact details are refused again after a cancellation, with a clear message'
 );
 
@@ -330,7 +310,7 @@ select set_config('request.jwt.claims', '{"sub":"ac000000-0000-4000-8000-0000000
 set local role authenticated;
 
 select lives_ok(
-  $sql$select public.submit_request(
+  $sql$select test_support.submit_request(
          'bc000000-0000-4000-8000-000000000003',
          (now() at time zone 'Asia/Colombo')::date + 20,
          (now() at time zone 'Asia/Colombo')::date + 22,
@@ -344,7 +324,7 @@ select set_config('request.jwt.claims', '{"sub":"ac000000-0000-4000-8000-0000000
 set local role authenticated;
 
 select lives_ok(
-  $sql$select public.submit_request(
+  $sql$select test_support.submit_request(
          'bc000000-0000-4000-8000-000000000003',
          (now() at time zone 'Asia/Colombo')::date + 21,
          (now() at time zone 'Asia/Colombo')::date + 23,
@@ -358,7 +338,7 @@ select set_config('request.jwt.claims', '{"sub":"ac000000-0000-4000-8000-0000000
 set local role authenticated;
 
 select lives_ok(
-  $sql$select public.respond_to_request(
+  $sql$select test_support.respond_to_request(
          (select id from public.requests
            where listing_id = 'bc000000-0000-4000-8000-000000000003'
              and requester_id = 'ac000000-0000-4000-8000-00000000000b'),
@@ -368,7 +348,7 @@ select lives_ok(
 );
 
 select throws_ok(
-  $sql$select public.respond_to_request(
+  $sql$select test_support.respond_to_request(
          (select id from public.requests
            where listing_id = 'bc000000-0000-4000-8000-000000000003'
              and requester_id = 'ac000000-0000-4000-8000-00000000000c'),
@@ -406,7 +386,7 @@ select is(
 );
 
 select lives_ok(
-  $sql$select public.respond_to_request(
+  $sql$select test_support.respond_to_request(
          (select id from public.requests
            where listing_id = 'bc000000-0000-4000-8000-000000000003'
              and requester_id = 'ac000000-0000-4000-8000-00000000000c'),
@@ -421,7 +401,7 @@ select set_config('request.jwt.claims', '{"sub":"ac000000-0000-4000-8000-0000000
 set local role authenticated;
 
 select lives_ok(
-  $sql$select public.submit_request('bc000000-0000-4000-8000-000000000002', null, null, 'B on the calculator')$sql$,
+  $sql$select test_support.submit_request('bc000000-0000-4000-8000-000000000002', null, null, 'B on the calculator')$sql$,
   'User B requests the calculator'
 );
 
@@ -430,7 +410,7 @@ select set_config('request.jwt.claims', '{"sub":"ac000000-0000-4000-8000-0000000
 set local role authenticated;
 
 select lives_ok(
-  $sql$select public.submit_request('bc000000-0000-4000-8000-000000000002', null, null, 'C on the calculator')$sql$,
+  $sql$select test_support.submit_request('bc000000-0000-4000-8000-000000000002', null, null, 'C on the calculator')$sql$,
   'User C also requests the calculator'
 );
 
@@ -439,7 +419,7 @@ select set_config('request.jwt.claims', '{"sub":"ac000000-0000-4000-8000-0000000
 set local role authenticated;
 
 select lives_ok(
-  $sql$select public.respond_to_request(
+  $sql$select test_support.respond_to_request(
          (select id from public.requests
            where listing_id = 'bc000000-0000-4000-8000-000000000002'
              and requester_id = 'ac000000-0000-4000-8000-00000000000b'),
@@ -449,7 +429,7 @@ select lives_ok(
 );
 
 select throws_ok(
-  $sql$select public.respond_to_request(
+  $sql$select test_support.respond_to_request(
          (select id from public.requests
            where listing_id = 'bc000000-0000-4000-8000-000000000002'
              and requester_id = 'ac000000-0000-4000-8000-00000000000c'),
@@ -474,7 +454,7 @@ select set_config('request.jwt.claims', '{"sub":"ac000000-0000-4000-8000-0000000
 set local role authenticated;
 
 select lives_ok(
-  $sql$select public.submit_request('bc000000-0000-4000-8000-000000000004', null, null, 'B on the hub')$sql$,
+  $sql$select test_support.submit_request('bc000000-0000-4000-8000-000000000004', null, null, 'B on the hub')$sql$,
   'User B requests the hub'
 );
 
@@ -501,7 +481,7 @@ select set_config('request.jwt.claims', '{"sub":"ac000000-0000-4000-8000-0000000
 set local role authenticated;
 
 select throws_ok(
-  $sql$select public.respond_to_request(
+  $sql$select test_support.respond_to_request(
          (select id from public.requests
            where listing_id = 'bc000000-0000-4000-8000-000000000004'
              and requester_id = 'ac000000-0000-4000-8000-00000000000b'),
@@ -517,7 +497,7 @@ select set_config('request.jwt.claims', '{"sub":"ac000000-0000-4000-8000-0000000
 set local role authenticated;
 
 select lives_ok(
-  $sql$select public.submit_request('bc000000-0000-4000-8000-000000000005', null, null, 'B on the notebook')$sql$,
+  $sql$select test_support.submit_request('bc000000-0000-4000-8000-000000000005', null, null, 'B on the notebook')$sql$,
   'User B requests the notebook'
 );
 
@@ -531,7 +511,7 @@ select lives_ok(
 );
 
 select throws_ok(
-  $sql$select public.respond_to_request(
+  $sql$select test_support.respond_to_request(
          (select id from public.requests
            where listing_id = 'bc000000-0000-4000-8000-000000000005'
              and requester_id = 'ac000000-0000-4000-8000-00000000000b'),
@@ -760,7 +740,7 @@ select is(
 );
 
 select throws_ok(
-  $sql$select public.respond_to_request(
+  $sql$select test_support.respond_to_request(
          (select id from public.requests
            where listing_id = 'bc000000-0000-4000-8000-000000000003'
              and requester_id = 'ac000000-0000-4000-8000-00000000000b'
@@ -806,7 +786,7 @@ select lives_ok(
 );
 
 select lives_ok(
-  $sql$select public.submit_request(
+  $sql$select test_support.submit_request(
          'bc000000-0000-4000-8000-000000000003',
          (now() at time zone 'Asia/Colombo')::date + 40,
          (now() at time zone 'Asia/Colombo')::date + 42,
@@ -820,7 +800,7 @@ select set_config('request.jwt.claims', '{"sub":"ac000000-0000-4000-8000-0000000
 set local role authenticated;
 
 select lives_ok(
-  $sql$select public.respond_to_request(
+  $sql$select test_support.respond_to_request(
          (select id from public.requests
            where listing_id = 'bc000000-0000-4000-8000-000000000003'
              and requester_id = 'ac000000-0000-4000-8000-00000000000b'

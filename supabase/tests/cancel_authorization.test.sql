@@ -60,7 +60,7 @@ select set_config('request.jwt.claims', '{"sub":"ae000000-0000-4000-8000-0000000
 set local role authenticated;
 
 select lives_ok(
-  $sql$select public.submit_request('be000000-0000-4000-8000-000000000001')$sql$,
+  $sql$select test_support.submit_request('be000000-0000-4000-8000-000000000001')$sql$,
   'User B sends a request for the camera'
 );
 
@@ -91,7 +91,7 @@ select set_config('request.jwt.claims', '{"sub":"ae000000-0000-4000-8000-0000000
 set local role authenticated;
 
 select is(
-  (select public.respond_to_request(current_setting('vikka.req_camera')::uuid, 'accepted', null) ->> 'status'),
+  (select test_support.respond_to_request(current_setting('vikka.req_camera')::uuid, 'accepted', null) ->> 'status'),
   'accepted',
   'The owner accepts the request'
 );
@@ -140,9 +140,9 @@ select throws_ok(
 );
 
 select throws_ok(
-  $sql$select public.respond_to_request(current_setting('vikka.req_camera')::uuid, 'accepted', null)$sql$,
+  $sql$select test_support.respond_to_request(current_setting('vikka.req_camera')::uuid, 'accepted', null)$sql$,
   '42501',
-  'Only the listing owner can respond to this request',
+  'Only the listing owner can respond',
   'An unrelated student is refused on the decision of a cancelled request'
 );
 
@@ -208,7 +208,7 @@ select set_config('request.jwt.claims', '{"sub":"ae000000-0000-4000-8000-0000000
 set local role authenticated;
 
 select lives_ok(
-  $sql$select public.submit_request('be000000-0000-4000-8000-000000000002')$sql$,
+  $sql$select test_support.submit_request('be000000-0000-4000-8000-000000000002')$sql$,
   'User B requests the tripod'
 );
 
@@ -226,7 +226,7 @@ select set_config('request.jwt.claims', '{"sub":"ae000000-0000-4000-8000-0000000
 set local role authenticated;
 
 select is(
-  (select public.respond_to_request(current_setting('vikka.req_tripod')::uuid, 'accepted', null) ->> 'status'),
+  (select test_support.respond_to_request(current_setting('vikka.req_tripod')::uuid, 'accepted', null) ->> 'status'),
   'accepted',
   'The owner accepts the tripod request'
 );
@@ -275,7 +275,7 @@ select set_config('request.jwt.claims', '{"sub":"ae000000-0000-4000-8000-0000000
 set local role authenticated;
 
 select lives_ok(
-  $sql$select public.submit_request(
+  $sql$select test_support.submit_request(
          'be000000-0000-4000-8000-000000000003',
          (now() at time zone 'Asia/Colombo')::date + 10,
          (now() at time zone 'Asia/Colombo')::date + 12
@@ -297,7 +297,7 @@ select set_config('request.jwt.claims', '{"sub":"ae000000-0000-4000-8000-0000000
 set local role authenticated;
 
 select is(
-  (select public.respond_to_request(current_setting('vikka.req_projector')::uuid, 'accepted', null) ->> 'status'),
+  (select test_support.respond_to_request(current_setting('vikka.req_projector')::uuid, 'accepted', null) ->> 'status'),
   'accepted',
   'The owner accepts the rental'
 );
@@ -377,7 +377,7 @@ select set_config('request.jwt.claims', '{"sub":"ae000000-0000-4000-8000-0000000
 set local role authenticated;
 
 select lives_ok(
-  $sql$select public.submit_request('be000000-0000-4000-8000-000000000004')$sql$,
+  $sql$select test_support.submit_request('be000000-0000-4000-8000-000000000004')$sql$,
   'User B requests the hub'
 );
 
@@ -395,7 +395,7 @@ select set_config('request.jwt.claims', '{"sub":"ae000000-0000-4000-8000-0000000
 set local role authenticated;
 
 select is(
-  (select public.respond_to_request(current_setting('vikka.req_hub')::uuid, 'rejected', 'Not enough stock') ->> 'status'),
+  (select test_support.respond_to_request(current_setting('vikka.req_hub')::uuid, 'rejected', 'Not enough stock') ->> 'status'),
   'rejected',
   'The owner declines the hub request'
 );

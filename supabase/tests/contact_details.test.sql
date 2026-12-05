@@ -4,8 +4,8 @@ begin;
 -- 03 Dec 2026):
 --
 --   * contact details (full name, account email, contact phone when saved,
---     listing pickup location) are shared from the moment the request is
---     sent - not only after acceptance;
+--     listing pickup location) are shared only after acceptance;
+--     pending requests cannot reveal contacts;
 --   * the registration number is never part of the response;
 --   * the phone number is format-validated, normalised to +94 form, and the
 --     response never claims it was verified;
@@ -19,7 +19,7 @@ begin;
 --     consequence: editing it does not send an approved listing back for
 --     review.
 
-select plan(38);
+select plan(39);
 
 -- ===== Fixture (as superuser) =====
 insert into auth.users (id, email, email_confirmed_at, raw_user_meta_data)
@@ -180,7 +180,7 @@ select set_config('request.jwt.claims', '{"sub":"c0000000-0000-4000-8000-0000000
 set local role authenticated;
 
 select is(
-  (select public.submit_request(
+  (select test_support.submit_request(
      'c0000000-0000-4000-8000-0000000000f1',
      (now() at time zone 'Asia/Colombo')::date + 5,
      (now() at time zone 'Asia/Colombo')::date + 7
@@ -197,7 +197,17 @@ select set_config(
   false
 );
 
--- Contact details from submission, before acceptance.
+-- Pending contacts are private. Acceptance is required for all following reads.
+set local role authenticated;
+select throws_ok($sql$select public.request_contact_details(current_setting('vikka.contact_req_f1')::uuid)$sql$, '22023', 'Pending contact access is refused');
+reset role;
+select set_config('request.jwt.claims', '{"sub":"c0000000-0000-4000-8000-00000000000a","role":"authenticated"}', true);
+set local role authenticated;
+select test_support.respond_to_request(current_setting('vikka.contact_req_f1')::uuid,'accepted',null);
+reset role;
+select set_config('request.jwt.claims', '{"sub":"c0000000-0000-4000-8000-00000000000b","role":"authenticated"}', true);
+set local role authenticated;
+
 select is(
   (select public.request_contact_details(current_setting('vikka.contact_req_f1')::uuid) ->> 'participant'),
   'owner',
@@ -207,13 +217,13 @@ select is(
 select is(
   (select public.request_contact_details(current_setting('vikka.contact_req_f1')::uuid) ->> 'full_name'),
   'Contact Owner',
-  'The full name is shared while the request is still pending'
+  'The full name is shared after acceptance'
 );
 
 select is(
   (select public.request_contact_details(current_setting('vikka.contact_req_f1')::uuid) ->> 'phone_number'),
   '+94712345678',
-  'The saved phone number is shared while the request is still pending'
+  'The saved phone number is shared after acceptance'
 );
 
 select is(
@@ -283,7 +293,7 @@ set local role authenticated;
 -- ===== Cancel: the details stop being shared =====
 
 select is(
-  (select public.submit_request(
+  (select test_support.submit_request(
      'c0000000-0000-4000-8000-0000000000f2',
      (now() at time zone 'Asia/Colombo')::date + 3,
      (now() at time zone 'Asia/Colombo')::date + 4
@@ -306,7 +316,7 @@ select is(
      'Plans changed'
    ) ->> 'status'),
   'cancelled',
-  'The requester cancels while the request is still pending'
+  'The requester cancels after acceptance'
 );
 
 reset role;
@@ -316,24 +326,26 @@ set local role authenticated;
 select throws_ok(
   $sql$select public.request_contact_details(current_setting('vikka.contact_req_f2')::uuid)$sql$,
   '22023',
-  'Contact details are no longer shared because this request was cancelled',
+  'Contact details are shared only after acceptance and are unavailable for cancelled or declined requests',
   'A cancelled request stops sharing the contact details'
 );
 
--- ===== Declined: same refusal =====
+-- ===== Declined: same refusal, using a fresh pending request =====
+select set_config('vikka.contact_req_f1', (test_support.submit_request('c0000000-0000-4000-8000-0000000000f2',(now() at time zone 'Asia/Colombo')::date+10,(now() at time zone 'Asia/Colombo')::date+12)->>'id'),true);
+
 
 reset role;
 select set_config('request.jwt.claims', '{"sub":"c0000000-0000-4000-8000-00000000000a","role":"authenticated"}', true);
 set local role authenticated;
 
 select is(
-  (select public.respond_to_request(
+  (select test_support.respond_to_request(
      current_setting('vikka.contact_req_f1')::uuid,
      'rejected',
      'Already lent out this week.'
    ) ->> 'status'),
   'rejected',
-  'The owner declines the L1 request'
+  'The owner declines a fresh pending request'
 );
 
 reset role;
@@ -343,7 +355,7 @@ set local role authenticated;
 select throws_ok(
   $sql$select public.request_contact_details(current_setting('vikka.contact_req_f1')::uuid)$sql$,
   '22023',
-  'Contact details are no longer shared because this request was declined',
+  'Contact details are shared only after acceptance and are unavailable for cancelled or declined requests',
   'A declined request stops sharing the contact details'
 );
 
