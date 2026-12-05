@@ -2,6 +2,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("./components/CommunityFeatures", () => ({
+  LiveNotificationsBell: () => <button type="button" aria-label="Notifications">Notifications</button>,
   LiveNotifications: ({ onReviewListing }: { onReviewListing?: () => void }) => (
     <button type="button" onClick={onReviewListing}>Open approval queue</button>
   ),

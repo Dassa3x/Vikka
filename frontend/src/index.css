@@ -1670,6 +1670,52 @@ section.handoff {
 .account-navigation-links button { display: block; width: 100%; padding: 12px; text-align: left; border-radius: 8px; }
 .account-navigation-links button:hover, .account-navigation-links button:focus-visible { background: var(--mint-soft); color: var(--primary); }
 
+/* A soft floating inbox shortcut for signed-in users on the home page. */
+.notification-bell-wrap { position: relative; flex: none; }
+.notification-bell-floating { position: fixed; z-index: 110; right: 24px; bottom: calc(24px + env(safe-area-inset-bottom)); animation: notification-bell-float 3.6s ease-in-out infinite; }
+.notification-bell-floating:hover { animation-play-state: paused; }
+.notification-bell-trigger { position: relative; width: 60px; height: 60px; display: grid; place-items: center; border: 1px solid rgba(220,231,226,.9); border-radius: 50%; color: var(--ink); background: rgba(255,255,255,.97); box-shadow: 0 12px 34px rgba(23,50,46,.2); cursor: pointer; transition: transform .2s ease, box-shadow .2s ease, color .2s ease; }
+.notification-bell-trigger:hover { transform: translateY(-2px); color: var(--primary); box-shadow: 0 16px 38px rgba(23,50,46,.24); }
+.notification-bell-trigger:focus-visible { outline: 3px solid var(--primary); outline-offset: 3px; }
+.notification-bell-count { position: absolute; top: 1px; right: 1px; min-width: 20px; height: 20px; display: grid; place-items: center; padding: 0 4px; border: 2px solid white; border-radius: 99px; color: white; background: var(--danger); font-size: .65rem; font-weight: 800; line-height: 1; }
+.notification-bell-popover { position: absolute; z-index: 80; top: calc(100% + 10px); right: 0; width: min(390px, calc(100vw - 28px)); max-height: min(70dvh, 580px); display: flex; flex-direction: column; overflow: hidden; border: 1px solid var(--line); border-radius: 16px; background: white; box-shadow: var(--shadow); }
+.notification-bell-floating .notification-bell-popover { top: auto; right: 0; bottom: calc(100% + 14px); width: min(390px, calc(100vw - 32px)); max-height: min(65dvh, 550px); }
+.notification-bell-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 16px 18px; border-bottom: 1px solid var(--line); }
+.notification-bell-heading h2 { margin: 0; font-size: 1.08rem; }
+.notification-bell-heading span { color: var(--muted); font-size: .77rem; font-weight: 700; }
+.notification-bell-list { min-height: 0; display: grid; gap: 8px; overflow-y: auto; margin: 0; padding: 12px; list-style: none; }
+.notification-bell-item { padding: 12px; border: 1px solid var(--line); border-radius: 11px; background: white; overflow-wrap: anywhere; }
+.notification-bell-item.is-unread { border-left: 4px solid var(--primary); background: #fbfdfc; }
+.notification-bell-item-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.notification-bell-item-heading h3 { margin: 0; font-size: .88rem; line-height: 1.35; }
+.notification-bell-unread-label { flex: none; color: var(--warning); font-size: .68rem; font-weight: 700; }
+.notification-bell-item p { margin: 7px 0; color: var(--muted); font-size: .8rem; line-height: 1.45; }
+.notification-bell-item time { color: var(--muted); font-size: .7rem; }
+.notification-bell-item-actions { display: flex; flex-wrap: wrap; gap: 6px 12px; margin-top: 8px; }
+.notification-bell-item-actions button, .notification-bell-message button { min-height: 36px; padding: 5px 8px; border: 0; border-radius: 7px; color: var(--primary); background: transparent; font-size: .76rem; font-weight: 700; text-align: left; }
+.notification-bell-item-actions button:hover, .notification-bell-message button:hover { background: var(--mint-soft); }
+.notification-bell-item-actions button:disabled { opacity: .55; cursor: wait; }
+.notification-bell-message { margin: 0; padding: 18px; color: var(--muted); font-size: .86rem; }
+.notification-bell-error { margin: 0; padding: 12px 16px; color: var(--danger); font-size: .8rem; }
+.notification-bell-view-all { min-height: 46px; flex: none; border: 0; border-top: 1px solid var(--line); color: var(--primary); background: white; font-weight: 700; }
+.notification-bell-view-all:hover { background: var(--mint-soft); }
+@keyframes notification-bell-float {
+  0%,100% { transform: translateY(0); }
+  50% { transform: translateY(-6px); }
+}
+@media (max-width: 760px) {
+  .notification-bell-floating { right: 16px; bottom: calc(16px + env(safe-area-inset-bottom)); }
+  .notification-bell-floating .notification-bell-trigger { width: 58px; height: 58px; }
+  .notification-bell-floating .notification-bell-popover { max-height: min(64dvh, 500px); }
+}
+@media (max-width: 380px) {
+  .notification-bell-floating { right: 12px; bottom: calc(12px + env(safe-area-inset-bottom)); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .notification-bell-floating { animation: none; }
+  .notification-bell-trigger { transition: none; }
+}
+
 /* Live listing lifecycle */
 .live-listing-form { max-width: 860px; padding-top: 32px; padding-bottom: 48px; }
 .live-listing-form fieldset { border: 0; padding: 0; min-width: 0; }
