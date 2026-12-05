@@ -14,7 +14,9 @@ import { useRef, useCallback, useEffect, useState } from "react";
 import {
   MAX_ISSUE_DESCRIPTION,
   REQUEST_ISSUE_STATUS_LABELS,
+  REQUEST_ISSUE_TYPE_LABELS,
   type AdminRequestIssue,
+  type AdminRequestIssueContext,
   type RequestIssueStatus,
   type RequestsService,
 } from "../services/requests";
@@ -48,8 +50,12 @@ export function AdminRequestIssuesQueue({ service }: { service: RequestsService 
   const [actionError, setActionError] = useState("");
   const [busyId, setBusyId] = useState<string | null>(null);
   const actionLock = useRef(false);
-  const [noteFor, setNoteFor] = useState<string | null>(null);
-  const [note, setNote] = useState("");
+  const [decisionReasons, setDecisionReasons] = useState<Record<string, string>>({});
+  const [contextFor, setContextFor] = useState<string | null>(null);
+  const [context, setContext] = useState<AdminRequestIssueContext | null>(null);
+  const [contextLoading, setContextLoading] = useState(false);
+  const [contextError, setContextError] = useState("");
+  const contextLoadVersion = useRef(0);
 
   const loadVersion = useRef(0);
   const load = useCallback(
@@ -75,19 +81,43 @@ export function AdminRequestIssuesQueue({ service }: { service: RequestsService 
     return () => { loadVersion.current++; };
   }, [load]);
 
+  const toggleContext = async (issue: AdminRequestIssue) => {
+    const version = ++contextLoadVersion.current;
+    if (contextFor === issue.id) {
+      setContextFor(null);
+      setContext(null);
+      setContextError("");
+      setContextLoading(false);
+      return;
+    }
+    setContextFor(issue.id);
+    setContext(null);
+    setContextError("");
+    setContextLoading(true);
+    const result = await safeServiceCall(() => service.fetchAdminRequestIssueContext(issue.id));
+    if (version !== contextLoadVersion.current) return;
+    if (result.error) setContextError(result.error.message);
+    else setContext(result.data);
+    setContextLoading(false);
+  };
+
   const decide = async (issue: AdminRequestIssue, decision: "resolved" | "dismissed") => {
+    const reason = (decisionReasons[issue.id] ?? "").trim();
+    if (reason.length < 3 || reason.length > MAX_ISSUE_DESCRIPTION) {
+      setActionError("Enter a resolution reason of 3–2000 characters before closing the issue.");
+      return;
+    }
     if (actionLock.current) return;
     actionLock.current = true;
     setBusyId(issue.id);
     setActionError("");
-    const result = await safeServiceCall(() => service.resolveAdminRequestIssue(issue.id, decision, note));
+    const result = await safeServiceCall(() => service.resolveAdminRequestIssue(issue.id, decision, reason));
     if (result.error) {
       actionLock.current = false; setBusyId(null);
       setActionError(result.error.message);
       return;
     }
-    setNoteFor(null);
-    setNote("");
+    setDecisionReasons(current => { const next = { ...current }; delete next[issue.id]; return next; });
     await load(true);
     actionLock.current = false; setBusyId(null);
   };
@@ -128,79 +158,98 @@ export function AdminRequestIssuesQueue({ service }: { service: RequestsService 
       ) : (
         items.map((issue) => {
           const busy = busyId === issue.id;
+          const currentContext = contextFor === issue.id ? context : null;
+          const decisionReason = decisionReasons[issue.id] ?? "";
           return (
-            <div className="request-card" key={issue.id}>
+            <article className="request-card" key={issue.id}>
               <div>
                 <span className={`badge badge-${issue.status === "open" ? "warning" : "neutral"}`}>
                   {REQUEST_ISSUE_STATUS_LABELS[issue.status]}
                 </span>
                 <h3>{issue.listingTitle}</h3>
                 <p>
-                  {issue.requestType === "rent" ? "Rental" : "Request"} · {issue.requestStatus} · reported{" "}
-                  {dateTime(issue.reportedAt)}
+                  <strong>{REQUEST_ISSUE_TYPE_LABELS[issue.issueType]}</strong> · {issue.requestType === "rent" ? "Rental" : "Request"} · {issue.requestStatus} · reported {dateTime(issue.reportedAt)}
                 </p>
                 <p className="request-detail">
                   <strong>Reported by:</strong> {issue.reporterName ?? "Unknown"} ({issue.reporterRole}) ·{" "}
                   <strong>Other participant:</strong> {issue.otherParticipantName ?? "Unknown"}
                 </p>
-                <p className="request-detail">
-                  <strong>Reason:</strong> {issue.reason}
-                </p>
+                <p className="request-detail"><strong>Statement:</strong> {issue.reason}</p>
                 {issue.description && <small>“{issue.description}”</small>}
                 {issue.status !== "open" && (
                   <p className="request-detail helper">
                     Closed on {dateTime(issue.resolvedAt)}
-                    {issue.resolutionNote ? ` · Note: “${issue.resolutionNote}”` : ""}
+                    {issue.resolutionNote ? ` · Decision reason: “${issue.resolutionNote}”` : ""}
                   </p>
                 )}
               </div>
 
-              {issue.status === "open" && (
-                <div className="request-actions">
-                  <button
-                    type="button"
-                    className="btn btn-primary"
-                    onClick={() => void decide(issue, "resolved")}
-                    disabled={busy}
-                  >
-                    Mark resolved
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-ghost"
-                    onClick={() => void decide(issue, "dismissed")}
-                    disabled={busy}
-                  >
-                    Dismiss
-                  </button>
-                  <button
-                    type="button"
-                    className="link-button"
-                    onClick={() => {
-                      setNoteFor(noteFor === issue.id ? null : issue.id);
-                      setNote("");
-                    }}
-                    disabled={busy}
-                  >
-                    {noteFor === issue.id ? "Hide note" : "Add a note"}
-                  </button>
-                </div>
+              <div className="request-actions">
+                <button type="button" className="btn btn-secondary" onClick={() => void toggleContext(issue)} disabled={busy}>
+                  {contextFor === issue.id ? "Hide transaction history" : "Review transaction history & statements"}
+                </button>
+              </div>
+
+              {contextFor === issue.id && (
+                <section className="request-cancel admin-report-evidence" aria-label="Transaction history and participant statements">
+                  <h4>Transaction history and participant statements</h4>
+                  {contextLoading && <LoadingBlock label="Loading transaction history…" />}
+                  {contextError && <p className="error-text" role="alert">{contextError}</p>}
+                  {currentContext && (
+                    <>
+                      <p><strong>Request:</strong> {currentContext.request.id} · {currentContext.request.status}</p>
+                      <p><strong>Participants:</strong> {currentContext.request.requesterName} (requester) · {currentContext.request.ownerName} (owner)</p>
+                      <p><strong>Created:</strong> {dateTime(currentContext.request.createdAt)}
+                        {currentContext.request.decidedAt ? ` · Accepted/decided: ${dateTime(currentContext.request.decidedAt)}` : ""}
+                        {currentContext.request.handedOverAt ? ` · Handed over: ${dateTime(currentContext.request.handedOverAt)}` : ""}
+                        {currentContext.request.completedAt ? ` · Completed: ${dateTime(currentContext.request.completedAt)}` : ""}
+                        {currentContext.request.cancelledAt ? ` · Cancelled: ${dateTime(currentContext.request.cancelledAt)}` : ""}
+                      </p>
+                      {currentContext.request.startDate && <p><strong>Rental dates:</strong> {currentContext.request.startDate} – {currentContext.request.endDate}</p>}
+                      {currentContext.request.selectedGuarantee && <p><strong>Selected guarantee:</strong> {currentContext.request.selectedGuarantee}</p>}
+                      {currentContext.request.agreedPrice !== null && <p><strong>Agreed amount:</strong> Rs. {currentContext.request.agreedPrice.toLocaleString("en-LK")}{currentContext.request.rentalDays ? ` · ${currentContext.request.rentalDays} days` : ""}</p>}
+                      {currentContext.request.message && <p><strong>Request message:</strong> {currentContext.request.message}</p>}
+                      {currentContext.request.decisionNote && <p><strong>Owner decision note:</strong> {currentContext.request.decisionNote}</p>}
+                      {currentContext.request.cancellationReason && <p><strong>Cancellation reason:</strong> {currentContext.request.cancellationReason}</p>}
+                      <h5>Statements ({currentContext.statements.length})</h5>
+                      {currentContext.statements.length === 0 && <p>No participant statements are attached to this request.</p>}
+                      {currentContext.statements.map(statement => (
+                        <article className="panel" key={statement.id}>
+                          <p><strong>{statement.reporterName}</strong> ({statement.reporterRole}) · {REQUEST_ISSUE_TYPE_LABELS[statement.issueType]} · {dateTime(statement.reportedAt)}</p>
+                          <p><strong>Statement:</strong> {statement.reason}</p>
+                          {statement.description && <p style={{ whiteSpace: "pre-wrap" }}>{statement.description}</p>}
+                          <p><strong>Status:</strong> {REQUEST_ISSUE_STATUS_LABELS[statement.status]}</p>
+                          {statement.resolutionNote && <p><strong>Decision reason:</strong> {statement.resolutionNote}</p>}
+                        </article>
+                      ))}
+                    </>
+                  )}
+                </section>
               )}
 
-              {issue.status === "open" && noteFor === issue.id && (
-                <div className="request-cancel">
+              {issue.status === "open" && (
+                <section className="request-cancel" aria-label="Resolve or dismiss this issue">
                   <label>
-                    Note for the record (optional)
+                    Decision reason (required for either outcome)
                     <textarea
-                      value={note}
+                      value={decisionReason}
                       maxLength={MAX_ISSUE_DESCRIPTION}
-                      onChange={(event) => setNote(event.target.value)}
-                      placeholder="What was done about this report?"
+                      onChange={event => setDecisionReasons(current => ({ ...current, [issue.id]: event.target.value }))}
+                      placeholder="Record what the review found and why this issue is resolved or dismissed."
+                      disabled={busy}
                     />
                   </label>
-                </div>
+                  <div className="request-actions">
+                    <button type="button" className="btn btn-primary" onClick={() => void decide(issue, "resolved")} disabled={busy || decisionReason.trim().length < 3}>
+                      {busy ? "Saving…" : "Mark resolved"}
+                    </button>
+                    <button type="button" className="btn btn-ghost" onClick={() => void decide(issue, "dismissed")} disabled={busy || decisionReason.trim().length < 3}>
+                      Dismiss
+                    </button>
+                  </div>
+                </section>
               )}
-            </div>
+            </article>
           );
         })
       )}

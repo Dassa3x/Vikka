@@ -3,7 +3,7 @@ begin;
 -- Day 2 (03 Dec 2026) - listing management: owner edits, resubmission,
 -- deactivation and delete protection (migration 20261203100000).
 
-select plan(37);
+select plan(38);
 
 -- ===== Fixture (as superuser) =====
 -- Seller A and User B are confirmed students with a registration number.
@@ -47,11 +47,13 @@ select is(
   'requests.listing_id is ON DELETE RESTRICT'
 );
 
-select is(
-  (select confdeltype from pg_constraint
-    where conrelid = 'public.listing_moderation_log'::regclass and conname = 'listing_moderation_log_listing_id_fkey'),
-  'r',
-  'listing_moderation_log.listing_id is ON DELETE RESTRICT'
+select ok(
+  not exists (
+    select 1 from pg_constraint
+    where conrelid = 'public.listing_moderation_log'::regclass
+      and conname = 'listing_moderation_log_listing_id_fkey'
+  ),
+  'The moderation log keeps historical listing UUIDs without blocking an audited delete'
 );
 
 -- ===== Admin: the rejection that the seller later corrects =====
@@ -258,9 +260,14 @@ select lives_ok(
   'The owner deactivates a published listing that has a request'
 );
 
-select throws_ok(
+select lives_ok(
   $sql$delete from public.listings where id = 'ba000000-0000-4000-8000-000000000005'$sql$,
-  '23503',
+  'A direct DELETE is filtered when request history depends on the listing'
+);
+
+select is(
+  (select count(*)::int from public.listings where id = 'ba000000-0000-4000-8000-000000000005'),
+  1,
   'A listing with a request cannot be deleted, even after it was deactivated'
 );
 

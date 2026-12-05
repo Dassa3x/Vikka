@@ -1,6 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { describe, expect, it, vi } from "vitest";
-import { isListingImageFileName, isListingImagePath } from "../../../supabase/functions/_shared/listing-photo-urls";
+import { createListingPhotoUrlsHandler, isListingImageFileName, isListingImagePath } from "../../../supabase/functions/_shared/listing-photo-urls";
 import { PHOTO_BATCH_SIZE, chunkListingIds, fetchSignedPhotos } from "./photos";
 
 const SELLER = "a6000000-0000-4000-8000-000000000001";
@@ -102,6 +102,60 @@ describe("fetchSignedPhotos", () => {
 
     expect(result.data.failedListingIds).toEqual([LISTING]);
     expect(result.error?.code).toBe("photo_urls_failed");
+  });
+});
+
+describe("admin moderation photo access", () => {
+  it("lets admins inspect photos of a reported listing after it leaves public view", async () => {
+    const createSignedUrls = vi.fn(async (paths: string[]) => paths.map(path => ({
+      signedUrl: `https://signed.test/${path}`,
+      path,
+    })));
+    const handler = createListingPhotoUrlsHandler({
+      resolveCaller: async () => ({ id: "admin-user" }),
+      getListings: async ids => ids.map(id => ({ id, seller_id: SELLER, status: "rejected" })),
+      getRole: async () => "admin",
+      getImages: async () => [{
+        id: "photo-1", listing_id: LISTING, storage_path: `${SELLER}/${LISTING}/front.jpg`, sort_order: 0,
+      }],
+      createSignedUrls,
+    });
+
+    const response = await handler(new Request("https://supabase.test/functions/v1/listing-photo-urls", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ listingIds: [LISTING] }),
+    }));
+    const body = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(body.photos[LISTING]).toEqual([{
+      id: "photo-1", url: `https://signed.test/${SELLER}/${LISTING}/front.jpg`, sortOrder: 0,
+    }]);
+    expect(createSignedUrls).toHaveBeenCalledWith([`${SELLER}/${LISTING}/front.jpg`], expect.any(Number));
+  });
+
+  it("does not expose a rejected listing photo to a non-admin", async () => {
+    const createSignedUrls = vi.fn();
+    const handler = createListingPhotoUrlsHandler({
+      resolveCaller: async () => ({ id: "student-user" }),
+      getListings: async ids => ids.map(id => ({ id, seller_id: SELLER, status: "rejected" })),
+      getRole: async () => "buyer",
+      getImages: async () => [{
+        id: "photo-1", listing_id: LISTING, storage_path: `${SELLER}/${LISTING}/front.jpg`, sort_order: 0,
+      }],
+      createSignedUrls,
+    });
+
+    const response = await handler(new Request("https://supabase.test/functions/v1/listing-photo-urls", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ listingIds: [LISTING] }),
+    }));
+    const body = await response.json();
+
+    expect(body.photos).toEqual({});
+    expect(createSignedUrls).not.toHaveBeenCalled();
   });
 });
 

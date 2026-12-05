@@ -120,7 +120,7 @@ export function NotificationsPanel({
       </div>
 
       <p className="helper">
-        Notifications are written when a request changes, an admin reviews a listing, or a listing enters the review queue. Overdue rentals are shown on the request itself, not here.
+        Notifications are written when a request changes, an admin reviews or removes a listing, or a listing enters the review queue. Overdue rentals are shown on the request itself, not here.
       </p>
 
       {actionError && (

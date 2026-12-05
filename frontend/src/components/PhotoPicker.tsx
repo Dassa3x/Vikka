@@ -21,12 +21,16 @@ export function PhotoPicker({
   onChange,
   disabled = false,
   existingCount = 0,
+  maxPhotos = MAX_PHOTOS,
+  maxPhotoBytes = MAX_PHOTO_BYTES,
 }: {
   files: File[];
   onChange: (files: File[]) => void;
   disabled?: boolean;
   /** Photos already saved on the listing; they count towards the maximum. */
   existingCount?: number;
+  maxPhotos?: number;
+  maxPhotoBytes?: number;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [error, setError] = useState("");
@@ -43,7 +47,7 @@ export function PhotoPicker({
   const addFiles = (incoming: File[]) => {
     if (incoming.length === 0) return;
 
-    const problem = checkPhotoSelection(incoming, files.length + existingCount);
+    const problem = checkPhotoSelection(incoming, files.length + existingCount, maxPhotos, maxPhotoBytes);
     if (problem) {
       setError(problem);
       return;
@@ -71,7 +75,7 @@ export function PhotoPicker({
     onChange(files.filter((_, position) => position !== index));
   };
 
-  const full = files.length + existingCount >= MAX_PHOTOS;
+  const full = files.length + existingCount >= maxPhotos;
 
   return (
     <div>
@@ -86,11 +90,11 @@ export function PhotoPicker({
       >
         <strong>
           {full
-            ? `Maximum of ${MAX_PHOTOS} photos reached`
-            : `Add up to ${MAX_PHOTOS} photos of the actual item`}
+            ? `Maximum of ${maxPhotos} photos reached`
+            : `Add up to ${maxPhotos} photos of the actual item`}
         </strong>
         <span>
-          JPG or PNG, up to {MAX_PHOTO_BYTES / MEGABYTE} MB each · {files.length + existingCount} of {MAX_PHOTOS} selected
+          JPG or PNG, up to {maxPhotoBytes / MEGABYTE} MB each · {files.length + existingCount} of {maxPhotos} selected
         </span>
 
         <input

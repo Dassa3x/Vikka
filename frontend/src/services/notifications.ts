@@ -18,7 +18,8 @@ export type NotificationKind =
   | "return_reported"
   | "listing_approved"
   | "listing_rejected"
-  | "listing_submitted";
+  | "listing_submitted"
+  | "listing_removed";
 
 export type AppNotification = {
   id: string;

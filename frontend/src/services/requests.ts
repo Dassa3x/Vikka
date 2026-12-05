@@ -149,6 +149,17 @@ export type RequestContact = {
 export const REQUEST_ISSUE_STATUSES = ["open", "resolved", "dismissed"] as const;
 export type RequestIssueStatus = (typeof REQUEST_ISSUE_STATUSES)[number];
 
+export const REQUEST_ISSUE_TYPES = ["not_received", "condition_or_damage", "return_dispute", "guarantee", "communication", "other"] as const;
+export type RequestIssueType = (typeof REQUEST_ISSUE_TYPES)[number];
+export const REQUEST_ISSUE_TYPE_LABELS: Record<RequestIssueType, string> = {
+  not_received: "Item not received",
+  condition_or_damage: "Condition or damage",
+  return_dispute: "Return dispute",
+  guarantee: "Guarantee or agreement",
+  communication: "Communication problem",
+  other: "Other transaction issue",
+};
+
 export const REQUEST_ISSUE_STATUS_LABELS: Record<RequestIssueStatus, string> = {
   open: "Open",
   resolved: "Resolved",
@@ -163,6 +174,7 @@ export type RequestIssue = {
   requestType: ListingType;
   requestStatus: RequestStatus;
   reporterRole: "requester" | "owner";
+  issueType: RequestIssueType;
   reason: string;
   description: string | null;
   status: RequestIssueStatus;
@@ -178,6 +190,56 @@ export type AdminRequestIssue = RequestIssue & {
   otherParticipantId: string;
   otherParticipantName: string | null;
   resolvedBy: string | null;
+};
+
+export type AdminIssueStatement = {
+  id: string;
+  reporterId: string;
+  reporterName: string;
+  reporterRole: "requester" | "owner";
+  issueType: RequestIssueType;
+  reason: string;
+  description: string | null;
+  status: RequestIssueStatus;
+  reportedAt: string;
+  resolvedAt: string | null;
+  resolutionNote: string | null;
+};
+
+export type AdminRequestIssueContext = {
+  issueId: string;
+  issueType: RequestIssueType;
+  request: {
+    id: string;
+    listingId: string;
+    listingTitle: string;
+    requestType: ListingType;
+    status: RequestStatus;
+    startDate: string | null;
+    endDate: string | null;
+    createdAt: string;
+    updatedAt: string;
+    decidedAt: string | null;
+    handedOverAt: string | null;
+    completedAt: string | null;
+    cancelledAt: string | null;
+    cancelledBy: string | null;
+    cancellationReason: string | null;
+    decisionNote: string | null;
+    message: string | null;
+    selectedGuarantee: string | null;
+    agreedPrice: number | null;
+    rentalDays: number | null;
+    listingSnapshot: Record<string, unknown>;
+    agreedTerms: Record<string, unknown>;
+    ownerHandoverConfirmedAt: string | null;
+    requesterHandoverConfirmedAt: string | null;
+    ownerReturnConfirmedAt: string | null;
+    requesterReturnConfirmedAt: string | null;
+    requesterName: string;
+    ownerName: string;
+  };
+  statements: AdminIssueStatement[];
 };
 
 export type BookedRange = { startDate: string; endDate: string };
@@ -364,6 +426,7 @@ type IssueRow = {
   request_type: ListingType;
   request_status: RequestStatus;
   reporter_role: "requester" | "owner";
+  issue_type?: RequestIssueType;
   reason: string;
   description: string | null;
   status: RequestIssueStatus;
@@ -379,6 +442,7 @@ const toIssue = (row: IssueRow): RequestIssue => ({
   requestType: row.request_type,
   requestStatus: row.request_status,
   reporterRole: row.reporter_role === "owner" ? "owner" : "requester",
+  issueType: REQUEST_ISSUE_TYPES.includes(row.issue_type ?? "other") ? (row.issue_type ?? "other") as RequestIssueType : "other",
   reason: row.reason,
   description: row.description,
   status: row.status,
@@ -604,6 +668,7 @@ export function createRequestsService(client: SupabaseClient) {
     requestId: string,
     reason: string,
     description?: string,
+    issueType: RequestIssueType = "other",
   ): Promise<ServiceResult<{ id: string; requestId: string; status: RequestIssueStatus; reportedAt: string }>> {
     const trimmedReason = reason.trim();
     if (trimmedReason.length < 3 || trimmedReason.length > MAX_ISSUE_REASON) {
@@ -619,12 +684,16 @@ export function createRequestsService(client: SupabaseClient) {
         message: `The description must be ${MAX_ISSUE_DESCRIPTION} characters or fewer.`,
       });
     }
+    if (!REQUEST_ISSUE_TYPES.includes(issueType)) {
+      return fail({ code: "validation", message: "Choose a transaction issue type." });
+    }
 
     try {
       const { data, error } = await client.rpc("report_request_issue", {
         p_request_id: requestId,
         p_reason: trimmedReason,
         p_description: trimmedDescription || null,
+        p_issue_type: issueType,
       });
       if (error) return requestError(error, "The issue could not be reported.");
       const row = data as { id: string; request_id: string; status: RequestIssueStatus; reported_at: string };
@@ -650,7 +719,7 @@ export function createRequestsService(client: SupabaseClient) {
     status: RequestIssueStatus | "all" = "open",
   ): Promise<ServiceResult<AdminRequestIssue[]>> {
     try {
-      const { data, error } = await client.rpc("admin_list_request_issues", { p_status: status });
+      const { data, error } = await client.rpc("admin_list_request_issues_dashboard", { p_status: status });
       if (error) return requestError(error, "The issue queue could not be loaded.");
       return ok(
         ((data ?? []) as Array<IssueRow & {
@@ -673,6 +742,72 @@ export function createRequestsService(client: SupabaseClient) {
     }
   }
 
+  async function fetchAdminRequestIssueContext(issueId: string): Promise<ServiceResult<AdminRequestIssueContext>> {
+    try {
+      const { data, error } = await client.rpc("admin_get_request_issue_context", { p_issue_id: issueId });
+      if (error) return requestError(error, "The transaction history could not be loaded.");
+      const row = data as {
+        issue_id?: string;
+        issue_type?: string;
+        request?: Record<string, unknown>;
+        statements?: Array<Record<string, unknown>>;
+      } | null;
+      const request = row?.request;
+      if (!row?.issue_id || !request) throw new Error("Unconfirmed transaction-history response");
+      const issueType = (value: unknown): RequestIssueType => REQUEST_ISSUE_TYPES.includes(value as RequestIssueType) ? value as RequestIssueType : "other";
+      const statements = (row.statements ?? []).map(statement => ({
+        id: String(statement.id ?? ""),
+        reporterId: String(statement.reporter_id ?? ""),
+        reporterName: String(statement.reporter_name ?? "Unknown"),
+        reporterRole: statement.reporter_role === "owner" ? "owner" as const : "requester" as const,
+        issueType: issueType(statement.issue_type),
+        reason: String(statement.reason ?? ""),
+        description: statement.description == null ? null : String(statement.description),
+        status: statement.status as RequestIssueStatus,
+        reportedAt: String(statement.reported_at ?? ""),
+        resolvedAt: statement.resolved_at == null ? null : String(statement.resolved_at),
+        resolutionNote: statement.resolution_note == null ? null : String(statement.resolution_note),
+      }));
+      return ok({
+        issueId: row.issue_id,
+        issueType: issueType(row.issue_type),
+        request: {
+          id: String(request.id ?? ""),
+          listingId: String(request.listing_id ?? ""),
+          listingTitle: String(request.listing_title ?? "Listing history"),
+          requestType: String(request.request_type ?? "sell") as ListingType,
+          status: String(request.status ?? "pending") as RequestStatus,
+          startDate: request.start_date == null ? null : String(request.start_date).slice(0, 10),
+          endDate: request.end_date == null ? null : String(request.end_date).slice(0, 10),
+          createdAt: String(request.created_at ?? ""),
+          updatedAt: String(request.updated_at ?? ""),
+          decidedAt: request.decided_at == null ? null : String(request.decided_at),
+          handedOverAt: request.handed_over_at == null ? null : String(request.handed_over_at),
+          completedAt: request.completed_at == null ? null : String(request.completed_at),
+          cancelledAt: request.cancelled_at == null ? null : String(request.cancelled_at),
+          cancelledBy: request.cancelled_by == null ? null : String(request.cancelled_by),
+          cancellationReason: request.cancellation_reason == null ? null : String(request.cancellation_reason),
+          decisionNote: request.decision_note == null ? null : String(request.decision_note),
+          message: request.message == null ? null : String(request.message),
+          selectedGuarantee: request.selected_guarantee == null ? null : String(request.selected_guarantee),
+          agreedPrice: numberOrNull(request.agreed_price as number | string | null),
+          rentalDays: numberOrNull(request.rental_days as number | string | null),
+          listingSnapshot: (request.listing_snapshot ?? {}) as Record<string, unknown>,
+          agreedTerms: (request.agreed_terms ?? {}) as Record<string, unknown>,
+          ownerHandoverConfirmedAt: request.owner_handover_confirmed_at == null ? null : String(request.owner_handover_confirmed_at),
+          requesterHandoverConfirmedAt: request.requester_handover_confirmed_at == null ? null : String(request.requester_handover_confirmed_at),
+          ownerReturnConfirmedAt: request.owner_return_confirmed_at == null ? null : String(request.owner_return_confirmed_at),
+          requesterReturnConfirmedAt: request.requester_return_confirmed_at == null ? null : String(request.requester_return_confirmed_at),
+          requesterName: String(request.requester_name ?? "Unknown"),
+          ownerName: String(request.owner_name ?? "Unknown"),
+        },
+        statements,
+      });
+    } catch (error) {
+      return requestError(error, "The transaction history could not be loaded. Please try again.");
+    }
+  }
+
   /**
    * Records an admin decision. The decision is the outcome of the review; it
    * completes nothing by itself - the participants continue the transaction
@@ -685,10 +820,10 @@ export function createRequestsService(client: SupabaseClient) {
     note?: string,
   ): Promise<ServiceResult<{ id: string; status: RequestIssueStatus; resolvedAt: string | null; resolutionNote: string | null }>> {
     const trimmedNote = (note ?? "").trim();
-    if (trimmedNote.length > MAX_ISSUE_DESCRIPTION) {
+    if (trimmedNote.length < 3 || trimmedNote.length > MAX_ISSUE_DESCRIPTION) {
       return fail({
         code: "validation",
-        message: `The resolution note must be ${MAX_ISSUE_DESCRIPTION} characters or fewer.`,
+        message: `Enter a resolution reason of 3–${MAX_ISSUE_DESCRIPTION} characters.`,
       });
     }
 
@@ -761,6 +896,7 @@ export function createRequestsService(client: SupabaseClient) {
     reportRequestIssue,
     fetchMyRequestIssues,
     fetchAdminRequestIssues,
+    fetchAdminRequestIssueContext,
     resolveAdminRequestIssue,
     fetchSentRequests,
     fetchReceivedRequests,

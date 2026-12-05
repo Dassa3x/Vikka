@@ -6,7 +6,7 @@
 //   1. Who may see the listing (the approval check):
 //        approved listing            -> anyone (guests included)
 //        any listing of the caller   -> the seller who owns it
-//        pending listing             -> an admin (the moderation queue)
+//        any existing listing        -> an admin (moderation evidence/review)
 //      Everything else is refused by leaving the listing out of the answer.
 //
 //   2. Whether the stored path really belongs to that listing. A path must be
@@ -215,9 +215,9 @@ export function createListingPhotoUrlsHandler(deps: PhotoUrlDeps) {
 
       // The approval check. Anything that fails it is simply not returned.
       const allowed = listings.filter((listing) => {
+        if (isAdmin) return true;
         if (listing.status === "approved") return true;
         if (caller && listing.seller_id === caller.id) return true;
-        if (isAdmin && listing.status === "pending") return true;
         return false;
       });
 

@@ -1,11 +1,12 @@
 import { safeServiceCall } from "../lib/safe-service-call";
 import { WishlistButton } from "./Wishlist";
-import { DEFAULT_RENTAL_GUARANTEES, MAX_CUSTOM_GUARANTEE_OPTIONS, MAX_RENTAL_GUARANTEE_OPTIONS, effectiveRentalGuarantees, rentalGuarantees } from "../lib/guarantees";
+import { DEFAULT_RENTAL_GUARANTEES, MAX_CUSTOM_GUARANTEE_OPTIONS, effectiveRentalGuarantees, rentalGuarantees } from "../lib/guarantees";
 import { ListingCommunity } from "./CommunityFeatures";
 import { RequestEntry } from "./LiveRequests";
-import { useEffect, useState, useRef } from "react";
+import { useCallback, useEffect, useState, useRef } from "react";
 import { supabase } from "../lib/supabase";
-import { createListingsService, LISTING_STATUS_LABELS, LISTING_TYPES, LISTING_CONDITIONS, LISTING_LOCATIONS, parsePrice, validateListingDraft, type ListingDraftInput, type ListingRecord } from "../services/listings";
+import { createListingsService, DEFAULT_LISTING_INPUT_LIMITS, LISTING_STATUS_LABELS, LISTING_TYPES, LISTING_CONDITIONS, LISTING_LOCATIONS, parsePrice, validateListingDraft, type ListingDraftInput, type ListingInputLimits, type ListingRecord, type ListingImageRecord } from "../services/listings";
+import { createAdminService } from "../services/admin";
 import { createMarketplaceService, formatPrice, type BrowseResult, type ListingSummary, type CategoryRecord, type BrowseSort } from "../services/marketplace";
 import { createModerationService } from "../services/moderation";
 import { PhotoPicker } from "./PhotoPicker";
@@ -14,6 +15,7 @@ import { ErrorBlock, LoadingBlock } from "./Feedback";
 
 const listings = createListingsService(supabase);
 const marketplace = createMarketplaceService(supabase);
+const marketplaceSettings = createAdminService(supabase);
 const moderation = createModerationService(supabase);
 const emptyDraft: ListingDraftInput = { listingType: "rent", title: "", description: "", categoryId: null, location: "", condition: "", price: null, guaranteeOptions: [...DEFAULT_RENTAL_GUARANTEES] };
 const isSuggestedGuarantee = (option: string) => (DEFAULT_RENTAL_GUARANTEES as readonly string[]).includes(option);
@@ -43,7 +45,13 @@ export function LiveListingForm({ close, existing }: { close: () => void; existi
   const [draft, setDraft] = useState<ListingDraftInput>(existing ? { listingType: existing.listing_type, title: existing.title, description: existing.description ?? "", categoryId: existing.category_id, location: existing.location, condition: existing.condition ?? "", price: existing.price, guaranteeOptions: effectiveRentalGuarantees(existing.guarantee_options ?? [], existing.guarantee_options_explicit === true), pickupLocation: existing.pickup_location } : emptyDraft);
   const [price, setPrice] = useState(existing?.price == null ? "" : String(existing.price));
   const [files, setFiles] = useState<File[]>([]);
+  const [savedPhotos, setSavedPhotos] = useState<Array<ListingImageRecord & { url: string | null }>>([]);
+  const [photosLoading, setPhotosLoading] = useState(Boolean(existing));
+  const [photoError, setPhotoError] = useState("");
+  const [photoBusyId, setPhotoBusyId] = useState<string | null>(null);
   const [categories, setCategories] = useState<CategoryRecord[]>([]);
+  const [listingLimits, setListingLimits] = useState<ListingInputLimits>(DEFAULT_LISTING_INPUT_LIMITS);
+  const [limitsWarning, setLimitsWarning] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [savedId, setSavedId] = useState<string | null>(existing?.id ?? null);
@@ -56,18 +64,61 @@ export function LiveListingForm({ close, existing }: { close: () => void; existi
   const customGuarantees = draft.guaranteeOptions
     .map((option, index) => ({ option, index }))
     .filter(({ option }) => !isSuggestedGuarantee(option));
+  const selectedDefaultGuarantees = draft.guaranteeOptions.filter(isSuggestedGuarantee).length;
+  const maxCustomGuarantees = Math.min(MAX_CUSTOM_GUARANTEE_OPTIONS, Math.max(0, listingLimits.maxGuaranteeOptions - selectedDefaultGuarantees));
+  const selectedCategory = categories.find(category => category.id === draft.categoryId);
+  const requiresCondition = selectedCategory?.requires_condition ?? true;
   useEffect(() => { let active = true; void safeServiceCall(() => marketplace.fetchCategories()).then(result => { if (active) { if (result.error) setError(result.error.message); else setCategories(result.data); } }); return () => { active = false; }; }, []);
+  useEffect(() => { let active = true; void safeServiceCall(() => marketplaceSettings.fetchMarketplaceSettings()).then(result => { if (!active) return; if (result.error) setLimitsWarning("Current marketplace limits could not be loaded; the server will still enforce the active rules."); else { setListingLimits(result.data.limits); setLimitsWarning(""); } }); return () => { active = false; }; }, []);
+  const photoLoadVersion = useRef(0);
+  const refreshSavedPhotos = useCallback(async (listingId: string) => {
+    const version = ++photoLoadVersion.current;
+    setPhotosLoading(true);
+    setPhotoError("");
+    const own = await safeServiceCall(() => listings.fetchOwnListing(listingId));
+    if (version !== photoLoadVersion.current) return;
+    if (own.error) {
+      setPhotoError(own.error.message);
+      setPhotosLoading(false);
+      return;
+    }
+    const signed = await listings.fetchOwnListingPhotos([listingId]);
+    if (version !== photoLoadVersion.current) return;
+    const signedById = new Map((signed.data.photos[listingId] ?? []).map(photo => [photo.id, photo.url]));
+    setSavedPhotos(own.data.images.map(image => ({ ...image, url: signedById.get(image.id) ?? null })));
+    setPhotoError(signed.error?.message ?? "");
+    setPhotosLoading(false);
+  }, []);
+  useEffect(() => {
+    if (!existing) return;
+    void refreshSavedPhotos(existing.id);
+    return () => { photoLoadVersion.current++; };
+  }, [existing?.id, refreshSavedPhotos]);
+  async function removeSavedPhoto(photo: ListingImageRecord & { url: string | null }) {
+    if (!existing || photoBusyId) return;
+    setPhotoBusyId(photo.id);
+    setPhotoError("");
+    const result = await safeServiceCall(() => listings.removeListingPhoto(existing.id, photo.id, photo.storage_path));
+    setPhotoBusyId(null);
+    if (result.error) {
+      setPhotoError(result.error.message);
+      return;
+    }
+    setSavedPhotos(current => current.filter(image => image.id !== photo.id));
+    setPhotosSaved(false);
+    if (!result.data.storageRemoved) setPhotoError("The photo was removed from the listing, but its stored file could not be cleaned up.");
+  }
   async function save(submit: boolean) {
     if (lock.current || uncertainCreate) return;
-    const parsed = parsePrice(draft.listingType, price);
+    const parsed = parsePrice(draft.listingType, price, listingLimits.maxPrice);
     const input = { ...draft, price: parsed.price, guaranteeOptions: draft.listingType === "rent" ? rentalGuarantees(draft.guaranteeOptions) : [] };
-    const validation = Object.values(validateListingDraft(input));
+    const validation = Object.values(validateListingDraft(input, listingLimits, { requiresCondition }));
     if (parsed.error || validation.length || (submit && !terms)) { setError(parsed.error || validation.join(" ") || "Confirm the item follows the policy."); return; }
     lock.current = true; setBusy(true); setError("");
     try {
       let id = savedId;
       const previousId = id;
-      const saved = previousId ? await safeServiceCall(() => listings.updateOwnListing(previousId, input)) : await safeServiceCall(() => listings.createDraftListing(input));
+      const saved = previousId ? await safeServiceCall(() => listings.updateOwnListing(previousId, input, listingLimits, { requiresCondition })) : await safeServiceCall(() => listings.createDraftListing(input, listingLimits, { requiresCondition }));
       if (saved.error) {
         if (!previousId && ["unexpected", "network", "unknown", "invalid_response"].includes(saved.error.code)) {
           setUncertainCreate(true);
@@ -77,9 +128,14 @@ export function LiveListingForm({ close, existing }: { close: () => void; existi
       }
       id = saved.data.id; setSavedId(id);
       if (!photosSaved) {
-        const upload = await safeServiceCall(() => listings.uploadListingPhotos(id, files));
+        const uploadedFiles = files;
+        const upload = await safeServiceCall(() => listings.uploadListingPhotos(id, uploadedFiles, listingLimits));
         if (upload.error) { setError(`${upload.error.message} Your draft is saved in My Listings. Retry here without creating another listing.`); return; }
         setPhotosSaved(true);
+        if (uploadedFiles.length > 0) {
+          setFiles([]);
+          await refreshSavedPhotos(id);
+        }
       }
       if (submit) {
         const result = await safeServiceCall(() => listings.submitListingForReview(id));
@@ -89,21 +145,22 @@ export function LiveListingForm({ close, existing }: { close: () => void; existi
     } catch { setError("The listing update could not be confirmed. Check My Listings before retrying."); } finally { lock.current = false; setBusy(false); }
   }
   if (done) return <main className="section"><div className="panel"><h1>Your listing is awaiting admin approval</h1><p>It is saved, but not public yet. Check My Listings for the decision and any rejection reason.</p><button className="btn btn-primary" onClick={close}>Return to dashboard</button></div></main>;
-  return <main className="section live-listing-form"><button className="back-link" disabled={busy} onClick={close}>← Back to dashboard</button><h1>{existing ? "Edit listing details" : "Post an item"}</h1><p>Save a draft or submit for admin review. Only approved listings are public.</p>
+  return <main className="section live-listing-form"><button className="back-link" disabled={busy || photoBusyId !== null} onClick={close}>← Back to dashboard</button><h1>{existing ? "Edit listing details" : "Post an item"}</h1><p>Save a draft or submit for admin review. Only approved listings are public.</p>
+    {limitsWarning && <p role="status" className="helper">{limitsWarning}</p>}
     <form className="panel form-stack" onSubmit={event => { event.preventDefault(); void save(true); }}>
-      <fieldset disabled={busy || uncertainCreate} className="form-stack">
+      <fieldset disabled={busy || uncertainCreate || photoBusyId !== null} className="form-stack">
         <label>Listing type<select value={draft.listingType} onChange={e => patch({ listingType: e.target.value as ListingDraftInput["listingType"] })}>{LISTING_TYPES.map(type => <option key={type} value={type}>{type.toUpperCase()}</option>)}</select></label>
-        <label>Listing title<input value={draft.title} maxLength={120} onChange={e => patch({ title: e.target.value })} required /></label>
-        <label>Description<textarea value={draft.description} maxLength={2000} onChange={e => patch({ description: e.target.value })} required /></label>
+        <label>Listing title<input value={draft.title} maxLength={listingLimits.maxTitleChars} onChange={e => patch({ title: e.target.value })} required /></label>
+        <label>Description<textarea value={draft.description} maxLength={listingLimits.maxDescriptionChars} onChange={e => patch({ description: e.target.value })} required /></label>
         <div className="split-fields"><label>Category<select value={draft.categoryId ?? ""} onChange={e => patch({ categoryId: Number(e.target.value) || null })} required><option value="">Select category</option>{categories.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
-        <label>Condition<select value={draft.condition} onChange={e => patch({ condition: e.target.value })} required><option value="">Select condition</option>{LISTING_CONDITIONS.map(c => <option key={c}>{c}</option>)}</select></label></div>
+        <label>Condition{requiresCondition ? "" : " (optional)"}<select value={draft.condition} onChange={e => patch({ condition: e.target.value })} required={requiresCondition}><option value="">Select condition</option>{LISTING_CONDITIONS.map(c => <option key={c}>{c}</option>)}</select></label></div>
         <label>General area<select value={draft.location} onChange={e => patch({ location: e.target.value })} required><option value="">Select area</option>{LISTING_LOCATIONS.map(l => <option key={l}>{l}</option>)}</select></label>
-        <label>{draft.listingType === "rent" ? "Daily price (Rs.)" : "Price (Rs.)"}<input type="number" min="0" step="0.01" disabled={draft.listingType === "donate"} value={draft.listingType === "donate" ? "0" : price} onChange={e => setPrice(e.target.value)} /></label>
+        <label>{draft.listingType === "rent" ? "Daily price (Rs.)" : "Price (Rs.)"}<input type="number" min="0" max={listingLimits.maxPrice} step="0.01" disabled={draft.listingType === "donate"} value={draft.listingType === "donate" ? "0" : price} onChange={e => setPrice(e.target.value)} /></label>
         {draft.listingType === "exchange" && <p>Cash amount is optional for exchanges. Describe the item you want in the description.</p>}
         {draft.listingType === "rent" && (
           <fieldset className="form-stack">
             <legend>Guarantee options</legend>
-            <p>Tick the guarantees you will offer. Add up to five custom options; the renter chooses from the options selected here.</p>
+            <p>Tick the guarantees you will offer. Add up to {maxCustomGuarantees} custom option{maxCustomGuarantees === 1 ? "" : "s"}; the renter chooses from the options selected here. Total limit: {listingLimits.maxGuaranteeOptions}.</p>
             {DEFAULT_RENTAL_GUARANTEES.map(option => (
               <label className="check-row" key={option}>
                 <input
@@ -140,14 +197,35 @@ export function LiveListingForm({ close, existing }: { close: () => void; existi
             <button
               type="button"
               className="btn btn-secondary"
-              disabled={draft.guaranteeOptions.length >= MAX_RENTAL_GUARANTEE_OPTIONS || customGuarantees.length >= MAX_CUSTOM_GUARANTEE_OPTIONS}
+              disabled={draft.guaranteeOptions.length >= listingLimits.maxGuaranteeOptions || customGuarantees.length >= maxCustomGuarantees}
               onClick={() => patch({ guaranteeOptions: [...draft.guaranteeOptions, ""] })}
             >Add custom guarantee</button>
             <p className="helper">Say whether each option is a visual-only check or temporary custody. Do not use document custody where law or issuer rules prohibit it. Never copy, photograph or upload an ID. Remove any option you cannot safely offer.</p>
           </fieldset>
         )}
-        {!existing && <PhotoPicker files={files} onChange={setFiles} disabled={busy || photosSaved} />}
-        {photosSaved && <p>Saved photos are kept unchanged. They will not be uploaded twice.</p>}
+        {existing && <div className="form-stack">
+          <h3>Current photos</h3>
+          {photosLoading && <LoadingBlock label="Loading saved photos…" />}
+          {photoError && <ErrorBlock message={photoError} onRetry={() => void refreshSavedPhotos(existing.id)} />}
+          {!photosLoading && savedPhotos.length === 0 && !photoError && <p>No photos are saved on this listing yet.</p>}
+          {savedPhotos.length > 0 && <div className="image-previews">
+            {savedPhotos.map((photo, index) => <div className="cover" key={photo.id}>
+              {photo.url ? <img src={photo.url} alt={`Saved listing photo ${index + 1}`} /> : <span>Photo unavailable</span>}
+              <button type="button" onClick={() => void removeSavedPhoto(photo)} disabled={busy || photoBusyId !== null} aria-label={`Remove saved photo ${index + 1}`}>
+                {photoBusyId === photo.id ? "Removing…" : "Remove photo"}
+              </button>
+            </div>)}
+          </div>}
+        </div>}
+        <PhotoPicker
+          files={files}
+          onChange={nextFiles => { setFiles(nextFiles); setPhotosSaved(false); }}
+          disabled={busy || photosLoading || Boolean(existing && photoError && savedPhotos.length === 0)}
+          existingCount={savedPhotos.length}
+          maxPhotos={listingLimits.maxListingPhotos}
+          maxPhotoBytes={listingLimits.maxPhotoBytes}
+        />
+        {files.length > 0 && <p className="helper">New photos will be saved with the listing when you continue.</p>}
         <label className="check-row"><input type="checkbox" checked={terms} onChange={e => setTerms(e.target.checked)} />I confirm this item follows the Terms and Prohibited Items policy.</label>
       </fieldset>
       {error && <ErrorBlock message={error} />}
@@ -193,7 +271,7 @@ export function LiveDetail({ id, back, onLogin = back }: { id: string; back: () 
   const [loading, setLoading] = useState(true);
   const [version, setVersion] = useState(0);
   useEffect(() => { let active = true; setLoading(true); void safeServiceCall(() => marketplace.fetchListingById(id)).then(r => { if (!active) return; setItem(r.data?.listing ?? null); setError(r.error?.message ?? r.data?.photoError?.message ?? ""); setLoading(false); }); return () => { active = false; }; }, [id, version]);
-  return <main className="section"><button className="back-link" onClick={back}>← Back to listings</button>{loading ? <LoadingBlock /> : <>{error && <ErrorBlock message={error} onRetry={() => setVersion(v => v + 1)} />}{item && <div className="panel"><h1>{item.title}</h1><div className="review-images">{item.photos.map(p => <img key={p.id} src={p.url} alt={item.title} />)}</div><h2>{formatPrice(item)}</h2><p>{item.typeLabel} · {item.categoryName} · {item.condition} · {item.location}</p><p style={{ whiteSpace: "pre-wrap" }}>{item.description}</p>{item.guaranteeOptions.map(g => <p key={g}>{g}</p>)}<WishlistButton listingId={item.id} onLogin={onLogin} /><RequestEntry listing={item} onLogin={onLogin} /><ListingCommunity id={item.id} title={item.title} onLogin={onLogin} /></div>}</>}</main>;
+  return <main className="section"><button className="back-link" onClick={back}>← Back to listings</button>{loading ? <LoadingBlock /> : <>{error && <ErrorBlock message={error} onRetry={() => setVersion(v => v + 1)} />}{item && <div className="panel"><h1>{item.title}</h1><div className="review-images">{item.photos.map(p => <img key={p.id} src={p.url} alt={item.title} />)}</div><h2>{formatPrice(item)}</h2><p>{item.typeLabel} · {item.categoryName} · {item.condition} · {item.location}</p><p style={{ whiteSpace: "pre-wrap" }}>{item.description}</p>{item.guaranteeOptions.map(g => <p key={g}>{g}</p>)}<WishlistButton listingId={item.id} onLogin={onLogin} /><RequestEntry listing={item} onLogin={onLogin} /><ListingCommunity id={item.id} title={item.title} sellerId={item.sellerId} onLogin={onLogin} /></div>}</>}</main>;
 }
 
 export function LiveAdminListings() {

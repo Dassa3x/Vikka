@@ -24,7 +24,7 @@ export function ReportDialog({
 }: {
   listingId: string;
   listingTitle: string;
-  service: ReportsService;
+  service: Pick<ReportsService, "submitReport">;
   loggedIn: boolean;
   onLogin: () => void;
   onClose: () => void;

@@ -2,7 +2,7 @@ begin;
 
 -- Day 3 (03 Dec 2026) - listing reports (migration 20261203103000_listing_reports.sql).
 
-select plan(33);
+select plan(34);
 
 -- ===== Fixture (as superuser) =====
 insert into auth.users (id, email, email_confirmed_at, raw_user_meta_data)
@@ -23,6 +23,11 @@ where id = 'ae000000-0000-4000-8000-00000000000c';
 
 update public.user_roles set role = 'admin'
 where user_id = 'ae000000-0000-4000-8000-00000000000d';
+
+-- Simulate an older account whose signup/profile backfill left a blank name.
+-- The admin report RPC must still recover the identity from Auth metadata.
+update public.profiles set full_name = null
+where id = 'ae000000-0000-4000-8000-00000000000c';
 
 insert into public.listings (id, seller_id, title, description, category_id, listing_type, price, price_period, location, condition, status)
 values
@@ -195,7 +200,7 @@ select is(
   (select count(*)::int || '|' || count(distinct listing_title)::text || '|' || string_agg(reporter_name, ',' order by reporter_name)
      from public.admin_list_listing_reports('open')),
   '3|2|Reporter One,Reporter Two,Reporter Two',
-  'The admin sees every open report with the listing title and the reporter name'
+  'The admin sees every open report and recovers reporter names when profiles.full_name is blank'
 );
 
 select throws_ok(
@@ -284,7 +289,15 @@ select lives_ok(
 select throws_ok(
   $sql$delete from public.listings where id = 'be000000-0000-4000-8000-000000000003'$sql$,
   '23503',
-  'A listing with reports cannot be deleted'
+  'A listing with report or moderation history can only be permanently deleted through the audited admin action.',
+  'A direct DELETE cannot bypass the audited permanent-delete action'
+);
+
+reset role;
+select is(
+  (select count(*)::int from public.listings where id = 'be000000-0000-4000-8000-000000000003'),
+  1,
+  'A listing with a report remains present after a direct DELETE attempt'
 );
 
 select lives_ok(
