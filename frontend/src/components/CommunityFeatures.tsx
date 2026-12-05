@@ -20,8 +20,8 @@ const requests = createRequestsService(supabase);
 export const LiveReviews = () => <ReviewsPanel service={ratings} />;
 export const LiveListingReports = () => <AdminReportsQueue service={reports} />;
 export const LiveDisputes = () => <AdminRequestIssuesQueue service={requests} />;
-export function LiveNotifications({ onRequests, onListings }: { onRequests: () => void; onListings: () => void }) {
-  return <NotificationsPanel service={notifications} onOpenRequests={onRequests} onOpenListings={onListings} onChanged={() => window.dispatchEvent(new Event("vikka:notifications-changed"))} />;
+export function LiveNotifications({ onRequests, onListings, onReviewListing }: { onRequests: () => void; onListings: () => void; onReviewListing?: () => void }) {
+  return <NotificationsPanel service={notifications} onOpenRequests={onRequests} onOpenListings={onListings} onReviewListing={onReviewListing} onChanged={() => window.dispatchEvent(new Event("vikka:notifications-changed"))} />;
 }
 export function UnreadBadge() {
   const [count, setCount] = useState<number | null>(null);

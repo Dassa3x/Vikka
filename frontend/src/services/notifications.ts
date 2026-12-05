@@ -17,7 +17,8 @@ export type NotificationKind =
   | "exchange_completed"
   | "return_reported"
   | "listing_approved"
-  | "listing_rejected";
+  | "listing_rejected"
+  | "listing_submitted";
 
 export type AppNotification = {
   id: string;
