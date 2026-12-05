@@ -8,6 +8,7 @@
  */
 
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { effectiveRentalGuarantees } from "../lib/guarantees";
 import { LISTING_TYPE_LABELS, type ListingRecord, type ListingType } from "./listings";
 import { fetchSignedPhotos, type ListingPhoto } from "./photos";
 import { fail, ok, toServiceError, type ServiceError, type ServiceResult } from "./types";
@@ -56,7 +57,7 @@ export type ModerationLogEntry = {
 export const MAX_REJECTION_REASON = 1000;
 
 const LISTING_COLUMNS =
-  "id, seller_id, title, description, category_id, listing_type, price, price_period, location, condition, status, rejection_reason, guarantee_options, created_at, updated_at";
+  "id, seller_id, title, description, category_id, listing_type, price, price_period, location, condition, status, rejection_reason, guarantee_options, guarantee_options_explicit, created_at, updated_at";
 
 /** Messages written by the moderation functions are safe to show as they are. */
 function decisionError(error: unknown, fallback: string): ServiceResult<never> {
@@ -145,7 +146,9 @@ export function createModerationService(client: SupabaseClient) {
           condition: row.condition ?? "",
           categoryId: row.category_id,
           categoryName: row.category_id ? (categoryNames.get(row.category_id) ?? "Other") : "Other",
-          guaranteeOptions: row.guarantee_options ?? [],
+          guaranteeOptions: row.listing_type === "rent"
+            ? effectiveRentalGuarantees(row.guarantee_options ?? [], row.guarantee_options_explicit === true)
+            : row.guarantee_options ?? [],
           createdAt: row.created_at,
           photos: photos[row.id] ?? [],
           photosFailed: failed.has(row.id),

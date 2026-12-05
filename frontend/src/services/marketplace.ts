@@ -1,4 +1,4 @@
-import { rentalGuarantees } from "../lib/guarantees";
+import { effectiveRentalGuarantees, rentalGuarantees } from "../lib/guarantees";
 /**
  * Read service for the public marketplace (Dasun, Day 1).
  *
@@ -98,7 +98,7 @@ export type ListingDetail = {
 };
 
 const LISTING_COLUMNS =
-  "id, seller_id, title, description, category_id, listing_type, price, price_period, location, condition, status, rejection_reason, guarantee_options, created_at, updated_at";
+  "id, seller_id, title, description, category_id, listing_type, price, price_period, location, condition, status, rejection_reason, guarantee_options, guarantee_options_explicit, created_at, updated_at";
 
 type BrowseRow = Omit<ListingRecord, "rejection_reason" | "deactivated_at"> & { total_count: number | string };
 
@@ -156,7 +156,11 @@ export function createMarketplaceService(client: SupabaseClient) {
       categoryName: listing.category_id ? (names.get(listing.category_id) ?? "Other") : "Other",
       status: listing.status,
       sellerId: listing.seller_id,
-      guaranteeOptions: listing.listing_type === "rent" ? rentalGuarantees(listing.guarantee_options ?? []) : listing.guarantee_options ?? [],
+      guaranteeOptions: listing.listing_type === "rent"
+        ? listing.guarantee_options_explicit === undefined
+          ? rentalGuarantees(listing.guarantee_options ?? [])
+          : effectiveRentalGuarantees(listing.guarantee_options ?? [], listing.guarantee_options_explicit)
+        : listing.guarantee_options ?? [],
       createdAt: listing.created_at,
       rejectionReason: null,
       photos,

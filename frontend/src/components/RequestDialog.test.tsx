@@ -21,7 +21,7 @@ const rentListing: ListingSummary = {
   categoryName: "Cameras & Accessories",
   status: "approved",
   sellerId: "seller-1",
-  guaranteeOptions: [],
+  guaranteeOptions: [...DEFAULT_RENTAL_GUARANTEES],
   createdAt: new Date().toISOString(),
   rejectionReason: null,
   photos: [],
@@ -327,15 +327,25 @@ it.each(["sell", "exchange", "donate"] as const)("submits %s without rental-only
   expect(service.fetchBookedRanges).not.toHaveBeenCalled();
 });
 
-it("requires a default guarantee even when a historical listing stores no options", async () => {
+it("lets renters choose a guarantee by clicking its text label", async () => {
+  const user = userEvent.setup();
+  render(<RequestDialog listing={{ ...rentListing, guaranteeOptions: ["Visual check only"] }} service={makeService()} onClose={() => {}} />);
+  const radio = screen.getByRole("radio", { name: "Visual check only" });
+  expect(radio).not.toBeChecked();
+  await user.click(screen.getByText("Visual check only"));
+  expect(radio).toBeChecked();
+});
+
+it("allows a rental request when the owner removed every guarantee option", async () => {
   const user = userEvent.setup(); const service = makeService();
-  render(<RequestDialog listing={rentListing} service={service} onClose={() => {}} />);
-  for (const name of DEFAULT_RENTAL_GUARANTEES) expect(screen.getByRole("radio", { name })).not.toBeChecked();
+  render(<RequestDialog listing={{ ...rentListing, guaranteeOptions: [] }} service={service} onClose={() => {}} />);
+  expect(screen.queryByRole("radio")).not.toBeInTheDocument();
+  expect(screen.getByText("The owner has not required a guarantee for this listing.")).toBeInTheDocument();
   await clickDay(user, day(2)); await clickDay(user, day(4));
-  await user.click(screen.getByRole("checkbox"));
+  await user.click(screen.getByRole("checkbox", { name: /I have read and agree/ }));
   await user.click(screen.getByRole("button", { name: "Send request" }));
-  expect(await screen.findByRole("alert")).toHaveTextContent("Choose a guarantee");
-  expect(service.submitRequest).not.toHaveBeenCalled();
+  await screen.findByRole("heading", { name: "Request sent" });
+  expect(service.submitRequest).toHaveBeenCalledWith("listing-1", expect.objectContaining({ selectedGuarantee: null }));
 });
 
 it("recovers from a rejected submit promise without claiming success", async () => {

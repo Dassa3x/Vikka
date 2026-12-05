@@ -53,6 +53,16 @@ The request dialog now shows only mandatory unchecked consent and a link to the 
 
 `npm run build` generates `/rental-agreement.html` from the same clause constants as the consent snapshot, along with the updated backend-free `/agreement-preview.html`.
 
+## Owner-selectable guarantee options follow-up
+
+The earlier “Fixed defaults and rental-v2” section records the initial fixed-default implementation and is superseded for current guarantee choices by migrations `20261205062545_owner_selectable_guarantee_options` and `20261205062713_preserve_transferred_listing_guard` (the latter retains the terminal transferred-listing rule while adding the explicit-choice review check).
+
+- New rental forms preselect the CINEC ID and NIC suggestions as checkboxes. Owners can tick or untick either one, add up to five custom choices, or offer no guarantee.
+- The database stores the exact list the owner saved. Renters can select one of the displayed choices; a removed option is rejected server-side, and a rental with no offered option can proceed without a selection.
+- Radio/checkbox inputs now reset inherited form padding so the controls and their labels are clickable.
+- A compatibility flag keeps the previous defaults visible and enforced for pre-existing listings until their owner saves an explicit list. This does not rewrite their listing rows. The current pending staging listing remained unchanged by the migration.
+- Applied only to `vikka-staging`; `vikka-production` was not touched.
+
 ## Fixed defaults and rental-v2
 
 All rental requests now offer fixed conditional NIC/CINEC custody defaults plus owner alternatives (up to five custom options). Defaults are computed in the UI and database request guard, not backfilled into listing rows. Existing custom and visual-only options retain their meaning. Editors display read-only defaults and save custom options separately. No existing consent or listing records were rewritten.
