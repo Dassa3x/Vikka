@@ -2114,7 +2114,7 @@ export default function App() {
   const protectedAction = () => loggedIn ? setFlow(selected.type === "Rent" ? "rental" : "sale") : setSignIn(true);
   let pageContent: ReactNode;
   if (page === "home") pageContent = <Home navigate={navigate} openBrowse={openBrowse} openItem={openItem} />;
-  else if (page === "browse") pageContent = <LiveBrowse key={`${browseState.tab}:${browseState.category}`} openItem={(id) => navigate("detail", { listingId: id })} initialType={browseState.tab} initialCategory={browseState.category} />;
+  else if (page === "browse") pageContent = <LiveBrowse key={`${browseState.tab}:${browseState.category}:${browseState.query}`} openItem={(id) => navigate("detail", { listingId: id })} initialType={browseState.tab} initialCategory={browseState.category} initialSearch={browseState.query} />;
   else if (page === "detail") pageContent = <LiveDetail id={String(route.listingId ?? "")} back={() => goBack("browse")} />;
   else if (page === "auth") pageContent = <AuthFlow mode={route.authMode ?? "register"} setMode={(authMode) => setRoute(current => ({ ...current, authMode }))} goBack={() => goBack("home")} onHome={() => navigate("home")} done={() => { setLoggedIn(true); navigate("dashboard", { dashboardSection: "Overview" }) }} />;
   else if (page === "dashboard") pageContent = (

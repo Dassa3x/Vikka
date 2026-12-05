@@ -84,8 +84,8 @@ export function LiveOwnListings() {
   return <section className="panel"><div className="panel-title"><h2>Your listings</h2><button className="btn btn-secondary" disabled={loading || busy} onClick={() => setVersion(v => v + 1)}>Refresh</button></div>{error && <ErrorBlock message={error} />}{loading ? <LoadingBlock /> : rows.length === 0 ? <p>No listings yet. Post an item to get started.</p> : rows.map(row => <article className="panel" key={row.id}><h3>{row.title}</h3><p>{row.description}</p><p>{row.location} · {row.listing_type}</p><strong>{LISTING_STATUS_LABELS[row.status]}</strong>{row.rejection_reason && <p>Review feedback: {row.rejection_reason}</p>}{["draft", "rejected"].includes(row.status) && <button className="btn btn-secondary" disabled={busy} onClick={() => setEditing(row)}>Edit details & resubmit</button>}{row.status === "draft" && <button className="btn btn-primary" disabled={busy} onClick={() => void submit(row.id)}>Submit for approval</button>}</article>)}</section>;
 }
 
-export function LiveBrowse({ openItem, initialType = "All", initialCategory = "All categories", compact = false }: { openItem: (id: string) => void; initialType?: string; initialCategory?: string; compact?: boolean }) {
-  const [search, setSearch] = useState("");
+export function LiveBrowse({ openItem, initialType = "All", initialCategory = "All categories", initialSearch = "", compact = false }: { openItem: (id: string) => void; initialType?: string; initialCategory?: string; initialSearch?: string; compact?: boolean }) {
+  const [search, setSearch] = useState(initialSearch);
   const [type, setType] = useState(initialType === "Buy" ? "sell" : initialType.toLowerCase());
   const [category, setCategory] = useState(initialCategory);
   const [sort, setSort] = useState<BrowseSort>("newest");
