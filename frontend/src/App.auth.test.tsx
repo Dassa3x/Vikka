@@ -22,7 +22,7 @@ vi.mock("./lib/supabase", () => ({
   supabase: { auth: mockAuth },
 }));
 
-import { AuthFlow } from "./App";
+import { AuthFlow, Header, Footer } from "./App";
 
 type AuthMode = "register" | "login" | "forgot" | "sent" | "reset" | "exists";
 
@@ -597,5 +597,31 @@ describe("shared auth UI affordances", () => {
     const terms = within(screen.getByRole("checkbox").closest("label") as HTMLElement);
     expect(screen.getByRole("checkbox")).toBeRequired();
     expect(terms.getByText(/i agree to the terms and privacy policy/i)).toBeInTheDocument();
+  });
+});
+describe("Admin navigation visibility", () => {
+  it("never advertises admin in the public footer", () => {
+    render(<Footer navigate={vi.fn()} openBrowse={vi.fn()} />);
+    expect(screen.queryByText(/admin/i)).not.toBeInTheDocument();
+  });
+  it.each([[false, false], [false, true], [true, false]])("hides admin for loggedIn=%s isAdmin=%s", (loggedIn, isAdmin) => {
+    render(<Header navigate={vi.fn()} openBrowse={vi.fn()} loggedIn={loggedIn} isAdmin={isAdmin} accountName="Test" />);
+    expect(screen.queryByText("Admin dashboard")).not.toBeInTheDocument();
+  });
+  it("offers admin navigation only to a signed-in admin", async () => {
+    const navigate = vi.fn();
+    render(<Header navigate={navigate} openBrowse={vi.fn()} loggedIn isAdmin accountName="Test" />);
+    const user = userEvent.setup();
+    await user.click(screen.getByText("Test"));
+    await user.click(screen.getByRole("button", { name: "Admin dashboard" }));
+    expect(navigate).toHaveBeenCalledWith("admin", { adminSection: "Dashboard" });
+    expect(screen.getByText("Test").closest("details")).not.toHaveAttribute("open");
+  });
+  it("closes the account disclosure on Escape", async () => {
+    render(<Header navigate={vi.fn()} openBrowse={vi.fn()} loggedIn isAdmin accountName="Test" />);
+    const user = userEvent.setup();
+    await user.click(screen.getByText("Test"));
+    await user.keyboard("{Escape}");
+    expect(screen.getByText("Test").closest("details")).not.toHaveAttribute("open");
   });
 });

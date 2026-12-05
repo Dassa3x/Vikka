@@ -1658,3 +1658,11 @@ section.handoff {
 .portal-logout-button:hover {
   background: #912018;
 }
+
+/* Account navigation stays available on narrow screens as well. */
+.account-navigation { position: relative; }
+.account-navigation summary { display: flex; align-items: center; gap: 7px; cursor: pointer; padding: 10px; border-radius: 8px; max-width: 180px; overflow-wrap: anywhere; }
+.account-navigation summary:focus-visible { outline: 2px solid var(--primary); }
+.account-navigation-links { position: absolute; right: 0; top: 100%; z-index: 65; width: 190px; padding: 8px; border: 1px solid var(--line); border-radius: 12px; background: white; box-shadow: var(--shadow); }
+.account-navigation-links button { display: block; width: 100%; padding: 12px; text-align: left; border-radius: 8px; }
+.account-navigation-links button:hover, .account-navigation-links button:focus-visible { background: var(--mint-soft); color: var(--primary); }
