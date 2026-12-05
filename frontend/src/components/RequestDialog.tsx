@@ -46,6 +46,7 @@ export function RequestDialog({
   onSubmitted?: (result: RequestActionResult) => void;
 }) {
   const [message, setMessage] = useState("");
+  const [guarantee, setGuarantee] = useState("");
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
   const [busy, setBusy] = useState(false);
@@ -123,6 +124,7 @@ export function RequestDialog({
       }
     }
 
+    if (isRent && listing.guaranteeOptions.length > 0 && !listing.guaranteeOptions.includes(guarantee)) { setError("Choose a guarantee option offered by the owner."); return; }
     setBusy(true);
     setError("");
 
@@ -130,6 +132,7 @@ export function RequestDialog({
       startDate: isRent ? startDate : null,
       endDate: isRent ? endDate : null,
       message,
+      selectedGuarantee: isRent ? guarantee || null : null,
     });
 
     setBusy(false);
@@ -174,6 +177,7 @@ export function RequestDialog({
           </div>
         ) : (
           <form className="flow-body form-stack" onSubmit={submit} noValidate>
+
             <span className="step-label">Send a request</span>
             <h2>{listing.title}</h2>
             <p className="helper">
@@ -209,6 +213,7 @@ export function RequestDialog({
             )}
             {isRent && bookedNote && <p className="helper">{bookedNote}</p>}
 
+            {isRent && <fieldset><legend>Choose a guarantee</legend>{listing.guaranteeOptions.length ? listing.guaranteeOptions.map(option => <label className="check-row" key={option}><input type="radio" name="guarantee" value={option} checked={guarantee === option} onChange={() => setGuarantee(option)} /><span>{option}</span></label>) : <p>The owner has not required a guarantee for this listing.</p>}<p className="helper">Visual ID checks at handover only. Do not hand over your original ID for retention or upload ID photos.</p></fieldset>}
             <label>
               Message to the owner (optional)
               <textarea

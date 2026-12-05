@@ -1696,3 +1696,14 @@ section.handoff {
 .request-live-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px; }
 .request-live-card textarea { display: block; width: 100%; min-height: 70px; }
 @media (max-width: 600px) { .request-live-actions .btn { width: 100%; } }
+
+/* Notifications, reviews and moderation share the account visual language. */
+.filter-tabs, .request-actions { display: flex; flex-wrap: wrap; gap: 10px; margin: 12px 0; }
+.filter-tabs button { padding: 8px 14px; border: 1px solid var(--line); border-radius: 20px; }
+.filter-tabs .active { background: var(--primary); color: white; }
+.request-card { border: 1px solid var(--line); border-radius: 12px; padding: 18px; margin-top: 14px; overflow-wrap: anywhere; }
+.request-card.is-unread { border-left: 4px solid var(--primary); }
+.request-aftercare { margin-top: 20px; border-top: 1px solid var(--line); padding-top: 12px; }
+.rating-field { display: flex; flex-wrap: wrap; gap: 16px; }
+.guarantee-row label { flex: 1; min-width: 0; }
+@media (max-width: 600px) { .guarantee-row { flex-wrap: wrap; } .request-actions .btn { width: 100%; } }

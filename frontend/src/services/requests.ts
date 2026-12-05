@@ -91,6 +91,7 @@ export type RequestRecord = {
   decisionNote: string | null;
   createdAt: string;
   decidedAt: string | null;
+  selectedGuarantee?: string | null;
   listingTitle: string;
   listingStatus: string;
   listingPrice: number | null;
@@ -183,6 +184,7 @@ export type SubmitRequestInput = {
   startDate?: string | null;
   endDate?: string | null;
   message?: string;
+  selectedGuarantee?: string | null;
 };
 
 const today = (): string => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Colombo" }).format(new Date());
@@ -314,6 +316,7 @@ function requestError(error: unknown, fallback: string): ServiceResult<never> {
 }
 
 type RequestRow = {
+  listing_snapshot?: { selected_guarantee?: string | null };
   id: string;
   listing_id: string;
   requester_id: string;
@@ -402,6 +405,7 @@ const toRecord = (row: RequestRow): RequestRecord => ({
   decisionNote: row.decision_note,
   createdAt: row.created_at,
   decidedAt: row.decided_at,
+  selectedGuarantee: row.listing_snapshot?.selected_guarantee ?? null,
   listingTitle: row.listing_title ?? "Listing",
   listingStatus: row.listing_status ?? "",
   listingPrice: numberOrNull(row.listing_price),
@@ -463,6 +467,7 @@ export function createRequestsService(client: SupabaseClient) {
         p_start_date: input.startDate || null,
         p_end_date: input.endDate || null,
         p_message: message || null,
+        p_selected_guarantee: input.selectedGuarantee?.trim() || null,
       });
       if (error) return requestError(error, "The request could not be sent.");
       return ok(toActionResult(data));

@@ -1,3 +1,4 @@
+import { ListingCommunity } from "./CommunityFeatures";
 import { RequestEntry } from "./LiveRequests";
 import { useEffect, useState, useRef } from "react";
 import { supabase } from "../lib/supabase";
@@ -11,7 +12,7 @@ import { ErrorBlock, LoadingBlock } from "./Feedback";
 const listings = createListingsService(supabase);
 const marketplace = createMarketplaceService(supabase);
 const moderation = createModerationService(supabase);
-const emptyDraft: ListingDraftInput = { listingType: "rent", title: "", description: "", categoryId: null, location: "", condition: "", price: null, guaranteeOptions: [] };
+const emptyDraft: ListingDraftInput = { listingType: "rent", title: "", description: "", categoryId: null, location: "", condition: "", price: null, guaranteeOptions: ["Show CINEC Student ID at handover (visual check only)", "Show NIC at handover (visual check only)"] };
 
 export function LiveListingForm({ close, existing }: { close: () => void; existing?: ListingRecord }) {
   const [draft, setDraft] = useState<ListingDraftInput>(existing ? { listingType: existing.listing_type, title: existing.title, description: existing.description ?? "", categoryId: existing.category_id, location: existing.location, condition: existing.condition ?? "", price: existing.price, guaranteeOptions: existing.guarantee_options ?? [], pickupLocation: existing.pickup_location } : emptyDraft);
@@ -30,7 +31,7 @@ export function LiveListingForm({ close, existing }: { close: () => void; existi
   async function save(submit: boolean) {
     if (lock.current) return;
     const parsed = parsePrice(draft.listingType, price);
-    const input = { ...draft, price: parsed.price };
+    const input = { ...draft, price: parsed.price, guaranteeOptions: draft.listingType === "rent" ? draft.guaranteeOptions : [] };
     const validation = Object.values(validateListingDraft(input));
     if (parsed.error || validation.length || (submit && !terms)) { setError(parsed.error || validation.join(" ") || "Confirm the item follows the policy."); return; }
     lock.current = true; setBusy(true); setError("");
@@ -63,6 +64,7 @@ export function LiveListingForm({ close, existing }: { close: () => void; existi
         <label>General area<select value={draft.location} onChange={e => patch({ location: e.target.value })} required><option value="">Select area</option>{LISTING_LOCATIONS.map(l => <option key={l}>{l}</option>)}</select></label>
         <label>{draft.listingType === "rent" ? "Daily price (Rs.)" : "Price (Rs.)"}<input type="number" min="0" step="0.01" disabled={draft.listingType === "donate"} value={draft.listingType === "donate" ? "0" : price} onChange={e => setPrice(e.target.value)} /></label>
         {draft.listingType === "exchange" && <p>Cash amount is optional for exchanges. Describe the item you want in the description.</p>}
+        {draft.listingType === "rent" && <fieldset className="form-stack"><legend>Guarantee options</legend><p>Offer up to five options. The renter chooses one when sending a request.</p>{draft.guaranteeOptions.map((option, i) => <div className="guarantee-row" key={i}><label>Guarantee option {i + 1}<input value={option} maxLength={120} onChange={e => patch({ guaranteeOptions: draft.guaranteeOptions.map((g, j) => j === i ? e.target.value : g) })} /></label><button type="button" onClick={() => patch({ guaranteeOptions: draft.guaranteeOptions.filter((_, j) => j !== i) })}>Remove option {i + 1}</button></div>)}<button type="button" className="btn btn-secondary" disabled={draft.guaranteeOptions.length >= 5} onClick={() => patch({ guaranteeOptions: [...draft.guaranteeOptions, ""] })}>Add custom guarantee</button><p className="helper">ID checks are visual only at handover. Never keep, copy, photograph or upload a NIC or student ID. If you remove all options, no guarantee will be required.</p></fieldset>}
         {!existing && <PhotoPicker files={files} onChange={setFiles} disabled={busy || photosSaved} />}
         {photosSaved && <p>Saved photos are kept unchanged. They will not be uploaded twice.</p>}
         <label className="check-row"><input type="checkbox" checked={terms} onChange={e => setTerms(e.target.checked)} />I confirm this item follows the Terms and Prohibited Items policy.</label>
@@ -82,7 +84,7 @@ export function LiveOwnListings() {
   useEffect(() => { let active = true; setLoading(true); void listings.fetchOwnListings().then(result => { if (!active) return; setError(result.error?.message ?? ""); setRows(result.data?.listings ?? []); setLoading(false); }); return () => { active = false; }; }, [version]);
   async function submit(id: string) { setBusy(true); const result = await listings.submitListingForReview(id); setError(result.error?.message ?? ""); setBusy(false); if (!result.error) setVersion(v => v + 1); }
   if (editing) return <LiveListingForm key={editing.id} existing={editing} close={() => { setEditing(null); setVersion(v => v + 1); }} />;
-  return <section className="panel"><div className="panel-title"><h2>Your listings</h2><button className="btn btn-secondary" disabled={loading || busy} onClick={() => setVersion(v => v + 1)}>Refresh</button></div>{error && <ErrorBlock message={error} />}{loading ? <LoadingBlock /> : rows.length === 0 ? <p>No listings yet. Post an item to get started.</p> : rows.map(row => <article className="panel" key={row.id}><h3>{row.title}</h3><p>{row.description}</p><p>{row.location} · {row.listing_type}</p><strong>{LISTING_STATUS_LABELS[row.status]}</strong>{row.rejection_reason && <p>Review feedback: {row.rejection_reason}</p>}{["draft", "rejected"].includes(row.status) && <button className="btn btn-secondary" disabled={busy} onClick={() => setEditing(row)}>Edit details & resubmit</button>}{row.status === "draft" && <button className="btn btn-primary" disabled={busy} onClick={() => void submit(row.id)}>Submit for approval</button>}</article>)}</section>;
+  return <section className="panel"><div className="panel-title"><h2>Your listings</h2><button className="btn btn-secondary" disabled={loading || busy} onClick={() => setVersion(v => v + 1)}>Refresh</button></div>{error && <ErrorBlock message={error} />}{loading ? <LoadingBlock /> : rows.length === 0 ? <p>No listings yet. Post an item to get started.</p> : rows.map(row => <article className="panel" key={row.id}><h3>{row.title}</h3><p>{row.description}</p><p>{row.location} · {row.listing_type}</p><strong>{LISTING_STATUS_LABELS[row.status]}</strong>{row.rejection_reason && <p>Review feedback: {row.rejection_reason}</p>}{["draft", "rejected", "approved"].includes(row.status) && <button className="btn btn-secondary" disabled={busy} onClick={() => setEditing(row)}>Edit details & resubmit</button>}{row.status === "draft" && <button className="btn btn-primary" disabled={busy} onClick={() => void submit(row.id)}>Submit for approval</button>}</article>)}</section>;
 }
 
 export function LiveBrowse({ openItem, initialType = "All", initialCategory = "All categories", initialSearch = "", compact = false }: { openItem: (id: string) => void; initialType?: string; initialCategory?: string; initialSearch?: string; compact?: boolean }) {
@@ -109,7 +111,7 @@ export function LiveDetail({ id, back, onLogin = back }: { id: string; back: () 
   const [loading, setLoading] = useState(true);
   const [version, setVersion] = useState(0);
   useEffect(() => { let active = true; setLoading(true); void marketplace.fetchListingById(id).then(r => { if (!active) return; setItem(r.data?.listing ?? null); setError(r.error?.message ?? r.data?.photoError?.message ?? ""); setLoading(false); }); return () => { active = false; }; }, [id, version]);
-  return <main className="section"><button className="back-link" onClick={back}>← Back to listings</button>{loading ? <LoadingBlock /> : <>{error && <ErrorBlock message={error} onRetry={() => setVersion(v => v + 1)} />}{item && <div className="panel"><h1>{item.title}</h1><div className="review-images">{item.photos.map(p => <img key={p.id} src={p.url} alt={item.title} />)}</div><h2>{formatPrice(item)}</h2><p>{item.typeLabel} · {item.categoryName} · {item.condition} · {item.location}</p><p style={{ whiteSpace: "pre-wrap" }}>{item.description}</p>{item.guaranteeOptions.map(g => <p key={g}>{g}</p>)}<RequestEntry listing={item} onLogin={onLogin} /></div>}</>}</main>;
+  return <main className="section"><button className="back-link" onClick={back}>← Back to listings</button>{loading ? <LoadingBlock /> : <>{error && <ErrorBlock message={error} onRetry={() => setVersion(v => v + 1)} />}{item && <div className="panel"><h1>{item.title}</h1><div className="review-images">{item.photos.map(p => <img key={p.id} src={p.url} alt={item.title} />)}</div><h2>{formatPrice(item)}</h2><p>{item.typeLabel} · {item.categoryName} · {item.condition} · {item.location}</p><p style={{ whiteSpace: "pre-wrap" }}>{item.description}</p>{item.guaranteeOptions.map(g => <p key={g}>{g}</p>)}<RequestEntry listing={item} onLogin={onLogin} /><ListingCommunity id={item.id} title={item.title} onLogin={onLogin} /></div>}</>}</main>;
 }
 
 export function LiveAdminListings() {

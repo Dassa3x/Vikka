@@ -1,3 +1,4 @@
+import { RequestAftercare } from "./CommunityFeatures";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { supabase } from "../lib/supabase";
 import { createRequestsService, canCancelRequest, REQUEST_STATUS_LABELS, cancellationDeadlineIso, formatColomboDateTime, type RequestRecord, type RequestContact, type RequestsService, type RequestActionResult } from "../services/requests";
@@ -80,7 +81,7 @@ export function LiveRequests({ section, service = requestsService }: { section: 
       return <article className="panel request-live-card" key={row.id}><h3>{row.listingTitle}</h3><span className="badge">{REQUEST_STATUS_LABELS[row.status]}</span><p>{row.requestType} · {requester ? "You requested this item" : "Request for your item"}</p>
         {row.startDate && <p>Pickup: {row.startDate} · Return: {row.endDate}</p>}
         {row.agreedPrice !== null && <p>Agreed total: Rs. {row.agreedPrice.toLocaleString("en-LK")}{row.rentalDays ? ` · ${row.rentalDays} days` : ""}</p>}
-        {row.message && <p>Message: {row.message}</p>}{row.decisionNote && <p>Owner note: {row.decisionNote}</p>}{row.cancellationReason && <p>Cancellation reason: {row.cancellationReason}</p>}
+        {row.selectedGuarantee && <p><strong>Chosen guarantee:</strong> {row.selectedGuarantee}</p>}{row.message && <p>Message: {row.message}</p>}{row.decisionNote && <p>Owner note: {row.decisionNote}</p>}{row.cancellationReason && <p>Cancellation reason: {row.cancellationReason}</p>}
         {row.isOverdue && <p role="status">Return overdue by {row.daysOverdue} days.</p>}
         {row.status === "accepted" && deadline && <p className="helper">Cancellation deadline: {formatColomboDateTime(deadline)}. The first handover confirmation closes cancellation immediately.</p>}
         {participant && <>
@@ -94,6 +95,7 @@ export function LiveRequests({ section, service = requestsService }: { section: 
           </div>
           {row.status === "accepted" && handoverDone && <p>Handover recorded on your side. Waiting for the other participant.</p>}
           {row.status === "handed_over" && row.requesterReturnConfirmedAt && !row.ownerReturnConfirmedAt && <p>Return reported; waiting for the owner to check and confirm receipt.</p>}
+          {["handed_over", "completed"].includes(row.status) && <RequestAftercare row={row} otherName={(owner ? row.requesterName : row.ownerName) || "the other participant"} />}
           {info && <div className="panel"><strong>{info.fullName || "Participant"}</strong><p>{info.email}</p><p>{info.phoneNumber || "No phone number saved"} (phone not verified)</p>{info.pickupLocation && <p>Meeting place: {info.pickupLocation}</p>}</div>}
         </>}
       </article>;

@@ -1,3 +1,4 @@
+import { LiveNotifications, LiveReviews, LiveListingReports, LiveDisputes, UnreadBadge } from "./components/CommunityFeatures";
 import { LiveRequests, LiveOverview } from "./components/LiveRequests";
 import { LiveListingForm, LiveOwnListings, LiveBrowse, LiveDetail, LiveAdminListings } from "./components/LiveListings";
 import type { Session } from "@supabase/supabase-js";
@@ -1262,7 +1263,7 @@ function Dashboard({
                     <span>{item.label}</span>
 
                     {item.label === "Notifications" && (
-                      <b className="portal-nav-count">3</b>
+                      <UnreadBadge />
                     )}
                   </button>
                 ))}
@@ -1303,10 +1304,12 @@ function Dashboard({
         {section === "Overview" ? (
           <LiveOverview onSection={onSection} />
         ) : section === "Notifications" ? (
-          <Notifications />
+          <LiveNotifications onRequests={() => onSection("All Requests")} onListings={() => onSection("My Listings")} />
+        ) : section === "Reviews" ? (
+          <LiveReviews />
         ) : section === "My Listings" ? (
           <LiveOwnListings />
-        ) : ["Requests Sent", "Requests Received", "Rental Bookings", "Purchases", "Exchange Offers", "Donation Requests"].includes(section) ? (
+        ) : ["All Requests", "Requests Sent", "Requests Received", "Rental Bookings", "Purchases", "Exchange Offers", "Donation Requests"].includes(section) ? (
           <LiveRequests key={section} section={section} />
         ) : section === "Account Settings" ? (
           <AccountSettings accountName={accountName} accountEmail={accountEmail} />
@@ -1732,7 +1735,7 @@ function RequestSection({
 }
 
 function Admin({ navigate, section, onSection }: { navigate: (p: Page, state?: Partial<RouteState>) => void; section: string; onSection: (section: string) => void }) {
-  return <main className="portal admin"><aside className="portal-side"><Brand onClick={() => navigate("home")} /><Badge tone="neutral">Admin portal</Badge><nav><button onClick={() => onSection("Listing Approval")}>Listing approval</button></nav><Button variant="ghost" onClick={() => navigate("home")}>← Public marketplace</Button></aside><section className="portal-main"><h1>Listing approval</h1><LiveAdminListings /></section></main>;
+  return <main className="portal admin"><aside className="portal-side"><Brand onClick={() => navigate("home")} /><Badge tone="neutral">Admin portal</Badge><nav>{["Listing Approval", "Listing Reports", "Transaction Issues"].map(name => <button key={name} className={section === name ? "active" : ""} onClick={() => onSection(name)}>{name}</button>)}</nav><Button variant="ghost" onClick={() => navigate("home")}>← Public marketplace</Button></aside><section className="portal-main"><h1>{section === "Dashboard" ? "Listing Approval" : section}</h1>{section === "Listing Reports" ? <LiveListingReports /> : section === "Transaction Issues" ? <LiveDisputes /> : <LiveAdminListings />}</section></main>;
 }
 
 function AdminAccessDenied({ goHome }: { goHome: () => void }) {
@@ -1768,12 +1771,12 @@ function InfoPage({ title, goBack, navigate }: { title: string; goBack: () => vo
     "Terms": ["Use Vikka.lk respectfully and only for genuine campus transactions.", ["Listings require admin approval.", "Users arrange payment and collection directly.", "Prohibited or misleading listings may be removed."]],
     "Prohibited items": ["Some items cannot be listed in the campus marketplace.", ["Weapons, illegal drugs, and stolen goods", "Student IDs, bank cards, and fake documents", "Prescription medicine, alcohol, tobacco, and counterfeit products"]],
     "Help centre": ["Find help with listings, requests, returns, and account access.", ["Requests and contact privacy", "Listing approval and edits", "Returns, reports, and reviews"]],
-    "Contact": ["Need help with this prototype?", ["Use the in-app report path for transaction issues.", "Account and listing notifications are sent in-app and by email.", "No SMS or push notifications are used."]],
+    "Contact": ["Need help with this prototype?", ["Use the in-app report path for transaction issues.", "Request and listing-review updates are available in-app. Marketplace email notifications are not enabled.", "No SMS or push notifications are used."]],
     "Report this listing": ["Tell the moderation team what is wrong with this listing.", ["Misleading description", "Prohibited or unsafe item", "Duplicate, unavailable, or suspicious listing"]],
     "Kasun’s student profile": ["A privacy-safe summary of this marketplace member.", ["★ 4.9 from 12 reviews", "8 completed campus exchanges", "Member since September 2025"]],
   };
   const [intro, bullets] = content[title] ?? ["This Vikka.lk information page is connected and ready for production content.", ["Clear campus guidance", "Privacy-first behavior", "Support for the campus community"]];
-  return <main className="info-page section"><button className="back-link" onClick={goBack}>← Back</button><Badge tone="verified">Vikka.lk guide</Badge><h1>{title}</h1><p className="info-lead">{intro}</p><section className="panel info-panel">{bullets.map((item) => <div key={item}><Icon name="check" /><span>{item}</span></div>)}</section>{title === "Report this listing" && <div className="form-card form-stack"><label>Reason<select><option>Select a reason</option>{bullets.map(x => <option key={x}>{x}</option>)}</select></label><label>Short description<textarea placeholder="Add helpful context for the admin team" /></label><Button onClick={() => demoFeedback("Report submitted. You can track it from your dashboard.")}>Submit report</Button></div>}<Button variant="secondary" onClick={() => navigate("home")}>Return home</Button></main>;
+  return <main className="info-page section"><button className="back-link" onClick={goBack}>← Back</button><Badge tone="verified">Vikka.lk guide</Badge><h1>{title}</h1><p className="info-lead">{intro}</p><section className="panel info-panel">{bullets.map((item) => <div key={item}><Icon name="check" /><span>{item}</span></div>)}</section>{title === "Report this listing" && <p>Open the actual listing and choose Report this listing to send a report to the admin team.</p>}<Button variant="secondary" onClick={() => navigate("home")}>Return home</Button></main>;
 }
 
 export function Footer({ navigate, openBrowse }: { navigate: (p: Page, state?: Partial<RouteState>) => void; openBrowse: (tab?: string) => void }) {

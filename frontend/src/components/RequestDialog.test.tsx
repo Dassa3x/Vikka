@@ -162,6 +162,7 @@ describe("RequestDialog", () => {
         startDate: day(7),
         endDate: day(9),
         message: "",
+        selectedGuarantee: null,
       }),
     );
   });
@@ -216,6 +217,7 @@ describe("RequestDialog", () => {
         startDate: day(2),
         endDate: day(4),
         message: "Can I collect after lectures?",
+        selectedGuarantee: null,
       }),
     );
     expect(await screen.findByRole("heading", { name: "Request sent" })).toBeInTheDocument();
@@ -239,4 +241,16 @@ describe("RequestDialog", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("You cannot request your own listing");
     expect(screen.queryByRole("heading", { name: "Request sent" })).not.toBeInTheDocument();
   });
+});
+
+it("requires an offered guarantee and submits the selected option", async () => {
+  const user = userEvent.setup(); const service = makeService();
+  render(<RequestDialog listing={{ ...rentListing, guaranteeOptions: ["Show NIC at handover", "Sign handover acknowledgement"] }} service={service} onClose={() => {}} />);
+  await clickDay(user, day(2)); await clickDay(user, day(4));
+  await user.click(screen.getByRole("button", { name: "Send request" }));
+  expect(service.submitRequest).not.toHaveBeenCalled();
+  expect(screen.getByRole("alert")).toHaveTextContent("Choose a guarantee");
+  await user.click(screen.getByRole("radio", { name: "Sign handover acknowledgement" }));
+  await user.click(screen.getByRole("button", { name: "Send request" }));
+  await waitFor(() => expect(service.submitRequest).toHaveBeenCalledWith("listing-1", expect.objectContaining({ selectedGuarantee: "Sign handover acknowledgement" })));
 });

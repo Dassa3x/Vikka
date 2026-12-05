@@ -1,5 +1,7 @@
 # Requests and bookings — staging implementation
 
+Follow-up: guarantees, notifications, ratings and report/issue UI were subsequently connected. See `guarantees-community-staging.md`. This historical report does not imply the pending browser walkthrough has passed.
+
 ## Status
 
 Implemented and locally tested; real-browser two-account acceptance remains pending. This is not a claim of a fully verified public launch. Listing photo/browser acceptance from the previous task is also still pending.
