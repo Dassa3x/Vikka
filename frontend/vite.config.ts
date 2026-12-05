@@ -34,6 +34,12 @@ react(),
       host: process.env.FIGMA_DEV_SERVER_HOST || '0.0.0.0',
       port: parseInt(process.env.PORT || '8443'),
       strictPort: true,
+      // Optional comma-separated list of extra dev-server hostnames (e.g. a
+      // sandboxed preview proxy host). Unset keeps Vite's default localhost-only
+      // behavior, so nothing sandbox-specific is baked into the repo.
+      allowedHosts: process.env.VIKKA_DEV_ALLOWED_HOSTS
+        ? process.env.VIKKA_DEV_ALLOWED_HOSTS.split(',').map((h) => h.trim()).filter(Boolean)
+        : undefined,
       watch: {
         ignored: [
           '**/.figma/**',

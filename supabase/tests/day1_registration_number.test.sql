@@ -1,0 +1,17 @@
+begin;
+select plan(7);
+insert into auth.users(id,email,email_confirmed_at) values ('a2000000-0000-4000-8000-000000000001','reg.one@example.com',now()),('a2000000-0000-4000-8000-000000000002','reg.two@example.com',now());
+select ok(not has_function_privilege('anon','public.set_my_registration_no(text)','EXECUTE'),'Guests cannot call registration RPC');
+select ok(has_function_privilege('authenticated','public.set_my_registration_no(text)','EXECUTE'),'Authenticated RPC exposes closed-feature message');
+set local role anon;
+select throws_ok($$select public.set_my_registration_no('TEST/001')$$,'42501','Guest denied');
+reset role;
+select set_config('request.jwt.claims','{"sub":"a2000000-0000-4000-8000-000000000001","role":"authenticated"}',true);
+set local role authenticated;
+select throws_ok($$select public.set_my_registration_no('TEST/001')$$,'42501','Campus verification is not open yet. You do not need to save a registration number to use the marketplace.','Campus verification remains closed');
+select throws_ok($$update public.profiles set registration_no='TEST/001' where id='a2000000-0000-4000-8000-000000000001'$$,'42501','Direct registration edits denied');
+select is((select registration_no from public.profiles where id='a2000000-0000-4000-8000-000000000001'),null,'No registration number invented');
+select is((select count(*)::int from public.profiles where id='a2000000-0000-4000-8000-000000000002'),0,'Other profiles remain private');
+reset role;
+select * from finish();
+rollback;

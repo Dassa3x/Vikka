@@ -1,0 +1,24 @@
+{
+  "name": "vikka-local-supabase",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Local Supabase-compatible test server (PGlite + real migrations) for Vikka.lk. Development and testing only.",
+  "scripts": {
+    "start": "tsx src/cli.ts",
+    "test:sql": "tsx src/run-sql-tests.ts",
+    "test:concurrency": "tsx src/concurrency-test.ts"
+  },
+  "dependencies": {
+    "@electric-sql/pglite": "0.6.1",
+    "@supabase/supabase-js": "^2.118.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "@types/pg": "^8.23.1",
+    "embedded-postgres": "^17.12.0-beta.19",
+    "pg": "^8.23.1",
+    "tsx": "^4.20.0",
+    "typescript": "^5.7.0"
+  }
+}

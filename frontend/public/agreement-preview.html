@@ -1,0 +1,26 @@
+<!doctype html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><title>Vikka — Rental agreement preview</title><style>
+  :root{--ink:#183b33;--muted:#657d75;--primary:#166858}*{box-sizing:border-box}body{margin:0;background:#eef4f1;color:var(--ink);font-family:Arial,sans-serif;line-height:1.6}main{width:min(100% - 32px,640px);margin:32px auto}.brand{font-size:22px;font-weight:800}.preview-note{font-size:13px;color:var(--muted)}.badge{font-size:12px;background:white;padding:4px 9px;border-radius:20px}.step-label{color:var(--primary);font-weight:700}button{width:100%;padding:16px;border:0;border-radius:12px;background:var(--primary);color:white;font-size:16px;font-weight:bold}button:disabled{opacity:.45}a{color:var(--primary)}/* Versioned rental consent: readable summary, clear responsibilities, explicit action. */
+.rental-agreement { margin: 20px 0; border: 1px solid #c7ddd6; border-radius: 16px; overflow: hidden; background: #f6faf8; color: var(--ink); }
+.agreement-heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 20px; background: #eaf4ef; border-bottom: 1px solid #d6e6df; }
+.agreement-heading h3 { margin: 5px 0 0; font-size: 1.2rem; }
+.agreement-heading .step-label { font-size: .65rem; letter-spacing: .13em; }
+.agreement-summary { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; padding: 20px; margin: 0; border-bottom: 1px solid #d6e6df; }
+.agreement-summary div:first-child, .agreement-summary div:nth-child(4) { grid-column: 1/-1; }
+.agreement-summary dt { font-size: .75rem; color: var(--muted); margin-bottom: 5px; }
+.agreement-summary dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+.agreement-clauses { margin: 0; padding: 20px 22px 10px 40px; }
+.agreement-clauses li { padding-left: 4px; margin-bottom: 12px; font-size: .85rem; line-height: 1.65; }
+.agreement-warning { margin: 8px 20px 20px; padding: 12px; border-radius: 10px; background: #fff4dd; color: #71501b; font-size: .78rem; line-height: 1.6; }
+.form-stack .agreement-consent, .agreement-consent { display: flex; align-items: flex-start; gap: 12px; padding: 18px 20px; background: white; border-top: 1px solid #d6e6df; cursor: pointer; font-size: .9rem; line-height: 1.6; }
+.agreement-consent input { width: 20px; height: 20px; flex: 0 0 20px; margin-top: 3px; accent-color: var(--primary); }
+.agreement-consent small { display: block; margin-top: 5px; font-weight: 400; color: var(--muted); }
+.rental-agreement>.helper { padding: 0 20px; font-size: .75rem; }
+@media(max-width: 600px) { .agreement-heading, .agreement-summary { padding: 16px; } .agreement-consent { padding: 16px; } }
+
+/* Compact request consent; full terms stay available without losing the draft. */
+.compact-consent { font-size: .85rem; }
+.form-stack .compact-consent .agreement-consent, .compact-consent .agreement-consent { padding: 8px 0; border: 0; background: transparent; font-weight: 400; }
+.agreement-link { display: inline-block; margin: 0 0 8px 32px; color: var(--primary); text-decoration: underline; font-size: .8rem; }
+.footer-grid a { color: var(--muted); text-decoration: none; }
+.footer-grid a:hover { color: var(--primary); }
+</style></head><body><main><div class="brand">Vikka.lk</div><p class="preview-note">DESIGN PREVIEW · Example item and dates. This page does not create a request, store consent or collect any identity information.</p><h1>Review your rental</h1><p><strong>Camera rental — example</strong><br>Pickup: 10 Dec 2026 · Return: 12 Dec 2026<br>Total: Rs. 1,000<br>Guarantee: Temporary custody of NIC until item return (where permitted)</p><section aria-label="Rental agreement"><div class="compact-consent"><label class="agreement-consent"><input type="checkbox"/><span>I have read and agree to the Rental Agreement, my selected guarantee and to return the item by the selected return date.</span></label><a class="agreement-link" href="/rental-agreement.html" target="_blank" rel="noopener noreferrer">Read Rental Agreement (opens in a new tab)</a></div></section><button id="preview-send" disabled>Send request — preview only</button><p id="preview-status" role="status"></p><p><a href="/">Back to the live marketplace</a></p></main><script>const checkbox=document.querySelector('input[type=checkbox]');const button=document.getElementById('preview-send');checkbox.addEventListener('change',()=>{button.disabled=!checkbox.checked});button.addEventListener('click',()=>{document.getElementById('preview-status').textContent='Visual preview only. Nothing was submitted. Use an approved listing in the marketplace to make a real request.'});</script></body></html>

@@ -1,3 +1,7 @@
+import { LiveNotifications, LiveReviews, LiveListingReports, LiveDisputes, UnreadBadge } from "./components/CommunityFeatures";
+import { LiveRequests, LiveOverview } from "./components/LiveRequests";
+import { LiveListingForm, LiveOwnListings, LiveBrowse, LiveDetail, LiveAdminListings } from "./components/LiveListings";
+import type { Session } from "@supabase/supabase-js";
 import { CSSProperties, FormEvent, KeyboardEvent as ReactKeyboardEvent, ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import handoffPusher from "./assets/handoff-pusher.png";
 import handoffReceiver from "./assets/handoff-receiver.png";
@@ -5,22 +9,35 @@ import handoffCarton from "./assets/handoff-carton-illustrated.png";
 import heroCampus from "./assets/vikka-hero-campus.webp";
 import vikkaLogo from "./assets/vikka-logo.svg";
 import vikkaLogoLight from "./assets/vikka-logo-light.svg";
+// Import order matters: auth-callback classifies email-link callbacks at
+// module load, before the Supabase client is created and consumes (and
+// clears) the one-time URL tokens. It reads only callback types and error
+// codes — never the tokens themselves.
+import {
+  authCallback,
+  authCallbackErrorMessage,
+  confirmationSuccessMessage,
+} from "./lib/auth-callback";
 import { supabase } from "./lib/supabase";
-
-// Capture the callback before Supabase removes its one-time URL tokens.
-// Read only the type; never store the tokens or print the callback URL.
-const recoveryLinkInUrl =
-  new URLSearchParams(window.location.hash.slice(1)).get("type") === "recovery";
+import {
+  friendlyAuthErrorMessage,
+  isEmailNotConfirmedError,
+  validateEmailInput,
+  validateFullName,
+  validatePassword,
+  validatePasswordConfirmation,
+  validateTerms,
+} from "./lib/validation";
 
 type Page = "home" | "browse" | "detail" | "auth" | "dashboard" | "post" | "admin" | "info";
 type ListingType = "Rent" | "Sell" | "Exchange" | "Donate";
-type AuthMode = "register" | "login" | "forgot" | "sent" | "reset";
+type AuthMode = "register" | "login" | "forgot" | "sent" | "reset" | "exists";
 type BrowseState = { tab: string; query: string; empty: boolean; category: string };
 type RouteState = {
   vikka: true;
   index: number;
   page: Page;
-  listingId?: number;
+  listingId?: number | string;
   authMode?: AuthMode;
   dashboardSection?: string;
   adminSection?: string;
@@ -29,6 +46,15 @@ type RouteState = {
 };
 
 const defaultBrowse: BrowseState = { tab: "All", query: "", empty: false, category: "All categories" };
+
+export function routeFromHash(hash: string): RouteState {
+  const match = /^#\/(home|browse|detail|auth|dashboard|post|admin|info)(?:\/([a-zA-Z0-9-]+))?$/.exec(hash);
+  return { vikka: true, index: 0, page: (match?.[1] as Page) ?? "home", ...(match?.[1] === "detail" && match[2] ? { listingId: match[2] } : {}), browse: defaultBrowse };
+}
+function routeUrl(route: RouteState): string {
+  return `#/${route.page}${route.page === "detail" && route.listingId ? `/${encodeURIComponent(route.listingId)}` : ""}`;
+}
+
 
 function demoFeedback(message: string) {
   window.dispatchEvent(new CustomEvent("vikka:feedback", { detail: message }));
@@ -110,7 +136,7 @@ function Brand({ onClick }: { onClick: () => void }) {
   );
 }
 
-function Header({ navigate, openBrowse, loggedIn, accountName }: { navigate: (p: Page, state?: Partial<RouteState>) => void; openBrowse: (tab?: string, category?: string) => void; loggedIn: boolean; accountName: string }) {
+export function Header({ navigate, openBrowse, loggedIn, accountName, isAdmin }: { navigate: (p: Page, state?: Partial<RouteState>) => void; openBrowse: (tab?: string, category?: string) => void; loggedIn: boolean; accountName: string; isAdmin: boolean }) {
   const [open, setOpen] = useState(false);
   const [categoriesOpen, setCategoriesOpen] = useState(false);
   const categoriesRef = useRef<HTMLDivElement>(null);
@@ -167,7 +193,13 @@ function Header({ navigate, openBrowse, loggedIn, accountName }: { navigate: (p:
       </nav>
       <div className="nav-actions">
         <Button variant="ghost" className="icon-btn" onClick={() => openBrowse()}><Icon name="search" /><span className="sr-only">Search</span></Button>
-        {loggedIn ? <Button variant="ghost" onClick={() => navigate("dashboard", { dashboardSection: "Overview" })}><Icon name="user" /> {accountName || "Account"}</Button> : <Button variant="ghost" onClick={() => navigate("auth", { authMode: "login" })}>Log in</Button>}
+        {loggedIn ? <details className="account-navigation" onKeyDown={(event) => { if (event.key === "Escape") { event.currentTarget.open = false; event.currentTarget.querySelector("summary")?.focus(); } }}>
+          <summary><Icon name="user" /> {accountName || "Account"} <span aria-hidden="true">⌄</span></summary>
+          <div className="account-navigation-links">
+            <button onClick={(event) => { event.currentTarget.closest("details")?.removeAttribute("open"); navigate("dashboard", { dashboardSection: "Overview" }); }}>My account</button>
+            {isAdmin && <button onClick={(event) => { event.currentTarget.closest("details")?.removeAttribute("open"); navigate("admin", { adminSection: "Dashboard" }); }}>Admin dashboard</button>}
+          </div>
+        </details> : <Button variant="ghost" onClick={() => navigate("auth", { authMode: "login" })}>Log in</Button>}
         <Button onClick={() => loggedIn ? navigate("post") : navigate("auth", { authMode: "register" })}><Icon name="plus" /> Post an item</Button>
         <button className="menu-toggle" onClick={() => setOpen(!open)} aria-expanded={open}><Icon name={open ? "close" : "menu"} /><span className="sr-only">Menu</span></button>
       </div>
@@ -242,14 +274,14 @@ function Home({ navigate, openBrowse, openItem }: { navigate: (p: Page, state?: 
   return <main>
     <section className="hero section">
       <div className="hero-copy reveal">
-        <Badge tone="verified"><Icon name="shield" size={14} /> Built for verified CINEC students</Badge>
+        <Badge tone="verified"><Icon name="shield" size={14} /> Built for the campus community</Badge>
         <h1>Good things deserve a <em>second story.</em></h1>
         <p>Rent, buy, exchange or share what you need—within a campus community you can trust.</p>
         <form className="hero-search" onSubmit={(e) => { e.preventDefault(); openBrowse(); }}>
           <Icon name="search" /><input aria-label="Search items" placeholder="Search cameras, calculators, books and more" /><Button type="submit">Search</Button>
         </form>
         <div className="hero-actions"><Button onClick={() => openBrowse()}>Browse items <Icon name="arrow" /></Button><Button variant="secondary" onClick={() => navigate("auth", { authMode: "register" })}>Post an item</Button></div>
-        <div className="trust-row"><span><Icon name="check" /> Campus verified</span><span><Icon name="check" /> No hidden fees</span><span><Icon name="check" /> Contact stays private</span></div>
+        <div className="trust-row"><span><Icon name="check" /> Email-verified accounts</span><span><Icon name="check" /> No hidden fees</span><span><Icon name="check" /> Contact stays private</span></div>
       </div>
       <div className="hero-collage reveal delay">
         <div className="collage-float collage-main-wrap">
@@ -332,7 +364,7 @@ function Home({ navigate, openBrowse, openItem }: { navigate: (p: Page, state?: 
 
     <section className="section">
       <div className="section-heading"><div><span className="eyebrow">Fresh on campus</span><h2>Worth a closer look</h2></div><Button variant="ghost" onClick={() => openBrowse()}>See all listings <Icon name="arrow" /></Button></div>
-      <div className="listing-grid">{listings.slice(0, 4).map((item) => <ListingCard item={item} key={item.id} onOpen={openItem} />)}</div>
+      <LiveBrowse compact openItem={(id) => navigate("detail", { listingId: id })} />
     </section>
 
     <section className="trust-band">
@@ -341,8 +373,9 @@ function Home({ navigate, openBrowse, openItem }: { navigate: (p: Page, state?: 
           <Badge tone="light">Your safety matters</Badge>
           <h2>Share items.<br />Keep your details private.</h2>
           <p>
-            Students can browse freely. Only verified accounts can send
-            requests. Your phone number is shared after you accept a request.
+            Anyone can browse freely. Only logged-in accounts with a confirmed
+            email address can send requests. Your phone number is shared after
+            you accept a request.
           </p>
           <Button
             variant="secondary"
@@ -358,8 +391,8 @@ function Home({ navigate, openBrowse, openItem }: { navigate: (p: Page, state?: 
           {[
             [
               "shield",
-              "Student-only requests",
-              "A verified student account is required to contact an owner.",
+              "Account required",
+              "You need a Vikka account to contact an owner. Campus verification is coming soon.",
             ],
             [
               "check",
@@ -395,94 +428,8 @@ function Home({ navigate, openBrowse, openItem }: { navigate: (p: Page, state?: 
   </main>;
 }
 
-function Browse({ openItem, state, setState }: { openItem: (i: typeof listings[number]) => void; state: BrowseState; setState: (state: BrowseState) => void }) {
-  const { tab, query, empty, category } = state;
-  const [filtersOpen, setFiltersOpen] = useState(false);
-  const update = (next: Partial<BrowseState>) => setState({ ...state, ...next });
-  const shown = listings.filter((l) => (tab === "All" || l.type === tab || (tab === "Buy" && l.type === "Sell")) && (category === "All categories" || l.category === category) && l.title.toLowerCase().includes(query.toLowerCase()));
-  return <main className="browse-page">
-    <div className="browse-head section">
-      <Badge tone="neutral">CINEC marketplace</Badge><h1>Find something useful</h1><p>Browse verified listings from students around campus.</p>
-      <div className="wide-search"><Icon name="search" /><input value={query} onChange={(e) => update({ query: e.target.value })} placeholder="Search by item, category or keyword" /><Button onClick={() => update({ empty: query.toLowerCase() === "drone" })}>Search</Button></div>
-      <div className="tabs" role="tablist">{["All", "Rent", "Buy", "Exchange", "Donate"].map((t) => <button role="tab" aria-selected={tab === t} className={tab === t ? "active" : ""} onClick={() => update({ tab: t, empty: false })} key={t}>{t}</button>)}</div>
-      {category !== "All categories" && <div className="active-category" role="status"><span>Category</span><strong>{category}</strong><button onClick={() => update({ category: "All categories" })} aria-label={`Clear ${category} category filter`}><Icon name="close" size={15} /></button></div>}
-    </div>
-    <div className="browse-layout section">
-      <aside className={`filters ${filtersOpen ? "open" : ""}`}><div className="filter-title"><strong>Filters</strong><button onClick={() => setFiltersOpen(false)}><Icon name="close" /></button></div>
-        <label>Category<select value={category} onChange={(e) => update({ category: e.target.value })}><option>All categories</option><option>Electronics</option><option>Books & Notes</option><option>Cameras</option><option>Sports Equipment</option><option>Art & Design</option><option>Furniture</option><option>Other</option></select></label>
-        <fieldset><legend>Price range</legend><div className="price-fields"><input placeholder="Min" aria-label="Minimum price" /><span>—</span><input placeholder="Max" aria-label="Maximum price" /></div></fieldset>
-        <fieldset><legend>Condition</legend>{["New", "Like new", "Good", "Fair"].map((x) => <label className="check-row" key={x}><input type="checkbox" />{x}</label>)}</fieldset>
-        <fieldset><legend>Rental availability</legend><label>From<input type="date" /></label><label>Until<input type="date" /></label></fieldset>
-        <Button className="full" onClick={() => setFiltersOpen(false)}>Apply filters</Button><Button variant="ghost" className="full" onClick={() => setState(defaultBrowse)}>Clear all</Button>
-      </aside>
-      <section className="results"><div className="results-bar"><div><strong>{empty ? 0 : shown.length} listings</strong><span> near CINEC Campus</span></div><div><Button variant="secondary" className="mobile-filter" onClick={() => setFiltersOpen(true)}>Filters</Button><select aria-label="Sort listings"><option>Newest first</option><option>Price: low to high</option><option>Price: high to low</option></select><button className="view-btn" onClick={() => demoFeedback("Grid view is active.")}><Icon name="grid" /><span className="sr-only">Grid view</span></button></div></div>
-        {empty || shown.length === 0 ? <div className="empty-state"><span><Icon name="search" size={30} /></span><h2>No listings found</h2><p>Try a broader search or clear a few filters. New items are added every day.</p><Button onClick={() => update({ empty: false, query: "" })}>Clear search</Button></div> :
-          <><div className="listing-grid three">{shown.map((item) => <ListingCard item={item} key={item.id} onOpen={openItem} />)}</div><Button variant="secondary" className="load-more" onClick={() => demoFeedback("All available prototype listings are already shown.")}>Load more listings</Button></>}
-      </section>
-    </div>
-  </main>;
-}
-
-function Detail({ item, onRequest, guestAction, goBack, navigate }: { item: typeof listings[number]; onRequest: () => void; guestAction: () => void; goBack: () => void; navigate: (p: Page, state?: Partial<RouteState>) => void }) {
-  const [photo, setPhoto] = useState(0);
-  const gallery = [item.image, item.type === "Rent" ? photos.lens : photos.desk, photos.tech];
-  return <main className="detail-page section">
-    <button className="back-link" onClick={goBack}><span>←</span> Back</button>
-    <div className="detail-layout">
-      <section className="gallery"><div className="main-photo"><img src={gallery[photo]} alt={`${item.title}, view ${photo + 1}`} /><button className="expand-btn" onClick={() => window.open(gallery[photo], "_blank")}>View full size</button></div><div className="thumbs">{gallery.map((p, i) => <button className={photo === i ? "active" : ""} onClick={() => setPhoto(i)} key={p}><img src={p} alt={`Select view ${i + 1}`} /></button>)}</div></section>
-      <section className="detail-copy">
-        <div className="detail-badges"><Badge tone={item.type.toLowerCase()}>{item.type}</Badge><Badge tone="verified"><Icon name="check" size={12} /> Admin approved</Badge></div>
-        <h1>{item.title}</h1><p className="detail-price">{item.price}</p>
-        <div className="detail-meta"><span><small>Condition</small><strong>{item.condition}</strong></span><span><small>Category</small><strong>{item.type === "Rent" ? "Cameras" : "Electronics"}</strong></span><span><small>Location</small><strong>{item.location}</strong></span></div>
-        <div className="description"><h2>About this item</h2><p>{item.type === "Rent" ? "Reliable camera kit in excellent condition, ideal for student projects and campus events. Includes an 18–135mm lens, battery, charger and padded carry bag." : "Carefully used and fully working. Available for collection near campus. You are welcome to inspect it before confirming the exchange."}</p></div>
-        {item.type === "Rent" && <div className="availability"><Icon name="calendar" /><div><strong>Available this week</strong><p>Minimum 1 day · Maximum 14 days</p></div></div>}
-        <div className="owner-card"><span className="avatar avatar-lg">KD</span><div><strong>Kasun Dissanayake</strong><span><Badge tone="verified"><Icon name="check" size={12} /> Verified CINEC student</Badge></span><p>★ 4.9 · 12 reviews · 8 completed exchanges</p></div><Button variant="ghost" onClick={() => navigate("info", { infoTitle: "Kasun’s student profile" })}>View profile</Button></div>
-        <div className="privacy-note"><Icon name="shield" /><p><strong>Contact details stay private.</strong> Phone numbers are shown to both people only after the owner accepts a request.</p></div>
-        <div className="detail-actions"><Button onClick={onRequest}>{item.type === "Rent" ? "Request to rent" : item.type === "Sell" ? "Request to buy" : item.type === "Exchange" ? "Make exchange offer" : "Request donation"} <Icon name="arrow" /></Button><Button variant="secondary" onClick={guestAction}><Icon name="heart" /> Save</Button></div>
-        <button className="report-link" onClick={() => navigate("info", { infoTitle: "Report this listing" })}>Report this listing</button>
-      </section>
-    </div>
-  </main>;
-}
-
 function Modal({ children, onClose, wide = false }: { children: ReactNode; onClose: () => void; wide?: boolean }) {
   return <div className="modal-backdrop" role="presentation" onMouseDown={onClose}><div className={`modal ${wide ? "modal-wide" : ""}`} role="dialog" aria-modal="true" onMouseDown={(e) => e.stopPropagation()}><button className="modal-close" onClick={onClose} aria-label="Close"><Icon name="close" /></button>{children}</div></div>;
-}
-
-function RentalFlow({ item, close }: { item: typeof listings[number]; close: () => void }) {
-  const [step, setStep] = useState(1);
-  const guarantees = ["Show CINEC Student ID at handover", "Verified CINEC student guarantor", "Sign a physical handover acknowledgement"];
-  const [guarantee, setGuarantee] = useState("");
-  const titles = ["Choose rental dates", "Select a guarantee", "Review your request", "Request sent", "Owner response", "Complete rental", "Rate your experience"];
-  return <Modal onClose={close} wide>
-    <div className="flow-head"><Badge tone="rent">Rental demo flow</Badge><span>Step {Math.min(step, 7)} of 7</span><h2>{titles[step - 1]}</h2><div className="progress"><span style={{ width: `${step / 7 * 100}%` }} /></div></div>
-    {step === 1 && <div className="calendar-layout">
-      <div><div className="item-mini"><img src={item.image} alt="" /><div><strong>{item.title}</strong><span>Rs. 750 per day</span></div></div><div className="fake-calendar"><div className="cal-head"><button onClick={() => demoFeedback("Previous month loaded.")}>←</button><strong>October 2026</strong><button onClick={() => demoFeedback("Next month loaded.")}>→</button></div><div className="week">{["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"].map(d => <b key={d}>{d}</b>)}</div><div className="days">{Array.from({ length: 35 }, (_, i) => <button key={i} onClick={() => demoFeedback("Rental dates updated.")} disabled={i < 3 || (i > 17 && i < 21)} className={i === 12 || i === 14 ? "selected" : i === 13 ? "between" : ""}>{i < 3 ? "" : i - 2}</button>)}</div><div className="cal-legend"><span><i /> Selected dates</span><span><i className="blocked" /> Unavailable</span></div></div></div>
-      <div className="booking-summary"><label>Pickup date<input type="text" value="10 Oct 2026" readOnly /></label><label>Return date<input type="text" value="12 Oct 2026" readOnly /></label><div className="cost-row"><span>Rs. 750 × 2 rental days</span><strong>Rs. 1,500</strong></div><div className="cost-row total"><span>Estimated total</span><strong>Rs. 1,500</strong></div><p className="helper">Same-day rentals have a minimum one-day charge. Confirmed bookings block dates; pending requests do not.</p><Button className="full" onClick={() => setStep(2)}>Continue to guarantee <Icon name="arrow" /></Button></div>
-    </div>}
-    {step === 2 && <div className="flow-body"><p className="lead">Select at least one option you’re willing to provide at handover.</p><div className="choice-list">{guarantees.map((g) => <label className={guarantee === g ? "choice active" : "choice"} key={g}><input type="radio" name="guarantee" checked={guarantee === g} onChange={() => setGuarantee(g)} /><span><strong>{g}</strong><small>Visual confirmation at handover only</small></span></label>)}</div><div className="safety-alert"><Icon name="shield" /><p><strong>Protect your identity documents</strong> Original government identity documents must not be retained, copied, photographed, or uploaded through Vikka.lk.</p></div><Button className="full" disabled={!guarantee} onClick={() => setStep(3)}>Review request</Button></div>}
-    {step === 3 && <div className="flow-body"><SummaryRows rows={[["Item", item.title], ["Dates", "10–12 October 2026"], ["Rental period", "2 days"], ["Guarantee", guarantee], ["Estimated total", "Rs. 1,500"]]} /><div className="no-payment"><strong>No payment is collected here.</strong><p>Vikka.lk does not process payments. Payment arrangements are made directly between users.</p></div><Button className="full" onClick={() => setStep(4)}>Submit rental request</Button></div>}
-    {step === 4 && <Success icon="check" title="Request sent to Kasun" copy="We’ll notify you when the owner responds. This request does not block the selected dates yet."><p className="deadline">Cancellation available until 14 October, 3:42 PM</p><Button onClick={() => setStep(5)}>Demo owner acceptance</Button></Success>}
-    {step === 5 && <Success icon="shield" title="Kasun accepted your request" copy="The confirmed booking now blocks these dates. Contact details are visible to both of you."><div className="contact-card"><span><small>Owner contact</small><strong>077 ••• ••42</strong></span><span><small>Your contact shared</small><strong>071 ••• ••18</strong></span></div><Button onClick={() => setStep(6)}>Continue to return day</Button></Success>}
-    {step === 6 && <div className="flow-body"><Badge tone="warning">Return due today</Badge><h3>Ready to return the camera?</h3><p className="lead">Both people must confirm before the transaction is completed. If there’s no response within 48 hours, it is flagged for admin review.</p><SummaryRows rows={[["Return", "Today before 6:00 PM"], ["Handover", "CINEC Campus main entrance"], ["Status", "Owner confirmation pending"]]} /><Button className="full" onClick={() => setStep(7)}>Mark as returned</Button><Button variant="ghost" className="full">Report a problem</Button></div>}
-    {step === 7 && <Rating onDone={close} title="How was renting from Kasun?" />}
-  </Modal>;
-}
-
-function SaleFlow({ item, close }: { item: typeof listings[number]; close: () => void }) {
-  const [step, setStep] = useState(1);
-  return <Modal onClose={close}>
-    <div className="flow-head"><Badge tone="sell">Purchase demo flow</Badge><span>Step {step} of 5</span><h2>{["Request to buy", "Seller response", "Arrange collection", "Confirm purchase", "Rate the seller"][step - 1]}</h2><div className="progress"><span style={{ width: `${step / 5 * 100}%` }} /></div></div>
-    {step === 1 && <div className="flow-body"><div className="item-mini"><img src={item.image} alt="" /><div><strong>{item.title}</strong><span>{item.price}</span></div></div><label>Message to seller<textarea defaultValue="Hi, is this still available? I can collect from campus after lectures on Thursday." /></label><div className="no-payment"><strong>Pay directly to the seller</strong><p>Vikka.lk does not process payments or provide delivery.</p></div><Button className="full" onClick={() => setStep(2)}>Send purchase request</Button></div>}
-    {step === 2 && <Success icon="check" title="Seller accepted your request" copy="Contact details are now visible to both of you."><div className="contact-card"><span><small>Seller</small><strong>077 ••• ••42</strong></span><span><small>Status</small><strong>Reserved for you</strong></span></div><Button onClick={() => setStep(3)}>Arrange collection</Button></Success>}
-    {step === 3 && <div className="flow-body"><Badge tone="warning">Reserved</Badge><h3>Meet safely on campus</h3><p className="lead">Inspect the item before making payment directly to the seller.</p><SummaryRows rows={[["Collection", "CINEC Campus library entrance"], ["Seller", "Kasun Dissanayake"], ["Price", "Rs. 4,500"], ["Payment", "Arrange directly"]]} /><Button className="full" onClick={() => setStep(4)}>Seller marks item sold</Button></div>}
-    {step === 4 && <Success icon="check" title="Item marked as sold" copy="Confirm only after you’ve received and inspected the item."><Button onClick={() => setStep(5)}>I received the item</Button></Success>}
-    {step === 5 && <Rating onDone={close} title="How was buying from Kasun?" />}
-  </Modal>;
-}
-
-function SummaryRows({ rows }: { rows: string[][] }) {
-  return <div className="summary-rows">{rows.map(([a, b]) => <div key={a}><span>{a}</span><strong>{b}</strong></div>)}</div>;
 }
 
 function Success({ icon, title, copy, children }: { icon: string; title: string; copy: string; children?: ReactNode }) {
@@ -568,7 +515,7 @@ function PasswordInput({
   );
 }
 
-function AuthFlow({
+export function AuthFlow({
   done,
   mode,
   setMode,
@@ -599,21 +546,46 @@ function AuthFlow({
   const [confirmNewPassword, setConfirmNewPassword] = useState("");
   const [resetBusy, setResetBusy] = useState(false);
 
+  const [unverifiedEmail, setUnverifiedEmail] = useState("");
+  const [resendBusy, setResendBusy] = useState(false);
+
   const handleLogin = async () => {
     if (loginBusy) return;
 
+    const emailProblem = validateEmailInput(loginEmail);
+    if (emailProblem) {
+      setError(emailProblem);
+      return;
+    }
+    if (!loginPassword) {
+      setError("Enter your password.");
+      return;
+    }
+
     setError("");
     setNotice("");
+    setUnverifiedEmail("");
     setLoginBusy(true);
 
     try {
-      const { error: loginError } = await supabase.auth.signInWithPassword({
+      const { data, error: loginError } = await supabase.auth.signInWithPassword({
         email: loginEmail.trim(),
         password: loginPassword,
       });
 
       if (loginError) {
-        setError(loginError.message);
+        // Unverified accounts get an actionable message plus a resend option.
+        setUnverifiedEmail(isEmailNotConfirmedError(loginError) ? loginEmail.trim() : "");
+        setError(friendlyAuthErrorMessage(loginError, "Could not log in. Please try again."));
+        return;
+      }
+
+      if (!data.session) {
+        // Supabase enforces email confirmation server-side
+        // (mailer_allow_unverified_email_sign_ins is off), so a session-less
+        // result means the address still needs confirming.
+        setUnverifiedEmail(loginEmail.trim());
+        setError("Your email address is not confirmed yet. Open the confirmation link we sent you, or request a new email below.");
         return;
       }
 
@@ -626,6 +598,39 @@ function AuthFlow({
     }
   };
 
+  /** Requests a fresh confirmation email for a registered address. */
+  const resendConfirmationEmail = async (email: string) => {
+    if (resendBusy) return;
+
+    const problem = validateEmailInput(email);
+    if (problem) {
+      setError(problem);
+      return;
+    }
+
+    setError("");
+    setNotice("");
+    setResendBusy(true);
+
+    try {
+      const { error: resendError } = await supabase.auth.resend({
+        type: "signup",
+        email: email.trim(),
+      });
+
+      if (resendError) {
+        setError(friendlyAuthErrorMessage(resendError, "Could not resend the confirmation email. Please try again."));
+        return;
+      }
+
+      setNotice("New confirmation email sent — check your inbox and spam folder again.");
+    } catch {
+      setError("Could not resend the confirmation email. Please check your connection and try again.");
+    } finally {
+      setResendBusy(false);
+    }
+  };
+
   const submitEmail = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (signupBusy) return;
@@ -635,34 +640,64 @@ function AuthFlow({
     const email = String(form.get("email") ?? "").trim();
     const password = String(form.get("password") ?? "");
     const confirmPassword = String(form.get("confirmPassword") ?? "");
+    const termsAccepted = form.get("terms") === "on";
 
-    if (password !== confirmPassword) {
-      setError("Passwords do not match.");
+    // Any valid email address is allowed — personal or campus. No domain
+    // restrictions are applied here or anywhere else in the client.
+    const problem =
+      validateFullName(fullName) ??
+      validateEmailInput(email) ??
+      validatePassword(password) ??
+      validatePasswordConfirmation(password, confirmPassword) ??
+      validateTerms(termsAccepted);
+    if (problem) {
+      setError(problem);
       return;
     }
 
     setError("");
+    setNotice("");
     setSignupBusy(true);
 
     try {
-      const { error: signupError } = await supabase.auth.signUp({
+      const { data, error: signupError } = await supabase.auth.signUp({
         email,
         password,
         options: {
           emailRedirectTo: `${window.location.origin}/`,
+          // The database trigger creates the profile (with this name) and
+          // assigns the default 'buyer' role. The client never sets roles.
           data: { full_name: fullName },
         },
       });
 
       if (signupError) {
-        setError(signupError.message);
+        setError(friendlyAuthErrorMessage(signupError, "Could not create your account. Please try again."));
+        return;
+      }
+
+      // Supabase fakes success for an email that already has an account
+      // (enumeration protection): the returned user then carries no identity
+      // links and NO confirmation email is sent. Point the user at log in /
+      // password reset instead of pretending a confirmation mail arrived.
+      const identities = (data.user as { identities?: unknown } | null)?.identities;
+      if (Array.isArray(identities) && identities.length === 0) {
+        setSignupEmail(email);
+        setMode("exists");
+        return;
+      }
+
+      // Email confirmation is mandatory on this project, so Supabase returns
+      // no session here. If auto-confirm is ever enabled, land safely anyway.
+      if (data.session) {
+        done();
         return;
       }
 
       setSignupEmail(email);
       setStep(2);
     } catch {
-      setError("Could not create your account. Please try again.");
+      setError("Could not create your account. Please check your connection and try again.");
     } finally {
       setSignupBusy(false);
     }
@@ -671,6 +706,12 @@ function AuthFlow({
   const requestPasswordReset = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (recoveryBusy) return;
+
+    const emailProblem = validateEmailInput(recoveryEmail);
+    if (emailProblem) {
+      setError(emailProblem);
+      return;
+    }
 
     setError("");
     setRecoveryBusy(true);
@@ -682,10 +723,11 @@ function AuthFlow({
       );
 
       if (resetError) {
-        setError(resetError.message);
+        setError(friendlyAuthErrorMessage(resetError, "Could not send the reset link. Please try again."));
         return;
       }
 
+      // Neutral success: never reveal whether the account exists.
       setMode("sent");
     } catch {
       setError("Could not send the reset link. Please try again.");
@@ -698,13 +740,20 @@ function AuthFlow({
     e.preventDefault();
     if (resetBusy) return;
 
-    if (newPassword.length < 8) {
-      setError("Use at least 8 characters.");
+    const problem =
+      validatePassword(newPassword) ??
+      validatePasswordConfirmation(newPassword, confirmNewPassword);
+    if (problem) {
+      setError(problem);
       return;
     }
 
-    if (newPassword !== confirmNewPassword) {
-      setError("Passwords do not match.");
+    // A recovery link creates a real Supabase session. Without one the
+    // password change must be refused (expired/invalid link or tampering).
+    const { data: { session } } = await supabase.auth.getSession();
+    if (!session) {
+      setError("This reset session has expired. Request a new reset link.");
+      setMode("forgot");
       return;
     }
 
@@ -717,7 +766,7 @@ function AuthFlow({
       });
 
       if (changeError) {
-        setError(changeError.message);
+        setError(friendlyAuthErrorMessage(changeError, "Could not update the password. Please try again."));
         return;
       }
 
@@ -748,14 +797,19 @@ function AuthFlow({
   };
 
   const backLabel =
-    mode === "forgot" || mode === "sent"
-      ? "Log in"
-      : mode === "register" && step > 1
-        ? "Previous step"
-        : "Back";
+    mode === "exists"
+      ? "Back to register"
+      : mode === "forgot" || mode === "sent"
+        ? "Log in"
+        : mode === "register" && step > 1
+          ? "Previous step"
+          : "Back";
 
   const handleAuthBack = () => {
-    if (mode === "forgot" || mode === "sent") {
+    if (mode === "exists") {
+      setMode("register");
+      setStep(1);
+    } else if (mode === "forgot" || mode === "sent") {
       setMode("login");
     } else if (mode === "register" && step > 1) {
       setStep(step - 1);
@@ -784,14 +838,15 @@ function AuthFlow({
           }}
         >
           <label>
-            Student email
+            Email address
             <input
               type="email"
               required
               value={loginEmail}
               onChange={(e) => setLoginEmail(e.target.value)}
               autoComplete="email"
-              placeholder="name@student.cinec.edu"
+              placeholder="name@example.com"
+              aria-invalid={!!error}
             />
           </label>
 
@@ -818,6 +873,17 @@ function AuthFlow({
             <p className="error-text" role="alert">
               {error}
             </p>
+          )}
+
+          {unverifiedEmail && (
+            <Button
+              variant="secondary"
+              className="full"
+              disabled={resendBusy || loginBusy}
+              onClick={() => void resendConfirmationEmail(unverifiedEmail)}
+            >
+              {resendBusy ? "Sending..." : "Resend confirmation email"}
+            </Button>
           )}
 
           <Button type="submit" className="full" disabled={loginBusy}>
@@ -902,6 +968,26 @@ function AuthFlow({
       >
         <Button onClick={() => setMode("login")}>Return to log in</Button>
       </Success>
+    ) : mode === "exists" ? (
+      <Success
+        icon="user"
+        title="This email already has an account"
+        copy="No confirmation email is sent for an address that is already registered. Log in with your password, or reset it if you don’t remember it."
+      >
+        <Button className="full" onClick={() => setMode("login")}>
+          Go to log in
+        </Button>
+        <Button
+          variant="secondary"
+          className="full"
+          onClick={() => {
+            setRecoveryEmail(signupEmail);
+            setMode("forgot");
+          }}
+        >
+          Reset password
+        </Button>
+      </Success>
     ) : null;
 
   return (
@@ -909,9 +995,13 @@ function AuthFlow({
       <div className="auth-art">
         <Brand onClick={onHome} />
         <div>
-          <Badge tone="light">Verified campus community</Badge>
+          <Badge tone="light">Campus community</Badge>
           <h1>Start your next campus exchange.</h1>
           <p>Useful things, trusted people, and a little less waste.</p>
+          <p className="auth-art-note">
+            Campus verification – Coming soon. Any valid email address can
+            join; you confirm your address by email.
+          </p>
         </div>
         <div className="auth-photo">
           <img src={photos.desk} alt="Student study essentials" />
@@ -935,7 +1025,7 @@ function AuthFlow({
             {step === 1 && (
               <>
                 <span className="step-label">Create account</span>
-                <h2>Create your student account</h2>
+                <h2>Create your account</h2>
                 <p>
                   Already a member?{" "}
                   <button
@@ -962,9 +1052,12 @@ function AuthFlow({
                       name="email"
                       type="email"
                       required
-                      placeholder="Your email address"
+                      placeholder="name@example.com"
                       aria-invalid={!!error}
                     />
+                    <small className="password-guide">
+                      Use your personal or campus email address.
+                    </small>
                     {error && (
                       <small className="error-text">{error}</small>
                     )}
@@ -999,12 +1092,12 @@ function AuthFlow({
                   </small>
 
                   <label className="check-row">
-                    <input type="checkbox" required />
+                    <input type="checkbox" name="terms" required />
                     I agree to the Terms and Privacy Policy.
                   </label>
 
-                  <Button type="submit" className="full">
-                    Create account <Icon name="arrow" />
+                  <Button type="submit" className="full" disabled={signupBusy}>
+                    {signupBusy ? "Creating account..." : <>Create account <Icon name="arrow" /></>}
                   </Button>
                 </form>
               </>
@@ -1019,8 +1112,25 @@ function AuthFlow({
                   We sent a confirmation link to{" "}
                   <strong>{signupEmail}</strong>.
                 </p>
-                <p>Open that link, then return here and log in.</p>
-                <Button className="full" onClick={() => setMode("login")}>
+                <p>
+                  Open that link to activate your account, then log in here.
+                  If it doesn’t arrive within a few minutes, check your spam
+                  folder or request a new email.
+                </p>
+                {notice && <p role="status">{notice}</p>}
+                {error && (
+                  <p className="error-text" role="alert">
+                    {error}
+                  </p>
+                )}
+                <Button
+                  className="full"
+                  disabled={resendBusy}
+                  onClick={() => void resendConfirmationEmail(signupEmail)}
+                >
+                  {resendBusy ? "Sending..." : "Resend confirmation email"}
+                </Button>
+                <Button variant="secondary" className="full" onClick={() => setMode("login")}>
                   Go to log in
                 </Button>
               </div>
@@ -1075,6 +1185,7 @@ function Dashboard({
   accountEmail,
   accountName,
   onLogout,
+  isAdmin = false,
 }: {
   section: string;
   navigate: (p: Page, state?: Partial<RouteState>) => void;
@@ -1083,6 +1194,7 @@ function Dashboard({
   accountEmail: string;
   accountName: string;
   onLogout: () => void;
+  isAdmin?: boolean;
 }) {
   const [notice, setNotice] = useState("");
   const [menuOpen, setMenuOpen] = useState(false);
@@ -1151,12 +1263,13 @@ function Dashboard({
                     <span>{item.label}</span>
 
                     {item.label === "Notifications" && (
-                      <b className="portal-nav-count">3</b>
+                      <UnreadBadge />
                     )}
                   </button>
                 ))}
               </div>
             ))}
+            {isAdmin && <button type="button" onClick={() => navigate("admin", { adminSection: "Dashboard" })}><span className="portal-nav-icon"><Icon name="shield" size={18} /></span><span>Admin dashboard</span></button>}
           </nav>
 
           <button
@@ -1189,11 +1302,15 @@ function Dashboard({
         )}
 
         {section === "Overview" ? (
-          <Overview setSection={onSection} />
+          <LiveOverview onSection={onSection} />
         ) : section === "Notifications" ? (
-          <Notifications />
+          <LiveNotifications onRequests={() => onSection("All Requests")} onListings={() => onSection("My Listings")} />
+        ) : section === "Reviews" ? (
+          <LiveReviews />
         ) : section === "My Listings" ? (
-          <MyListings />
+          <LiveOwnListings />
+        ) : ["All Requests", "Requests Sent", "Requests Received", "Rental Bookings", "Purchases", "Exchange Offers", "Donation Requests"].includes(section) ? (
+          <LiveRequests key={section} section={section} />
         ) : section === "Account Settings" ? (
           <AccountSettings accountName={accountName} accountEmail={accountEmail} />
         ) : (
@@ -1296,12 +1413,6 @@ function Notifications() {
     ["Return due tomorrow", "Remember to return the travel tripod by 6:00 PM.", "Yesterday", "warning"],
     ["Report update", "Admin reviewed your report and marked it resolved.", "3 days ago", "neutral"],
   ].map(([a, b, c, t]) => <div className="notification" key={a}><span className={`notice-dot ${t}`} /><div><strong>{a}</strong><p>{b}</p><small>{c} · Email notification also sent</small></div></div>)}</section>;
-}
-
-function MyListings() {
-  const [filter, setFilter] = useState("All");
-  const rows = listings.slice(0, 3).map((listing, index) => ({ listing, status: index === 0 ? "Pending" : index === 1 ? "Published" : "Draft" })).filter(row => filter === "All" || row.status === filter);
-  return <section className="panel"><div className="panel-title"><h2>Your listings</h2><div className="tabs compact">{["All", "Published", "Pending"].map(item => <button className={filter === item ? "active" : ""} onClick={() => setFilter(item)} key={item}>{item}</button>)}</div></div>{rows.map(({ listing: l, status }, i) => <div className="manage-row" key={l.id}><img src={l.image} alt="" /><div><strong>{l.title}</strong><span>{l.price} · {l.location}</span></div><Badge tone={status === "Pending" ? "warning" : status === "Published" ? "success" : "neutral"}>{status === "Pending" ? "Changes pending review" : status}</Badge><Button variant="ghost" onClick={() => demoFeedback(`${l.title} opened for editing.`)}>Manage</Button></div>)}</section>;
 }
 
 function AccountSettings({
@@ -1623,197 +1734,53 @@ function RequestSection({
   );
 }
 
-function ListingWizard({ close }: { close: () => void }) {
-  const [step, setStep] = useState(1); const [type, setType] = useState<ListingType>("Rent"); const [title, setTitle] = useState("");
-  const [description, setDescription] = useState("");
-  const [guarantees, setGuarantees] = useState(["Show CINEC Student ID at handover", "Sign a physical handover acknowledgement"]);
-  const [condition, setCondition] = useState(""); const [submitted, setSubmitted] = useState(false);
-  const [location, setLocation] = useState("");
-  const [price, setPrice] = useState("");
-  const [categories, setCategories] = useState<
-    { id: number; name: string }[]
-  >([]);
-  const [categoryId, setCategoryId] = useState("");
-  const [categoryError, setCategoryError] = useState("");
-
-  useEffect(() => {
-    let active = true;
-
-    async function loadCategories() {
-      const { data, error } = await supabase
-        .from("categories")
-        .select("id, name")
-        .eq("is_active", true)
-        .order("name");
-
-      if (!active) return;
-
-      if (error) {
-        setCategoryError(error.message);
-      } else {
-        setCategories(data ?? []);
-      }
-    }
-
-    void loadCategories();
-
-    return () => {
-      active = false;
-    };
-  }, []);
-    if (submitted) {
-    return (
-      <main className="wizard-page">
-        <div className="wizard-shell">
-          <Success
-            icon="check"
-            title="Your listing is awaiting admin approval"
-            copy="We’ll send an in-app and email notification after an admin reviews it. It is not public yet."
-          >
-            <Badge tone="warning">Pending approval</Badge>
-            <Button onClick={close}>Return to dashboard</Button>
-          </Success>
-        </div>
-      </main>
-    );
-  }
-  return <main className="wizard-page"><div className="wizard-top"><Brand onClick={close} /><button className="back-link" onClick={close}>← Back to dashboard</button><button onClick={close}>Save draft & exit</button></div><div className="wizard-shell"><div className="wizard-head"><span className="step-label">New listing · Step {step} of 5</span><h1>{["What would you like to do?", "Tell us about the item", "Add clear photos", "Set listing details", "Review your listing"][step - 1]}</h1><div className="wizard-progress">{[1, 2, 3, 4, 5].map(n => <span className={step >= n ? "active" : ""} key={n}><i>{step > n ? <Icon name="check" size={14} /> : n}</i><b>{["Type", "Details", "Photos", "Options", "Review"][n - 1]}</b></span>)}</div></div>
-    {step === 1 && <div className="type-grid">{(["Rent", "Sell", "Exchange", "Donate"] as ListingType[]).map((t, i) => <button className={type === t ? "active" : ""} onClick={() => setType(t)} key={t}><span><Icon name={["calendar", "grid", "arrow", "heart"][i]} /></span><strong>{t}</strong><small>{["Earn by lending it for a set time", "Pass it on for a fair price", "Trade it for something useful", "Give it to someone who needs it"][i]}</small></button>)}</div>}
-    {step === 2 && <div className="form-card form-stack"><label>
-      Listing title
-      <input
-        required
-        value={title}
-        onChange={(e) => setTitle(e.target.value)}
-        placeholder="What are you listing?"
-      />
-    </label><div className="split-fields"><label>
-      Category
-      <select
-        required
-        value={categoryId}
-        onChange={(e) => setCategoryId(e.target.value)}
-      >
-        <option value="">Select a category</option>
-        {categories.map((category) => (
-          <option key={category.id} value={category.id}>
-            {category.name}
-          </option>
-        ))}
-      </select>
-      {categoryError && (
-        <small className="error-text" role="alert">{categoryError}</small>
-      )}
-    </label><label>
-          Condition
-          <select
-            required
-            value={condition}
-            onChange={(e) => setCondition(e.target.value)}
-          >
-            <option value="">Select condition</option>
-            <option value="Excellent">Excellent</option>
-            <option value="Good">Good</option>
-            <option value="Fair">Fair</option>
-          </select>
-        </label></div><label>
-        General location
-        <select
-          required
-          value={location}
-          onChange={(e) => setLocation(e.target.value)}
-        >
-          <option value="">Select a general area</option>
-          <option value="CINEC Campus">CINEC Campus</option>
-          <option value="Malabe">Malabe</option>
-        </select>
-                <small>Never enter a permanent address or live GPS location.</small>
-      </label>
-      <label>
-        Description
-        <textarea
-          value={description}
-          onChange={(e) => setDescription(e.target.value)}
-          placeholder="Describe the actual item and what is included"
-        />
-      </label></div>}
-    {step === 3 && <div className="form-card"><div className="upload-zone large"><Icon name="upload" size={30} /><strong>Drag up to three images here</strong><span>JPG or PNG, up to 8 MB each</span><Button variant="secondary" onClick={() => demoFeedback("Image picker opened in the prototype.")}>Choose images</Button></div><div className="image-previews"><div className="cover"><img src={photos.camera} alt="Camera preview" /><Badge tone="verified">Cover</Badge><button onClick={() => demoFeedback("Choose a replacement image.")}>Replace</button></div><button className="placeholder" onClick={() => demoFeedback("Add a second image.")}>+ Add image</button><button className="placeholder" onClick={() => demoFeedback("Add a third image.")}>+ Add image</button></div><p className="helper">Tip: photograph the actual item in good light. Drag images to reorder.</p></div>}
-    {step === 4 && <div className="form-card form-stack"><div className="split-fields"><label>
-      {type === "Rent"
-        ? "Daily price (Rs.)"
-        : type === "Sell"
-          ? "Sale price (Rs.)"
-          : type === "Exchange"
-            ? "Optional cash amount (Rs.)"
-            : "Price (Rs.)"}
-      <input
-        type="number"
-        min={type === "Exchange" ? "0" : "0.01"}
-        step="0.01"
-        required={type === "Rent" || type === "Sell"}
-        disabled={type === "Donate"}
-        value={type === "Donate" ? "0" : price}
-        onChange={(e) => setPrice(e.target.value)}
-        placeholder="Enter amount"
-      />
-    </label>{type === "Rent" && (
-      <p className="helper">Rental price is per day.</p>
-    )}</div><fieldset><legend>Guarantee options</legend><p className="helper">Renters must agree to at least one option.</p>{guarantees.map((g, i) => <div className="guarantee-row" key={i}><input value={g} onChange={(e) => setGuarantees(guarantees.map((x, j) => j === i ? e.target.value : x))} /><button onClick={() => setGuarantees(guarantees.filter((_, j) => j !== i))}>Remove</button></div>)}<Button variant="secondary" onClick={() => setGuarantees([...guarantees, ""])}><Icon name="plus" /> Add guarantee option</Button></fieldset><div className="safety-alert"><Icon name="shield" /><p>Options requiring identity uploads, copies, photos, or retention of original documents will be rejected.</p></div></div>}
-    {step === 5 && <div className="review-layout"><div className="form-card">
-      <h2>{title.trim() || "Untitled listing"}</h2>
-      <p>{description.trim() || "No description added"}</p>
-    </div><div className="form-card"><h2>Ready for review</h2><SummaryRows rows={[["Type", type], ["Category", "Cameras"], ["Location", "CINEC Campus"], ["Daily price", "Rs. 750"], ["Images", "1 of 3"], ["Guarantees", String(guarantees.length)]]} /><div className="no-payment"><strong>Admin approval required</strong><p>Your listing will not be public until it passes the prohibited-item and safety review.</p></div><label className="check-row"><input type="checkbox" defaultChecked />I confirm this item follows the Terms and Prohibited Items policy.</label></div></div>}
-    <div className="wizard-actions"><Button variant="secondary" onClick={() => step === 1 ? close() : setStep(step - 1)}>Back</Button><Button onClick={() => step === 5 ? setSubmitted(true) : setStep(step + 1)}>{step === 5 ? "Submit for approval" : "Continue"} <Icon name="arrow" /></Button></div></div></main>;
-}
-
-const adminNav = ["Dashboard", "Listing Approval", "User Management", "Reports & Disputes", "Prohibited Items", "Audit Log"];
 function Admin({ navigate, section, onSection }: { navigate: (p: Page, state?: Partial<RouteState>) => void; section: string; onSection: (section: string) => void }) {
-  const [review, setReview] = useState(false); const [decision, setDecision] = useState(""); const [reason, setReason] = useState("");
-  if (review) return <main className="admin-review"><div className="admin-review-top"><button onClick={() => setReview(false)}>← Back to approval queue</button><div><Badge tone="warning">Pending approval</Badge><span>Submitted 18 minutes ago</span></div></div><div className="admin-review-grid"><section><h1>Canon EOS 80D camera kit</h1><div className="review-images"><img src={photos.camera} alt="Submitted camera" /><img src={photos.lens} alt="Submitted lens" /></div><div className="panel"><h2>Listing details</h2><SummaryRows rows={[["Listing type", "Rent"], ["Category", "Cameras"], ["Condition", "Excellent"], ["Location", "CINEC Campus"], ["Daily price", "Rs. 750"], ["Rental duration", "1–14 days"]]} /><h3>Description</h3><p>Reliable camera kit in excellent condition, ideal for student projects and campus events. Includes lens, battery, charger and padded carry bag.</p></div><div className="panel"><h2>Custom guarantee options</h2>{["Show CINEC Student ID at handover", "Sign a physical handover acknowledgement"].map(x => <div className="safe-option" key={x}><Icon name="check" /><span>{x}</span><Badge tone="success">Safety check passed</Badge></div>)}</div></section><aside><div className="panel sticky"><h2>Review checklist</h2>{["Images show the actual item", "Item is not prohibited", "Description matches images", "Price appears reasonable", "Guarantees are privacy-safe"].map(x => <label className="check-row" key={x}><input type="checkbox" defaultChecked />{x}</label>)}<hr /><h3>Owner</h3><div className="owner-card compact"><span className="avatar">KD</span><div><strong>Kasun Dissanayake</strong><Badge tone="verified">Verified</Badge><p>4.9 rating · 8 transactions</p><small>Registration: CINEC/••••/1842 · Admin only</small></div></div>{decision === "reject" && <label>Mandatory reason<textarea value={reason} onChange={e => setReason(e.target.value)} placeholder="Explain what must be changed" /></label>}<Button className="full" onClick={() => setDecision("approved")}><Icon name="check" /> Approve listing</Button><Button variant="secondary" className="full" onClick={() => setDecision("changes")}>Request changes</Button><Button variant="danger" className="full" onClick={() => decision === "reject" && reason ? setDecision("rejected") : setDecision("reject")}>Reject listing</Button>{decision && decision !== "reject" && <div className="toast-inline"><Icon name="check" />Listing {decision}. User notification and email queued.</div>}</div></aside></div></main>;
-  return <main className="portal admin"><aside className="portal-side"><Brand onClick={() => navigate("home")} /><Badge tone="neutral">Admin portal · Demo</Badge><nav>{adminNav.map(n => <button className={section === n ? "active" : ""} onClick={() => onSection(n)} key={n}><Icon name={n === "Dashboard" ? "grid" : n === "Audit Log" ? "calendar" : "shield"} />{n}</button>)}</nav><Button variant="ghost" onClick={() => navigate("home")}>← Public marketplace</Button></aside><section className="portal-main"><div className="portal-top"><div><span className="eyebrow">Vikka operations</span><h1>{section}</h1></div><span className="admin-user"><span className="avatar">AM</span> Admin M.</span></div>{section === "Dashboard" ? <AdminDashboard onReview={() => setReview(true)} onSection={onSection} /> : <AdminSection name={section} onReview={() => setReview(true)} />}</section></main>;
+  return <main className="portal admin"><aside className="portal-side"><Brand onClick={() => navigate("home")} /><Badge tone="neutral">Admin portal</Badge><nav>{["Listing Approval", "Listing Reports", "Transaction Issues"].map(name => <button key={name} className={section === name ? "active" : ""} onClick={() => onSection(name)}>{name}</button>)}</nav><Button variant="ghost" onClick={() => navigate("home")}>← Public marketplace</Button></aside><section className="portal-main"><h1>{section === "Dashboard" ? "Listing Approval" : section}</h1>{section === "Listing Reports" ? <LiveListingReports /> : section === "Transaction Issues" ? <LiveDisputes /> : <LiveAdminListings />}</section></main>;
 }
 
-function AdminDashboard({ onReview, onSection }: { onReview: () => void; onSection: (section: string) => void }) {
-  const cardTargets: Record<string, string> = {
-    "Awaiting approval": "Listing Approval",
-    "Active users": "User Management",
-    "Open reports": "Reports & Disputes",
-    "Open disputes": "Reports & Disputes",
-    "Overdue rentals": "Reports & Disputes",
-    "Cancellation flags": "User Management",
-  };
-
-  return <><div className="stat-grid admin-stats">{[["Awaiting approval", "12", "4 today"], ["Active users", "2,418", "+38 this month"], ["Open reports", "7", "2 high priority"], ["Open disputes", "3", "Oldest: 26h"], ["Overdue rentals", "5", "Needs review"], ["Cancellation flags", "2", "Admin warning only"]].map(([a, b, c]) => <button type="button" key={a} onClick={() => onSection(cardTargets[a])}><span>{a}</span><strong>{b}</strong><small>{c}</small></button>)}</div><div className="dashboard-columns wide-left"><section className="panel"><div className="panel-title"><h2>Listing approval queue</h2><button onClick={onReview}>View all</button></div>{listings.slice(0, 4).map((l, i) => <button className="approval-row" onClick={onReview} key={l.id}><img src={l.image} alt="" /><div><strong>{l.title}</strong><span>{l.type} · {i * 12 + 6} min ago</span></div><Badge tone={i === 0 ? "warning" : "neutral"}>{i === 0 ? "Safety check" : "Pending"}</Badge><Icon name="arrow" /></button>)}</section><section className="panel risk-panel"><div className="panel-title"><h2>Needs attention</h2></div>{[["Overdue rental", "Tripod · 3 days overdue", "warning"], ["Frequent cancellations", "User U-2048 · 6 in 90 days", "danger"], ["Recently suspended", "Listing L-819 · counterfeit concern", "neutral"]].map(([a, b, t]) => <div key={a}><Badge tone={t}>{a}</Badge><p>{b}</p><button onClick={() => demoFeedback(`${a} opened for admin review.`)}>Review case →</button></div>)}</section></div></>;
-}
-
-function AdminSection({ name, onReview }: { name: string; onReview: () => void }) {
-  if (name === "Listing Approval") return <section className="panel"><div className="panel-title"><h2>12 pending listings</h2><div><select><option>All types</option></select></div></div>{listings.map(l => <button className="approval-row" onClick={onReview} key={l.id}><img src={l.image} alt="" /><div><strong>{l.title}</strong><span>{l.type} · by verified user U-1842</span></div><Badge tone="warning">Pending</Badge><Icon name="arrow" /></button>)}</section>;
-  const rows: Record<string, string[][]> = {
-    "User Management": [["U-1842 · Kasun D.", "Verified · 4.9 rating", "8 transactions"], ["U-2048 · User R.", "Frequent cancellation flag", "6 cancellations / 90 days"], ["U-2211 · Amaya P.", "Suspended", "2 open reports"]],
-    "Reports & Disputes": [["R-104 · Misleading listing", "Reported listing L-882", "Open · High"], ["D-041 · Return confirmation", "Rental B-220", "Admin review"], ["R-098 · Inappropriate review", "Review RV-510", "Investigating"]],
-    "Prohibited Items": [["Illegal drugs, weapons, stolen goods", "Core prohibited list", "Active"], ["Student IDs, bank cards, fake documents", "Identity & financial", "Active"], ["Alcohol, tobacco, dangerous chemicals", "Restricted goods", "Active"], ["Prescription medicine, counterfeit products", "Safety & authenticity", "Active"]],
-    "Audit Log": [["Admin M. · Suspended listing", "Target L-819", "Today, 10:42 · Counterfeit concern"], ["Admin S. · Approved listing", "Target L-804", "Yesterday, 16:20"], ["Admin M. · Warning issued", "Target U-2048", "Yesterday, 14:05 · Frequent cancellations"]]
-  };
-  return <section className="panel"><div className="panel-title"><h2>{name}</h2><div><input placeholder="Search records" /><Button variant="secondary">Filter</Button></div></div><div className="admin-table">{(rows[name] || []).map((r, i) => <div key={i}><strong>{r[0]}</strong><span>{r[1]}</span><Badge tone={r[2].includes("Active") ? "success" : r[2].includes("High") || r[2].includes("Suspended") ? "danger" : "neutral"}>{r[2]}</Badge><Button variant="ghost">Review</Button></div>)}</div>{name === "User Management" && <p className="helper">Registration numbers are admin-only. Passwords are never available to admins. Frequent-cancellation flags do not automatically ban users.</p>}</section>;
+function AdminAccessDenied({ goHome }: { goHome: () => void }) {
+  return (
+    <main className="portal admin">
+      <section className="portal-main">
+        <div className="portal-top">
+          <div>
+            <span className="eyebrow">Vikka operations</span>
+            <h1>Admin access</h1>
+          </div>
+        </div>
+        <div className="panel empty-state">
+          <span><Icon name="shield" size={30} /></span>
+          <h2>Administrator permissions required</h2>
+          <p>
+            This area is restricted to administrator accounts. Your account
+            does not have admin permissions. Roles are granted only through
+            an authorized administrative process and are enforced by the
+            database, not by this page.
+          </p>
+          <Button variant="secondary" onClick={goHome}>Back to marketplace</Button>
+        </div>
+      </section>
+    </main>
+  );
 }
 
 function InfoPage({ title, goBack, navigate }: { title: string; goBack: () => void; navigate: (p: Page, state?: Partial<RouteState>) => void }) {
   const content: Record<string, [string, string[]]> = {
-    "Safety on Vikka.lk": ["Meet safely, protect your information, and inspect every item before completing an exchange.", ["Meet in a busy campus location.", "Never hand over original identity documents.", "Contact details appear only after a request is accepted."]],
+    "Safety on Vikka.lk": ["Meet safely, protect your information, and inspect every item before completing an exchange.", ["Meet in a busy campus location.", "Use identity-document custody only if explicitly agreed and permitted by law and the issuing institution. Never copy or upload IDs.", "Contact details appear only after a request is accepted."]],
     "Privacy": ["Your student registration number, phone number, recovery email, and sensitive details are never shown publicly.", ["We use general areas, not permanent addresses.", "Vikka.lk does not request live GPS locations.", "Identity-document images are not accepted."]],
     "Terms": ["Use Vikka.lk respectfully and only for genuine campus transactions.", ["Listings require admin approval.", "Users arrange payment and collection directly.", "Prohibited or misleading listings may be removed."]],
     "Prohibited items": ["Some items cannot be listed in the campus marketplace.", ["Weapons, illegal drugs, and stolen goods", "Student IDs, bank cards, and fake documents", "Prescription medicine, alcohol, tobacco, and counterfeit products"]],
     "Help centre": ["Find help with listings, requests, returns, and account access.", ["Requests and contact privacy", "Listing approval and edits", "Returns, reports, and reviews"]],
-    "Contact": ["Need help with this prototype?", ["Use the in-app report path for transaction issues.", "Account and listing notifications are sent in-app and by email.", "No SMS or push notifications are used."]],
+    "Contact": ["Need help with this prototype?", ["Use the in-app report path for transaction issues.", "Request and listing-review updates are available in-app. Marketplace email notifications are not enabled.", "No SMS or push notifications are used."]],
     "Report this listing": ["Tell the moderation team what is wrong with this listing.", ["Misleading description", "Prohibited or unsafe item", "Duplicate, unavailable, or suspicious listing"]],
-    "Kasun’s student profile": ["A privacy-safe summary of this verified marketplace member.", ["★ 4.9 from 12 reviews", "8 completed campus exchanges", "Member since September 2025"]],
+    "Kasun’s student profile": ["A privacy-safe summary of this marketplace member.", ["★ 4.9 from 12 reviews", "8 completed campus exchanges", "Member since September 2025"]],
   };
-  const [intro, bullets] = content[title] ?? ["This Vikka.lk information page is connected and ready for production content.", ["Clear campus guidance", "Privacy-first behavior", "Support for verified students"]];
-  return <main className="info-page section"><button className="back-link" onClick={goBack}>← Back</button><Badge tone="verified">Vikka.lk guide</Badge><h1>{title}</h1><p className="info-lead">{intro}</p><section className="panel info-panel">{bullets.map((item) => <div key={item}><Icon name="check" /><span>{item}</span></div>)}</section>{title === "Report this listing" && <div className="form-card form-stack"><label>Reason<select><option>Select a reason</option>{bullets.map(x => <option key={x}>{x}</option>)}</select></label><label>Short description<textarea placeholder="Add helpful context for the admin team" /></label><Button onClick={() => demoFeedback("Report submitted. You can track it from your dashboard.")}>Submit report</Button></div>}<Button variant="secondary" onClick={() => navigate("home")}>Return home</Button></main>;
+  const [intro, bullets] = content[title] ?? ["This Vikka.lk information page is connected and ready for production content.", ["Clear campus guidance", "Privacy-first behavior", "Support for the campus community"]];
+  return <main className="info-page section"><button className="back-link" onClick={goBack}>← Back</button><Badge tone="verified">Vikka.lk guide</Badge><h1>{title}</h1><p className="info-lead">{intro}</p><section className="panel info-panel">{bullets.map((item) => <div key={item}><Icon name="check" /><span>{item}</span></div>)}</section>{title === "Report this listing" && <p>Open the actual listing and choose Report this listing to send a report to the admin team.</p>}<Button variant="secondary" onClick={() => navigate("home")}>Return home</Button></main>;
 }
 
-function Footer({ navigate, openBrowse }: { navigate: (p: Page, state?: Partial<RouteState>) => void; openBrowse: (tab?: string) => void }) {
-  return <footer><div className="section footer-grid"><div><Brand onClick={() => navigate("home")} /><p>Rent. Sell. Exchange. Share.<br />A trusted marketplace for campus life.</p></div><div><strong>Marketplace</strong>{["Browse", "Rent", "Buy", "Exchange", "Donate"].map(x => <button onClick={() => openBrowse(x === "Browse" ? "All" : x)} key={x}>{x}</button>)}</div><div><strong>Support</strong>{["How it works", "Safety", "Help centre", "Contact"].map(x => <button onClick={() => x === "How it works" ? (navigate("home"), window.setTimeout(() => document.querySelector("#how")?.scrollIntoView(), 0)) : navigate("info", { infoTitle: x === "Safety" ? "Safety on Vikka.lk" : x })} key={x}>{x}</button>)}</div><div><strong>Legal</strong>{["Terms", "Privacy", "Prohibited items"].map(x => <button onClick={() => navigate("info", { infoTitle: x })} key={x}>{x}</button>)}</div></div><div className="footer-bottom section"><span>© 2026 Vikka.lk · Interactive prototype</span><button onClick={() => navigate("admin", { adminSection: "Dashboard" })}>Admin demo</button></div></footer>;
+export function Footer({ navigate, openBrowse }: { navigate: (p: Page, state?: Partial<RouteState>) => void; openBrowse: (tab?: string) => void }) {
+  return <footer><div className="section footer-grid"><div><Brand onClick={() => navigate("home")} /><p>Rent. Sell. Exchange. Share.<br />A trusted marketplace for campus life.</p></div><div><strong>Marketplace</strong>{["Browse", "Rent", "Buy", "Exchange", "Donate"].map(x => <button onClick={() => openBrowse(x === "Browse" ? "All" : x)} key={x}>{x}</button>)}</div><div><strong>Support</strong>{["How it works", "Safety", "Help centre", "Contact"].map(x => <button onClick={() => x === "How it works" ? (navigate("home"), window.setTimeout(() => document.querySelector("#how")?.scrollIntoView(), 0)) : navigate("info", { infoTitle: x === "Safety" ? "Safety on Vikka.lk" : x })} key={x}>{x}</button>)}</div><div><strong>Legal</strong>{["Terms", "Privacy", "Rental Agreement", "Prohibited items"].map(x => x === "Rental Agreement" ? <a key={x} href="/rental-agreement.html" target="_blank" rel="noopener noreferrer">{x}</a> : <button onClick={() => navigate("info", { infoTitle: x })} key={x}>{x}</button>)}</div></div><div className="footer-bottom section"><span>© 2026 Vikka.lk · Interactive prototype</span></div></footer>;
 }
 
 
@@ -1868,22 +1835,54 @@ function VikkaLoadingScreen({ progress, message }: { progress: number; message: 
 }
 
 export default function App() {
-  const initialRoute: RouteState = window.history.state?.vikka ? window.history.state : { vikka: true, index: 0, page: "home", browse: defaultBrowse };
+  const initialRoute: RouteState = window.history.state?.vikka ? window.history.state : routeFromHash(window.location.hash);
   const [route, setRoute] = useState<RouteState>(initialRoute); const [browseState, setBrowseState] = useState<BrowseState>(initialRoute.browse ?? defaultBrowse); const [flow, setFlow] = useState<"rental" | "sale" | null>(null); const [loggedIn, setLoggedIn] = useState(false); const [signIn, setSignIn] = useState(false); const [feedback, setFeedback] = useState("");
   const [accountEmail, setAccountEmail] = useState("");
   const [accountName, setAccountName] = useState("");
+  const [isAdmin, setIsAdmin] = useState(false);
   const [authReady, setAuthReady] = useState(false);
+
+  // Role is read from user_roles (RLS allows each user to read their own
+  // row only). Admin capabilities are enforced server-side by the database;
+  // this flag only decides what the UI shows. Any failure defaults to
+  // non-admin — the frontend is never the source of truth for permissions.
+  const refreshAdminFlag = async (userId?: string) => {
+    if (!userId) {
+      setIsAdmin(false);
+      return;
+    }
+
+    try {
+      const { data, error } = await supabase
+        .from("user_roles")
+        .select("role")
+        .eq("user_id", userId)
+        .maybeSingle();
+
+      if (!error) setIsAdmin(data?.role === "admin");
+      else setIsAdmin(false);
+    } catch {
+      setIsAdmin(false);
+    }
+  };
 
   useEffect(() => {
     let active = true;
 
+    const applySession = (session: Session | null) => {
+      setLoggedIn(Boolean(session));
+      setAccountEmail(session?.user.email ?? "");
+      setAccountName(String(session?.user.user_metadata?.full_name ?? ""));
+      void refreshAdminFlag(session?.user.id);
+    };
+
+    // Single subscription; cleaned up below. supabase-js broadcasts auth
+    // events across tabs, so sign-out/account switches sync automatically.
     const { data: { subscription } } = supabase.auth.onAuthStateChange(
       (event, session) => {
         if (!active) return;
 
-        setLoggedIn(Boolean(session));
-        setAccountEmail(session?.user.email ?? "");
-        setAccountName(String(session?.user.user_metadata?.full_name ?? ""));
+        applySession(session);
 
         if (event === "PASSWORD_RECOVERY") {
           setRoute((current) => ({
@@ -1895,18 +1894,18 @@ export default function App() {
       }
     );
 
-    // Supabase processes a recovery link during initialization. If the
-    // event arrives before this React effect subscribes, the callback type
-    // captured above still lets us display the reset form after getSession.
+    // Supabase processes email-link callbacks during initialization. The
+    // callback type captured at module load (before the client cleared the
+    // one-time URL tokens) still tells us which flow completed, so expired
+    // links, confirmations and recovery can be routed and messaged safely.
     void supabase.auth.getSession()
       .then(({ data: { session }, error }) => {
         if (!active) return;
 
-        setLoggedIn(Boolean(session));
-        setAccountEmail(session?.user.email ?? "");
-        setAccountName(String(session?.user.user_metadata?.full_name ?? ""));
+        applySession(session ?? null);
 
-        if (recoveryLinkInUrl) {
+        const callback = authCallback;
+        if (callback.kind === "recovery") {
           setRoute((current) => ({
             ...current,
             page: "auth",
@@ -1915,12 +1914,31 @@ export default function App() {
           if (!session || error) {
             setFeedback("Reset link expired or invalid. Request a new link.");
           }
+        } else if ((callback.kind === "confirmation" || callback.kind === "email-change") && session && !error) {
+          // Confirmation links sign the user in automatically. Land them on
+          // the dashboard with clear feedback instead of a bare homepage.
+          setFeedback(
+            callback.kind === "confirmation"
+              ? confirmationSuccessMessage
+              : "Email address confirmed."
+          );
+          const confirmed: RouteState = { vikka: true, index: 1, page: "dashboard", dashboardSection: "Overview", browse: browseState };
+          window.history.pushState(confirmed, "", "#/dashboard");
+          setRoute(confirmed);
+        } else if (callback.kind === "auth-error") {
+          setFeedback(authCallbackErrorMessage(callback));
+          setRoute((current) => ({ ...current, page: "auth", authMode: "login" }));
         }
       })
       .catch(() => {
-        if (active && recoveryLinkInUrl) {
+        if (!active) return;
+
+        if (authCallback.kind === "recovery") {
           setRoute((current) => ({ ...current, page: "auth", authMode: "forgot" }));
           setFeedback("Could not open the reset link. Request a new one.");
+        } else if (authCallback.kind) {
+          setRoute((current) => ({ ...current, page: "auth", authMode: "login" }));
+          setFeedback("We couldn't verify that link. Request a new one.");
         }
       })
       .finally(() => {
@@ -1940,7 +1958,7 @@ export default function App() {
   const page = route.page; const selected = listings.find(item => item.id === route.listingId) ?? listings[0];
   const navigate = useCallback((nextPage: Page, state: Partial<RouteState> = {}) => {
     const next: RouteState = { ...route, ...state, vikka: true, index: route.index + 1, page: nextPage, browse: state.browse ?? browseState };
-    window.history.pushState(next, "", `#/${nextPage}`);
+    window.history.pushState(next, "", routeUrl(next));
     setRoute(next);
     window.scrollTo(0, 0);
   }, [route, browseState]);
@@ -1961,11 +1979,32 @@ export default function App() {
     window.history.replaceState(
       { ...route, browse: browseState },
       "",
-      `#/${route.page}`
+      routeUrl(route)
     );
   }, [authReady, route, browseState]);
+  // Route guards (UI layer only — Supabase session + RLS remain the real
+  // enforcement). Logged-out visitors are sent to the login page instead of
+  // seeing protected screens, and logged-in users are kept off the auth
+  // pages unless they are mid password-recovery.
   useEffect(() => {
-    const onPop = (event: PopStateEvent) => { const next: RouteState = event.state?.vikka ? event.state : { vikka: true, index: 0, page: "home", browse: defaultBrowse }; setRoute(next); setBrowseState(next.browse ?? defaultBrowse); setFlow(null); setSignIn(false); };
+    if (!authReady) return;
+
+    if ((page === "dashboard" || page === "post" || page === "admin") && !loggedIn) {
+      setFeedback("Please log in to continue.");
+      const target: RouteState = { vikka: true, index: route.index + 1, page: "auth", authMode: "login", browse: browseState };
+      window.history.pushState(target, "", "#/auth");
+      setRoute(target);
+      return;
+    }
+
+    if (page === "auth" && loggedIn && (route.authMode ?? "register") !== "reset") {
+      const target: RouteState = { vikka: true, index: route.index + 1, page: "dashboard", dashboardSection: "Overview", browse: browseState };
+      window.history.pushState(target, "", "#/dashboard");
+      setRoute(target);
+    }
+  }, [authReady, loggedIn, page, route]);
+  useEffect(() => {
+    const onPop = (event: PopStateEvent) => { const next: RouteState = event.state?.vikka ? event.state : routeFromHash(window.location.hash); setRoute(next); setBrowseState(next.browse ?? defaultBrowse); setFlow(null); setSignIn(false); };
     const onFeedback = (event: Event) => { setFeedback((event as CustomEvent<string>).detail); window.setTimeout(() => setFeedback(""), 2600); };
     window.addEventListener("popstate", onPop); window.addEventListener("vikka:feedback", onFeedback);
     return () => { window.removeEventListener("popstate", onPop); window.removeEventListener("vikka:feedback", onFeedback); };
@@ -2045,8 +2084,8 @@ export default function App() {
   const protectedAction = () => loggedIn ? setFlow(selected.type === "Rent" ? "rental" : "sale") : setSignIn(true);
   let pageContent: ReactNode;
   if (page === "home") pageContent = <Home navigate={navigate} openBrowse={openBrowse} openItem={openItem} />;
-  else if (page === "browse") pageContent = <Browse openItem={openItem} state={browseState} setState={setBrowseState} />;
-  else if (page === "detail") pageContent = <Detail item={selected} onRequest={protectedAction} guestAction={() => loggedIn ? demoFeedback("Item saved to your wishlist.") : setSignIn(true)} goBack={() => goBack("browse")} navigate={navigate} />;
+  else if (page === "browse") pageContent = <LiveBrowse key={`${browseState.tab}:${browseState.category}:${browseState.query}`} openItem={(id) => navigate("detail", { listingId: id })} initialType={browseState.tab} initialCategory={browseState.category} initialSearch={browseState.query} />;
+  else if (page === "detail") pageContent = <LiveDetail id={String(route.listingId ?? "")} back={() => goBack("browse")} onLogin={() => navigate("auth", { authMode: "login" })} />;
   else if (page === "auth") pageContent = <AuthFlow mode={route.authMode ?? "register"} setMode={(authMode) => setRoute(current => ({ ...current, authMode }))} goBack={() => goBack("home")} onHome={() => navigate("home")} done={() => { setLoggedIn(true); navigate("dashboard", { dashboardSection: "Overview" }) }} />;
   else if (page === "dashboard") pageContent = (
     <Dashboard
@@ -2056,21 +2095,24 @@ export default function App() {
       onPost={() => navigate("post")}
       accountEmail={accountEmail}
       accountName={accountName}
+      isAdmin={isAdmin}
       onLogout={() => void handleLogout()}
     />
   );
-  else if (page === "post") pageContent = <ListingWizard close={() => goBack("dashboard")} />;
-  else if (page === "admin") pageContent = <Admin navigate={navigate} section={route.adminSection ?? "Dashboard"} onSection={(adminSection) => navigate("admin", { adminSection })} />;
+  else if (page === "post") pageContent = <LiveListingForm close={() => navigate("dashboard", { dashboardSection: "My Listings" })} />;
+  else if (page === "admin") pageContent = !loggedIn ? null : isAdmin ? (
+    <Admin navigate={navigate} section={route.adminSection ?? "Dashboard"} onSection={(adminSection) => navigate("admin", { adminSection })} />
+  ) : (
+    <AdminAccessDenied goHome={() => navigate("home")} />
+  );
   else pageContent = <InfoPage title={route.infoTitle ?? "About Vikka.lk"} goBack={() => goBack("home")} navigate={navigate} />;
   const standalone = page === "auth" || page === "dashboard" || page === "post" || page === "admin";
   return <div className="app">
     {loading && <div className={loadingLeaving ? "vikka-loader is-leaving" : "vikka-loader"}><VikkaLoadingScreen progress={loadingProgress} message={loadingMessage} /></div>}
-    {!standalone && <Header navigate={navigate} openBrowse={openBrowse} loggedIn={loggedIn} accountName={accountName} />}
+    {!standalone && <Header navigate={navigate} openBrowse={openBrowse} loggedIn={loggedIn} accountName={accountName} isAdmin={isAdmin} />}
     {pageContent}
     {!standalone && <Footer navigate={navigate} openBrowse={openBrowse} />}
     {feedback && <div className="global-toast" role="status"><Icon name="check" />{feedback}</div>}
-    {signIn && <Modal onClose={() => setSignIn(false)}><div className="signin-dialog"><span><Icon name="shield" size={30} /></span><h2>Sign in to continue</h2><p>Log in with your verified CINEC student account to continue.</p><Button className="full" onClick={() => { setSignIn(false); navigate("auth", { authMode: "register" }) }}>Create student account</Button><Button variant="secondary" className="full" onClick={() => { setSignIn(false); navigate("auth", { authMode: "login" }) }}>Log in</Button><small>Guests can browse listings, prices and general locations, but cannot send requests, save items or post listings.</small></div></Modal>}
-    {flow === "rental" && <RentalFlow item={selected} close={() => setFlow(null)} />}
-    {flow === "sale" && <SaleFlow item={selected} close={() => setFlow(null)} />}
+    {signIn && <Modal onClose={() => setSignIn(false)}><div className="signin-dialog"><span><Icon name="shield" size={30} /></span><h2>Sign in to continue</h2><p>Log in to your Vikka account to continue.</p><Button className="full" onClick={() => { setSignIn(false); navigate("auth", { authMode: "register" }) }}>Create account</Button><Button variant="secondary" className="full" onClick={() => { setSignIn(false); navigate("auth", { authMode: "login" }) }}>Log in</Button><small>Guests can browse listings, prices and general locations, but cannot send requests, save items or post listings.</small></div></Modal>}
   </div>;
 }
