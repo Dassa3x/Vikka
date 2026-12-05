@@ -1,14 +1,21 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  MAX_CINEC_ID_NUMBER_LENGTH,
+  MAX_FACULTY_NAME_LENGTH,
   MAX_FULL_NAME_LENGTH,
+  MIN_BIRTH_YEAR,
   MIN_PASSWORD_LENGTH,
   friendlyAuthErrorMessage,
   isEmailNotConfirmedError,
   isValidEmailFormat,
+  validateBirthYear,
+  validateCinecIdNumber,
   validateEmailInput,
+  validateFacultyName,
   validateFullName,
   validatePassword,
+  validatePhoneNumber,
   validatePasswordConfirmation,
   validateTerms,
 } from "./validation";
@@ -60,6 +67,46 @@ describe("validateFullName", () => {
 
   it("accepts a normal name and ignores surrounding whitespace", () => {
     expect(validateFullName("  Kasun Dissanayake ")).toBeNull();
+  });
+});
+
+describe("validatePhoneNumber", () => {
+  it.each(["0712 345 678", "+94 71 234 5678", "0094712345678", "94712345678", "712345678"])(
+    "accepts Sri Lankan number %s",
+    (phone) => expect(validatePhoneNumber(phone)).toBeNull()
+  );
+
+  it.each(["", "0712 345", "+1 212 555 0100"])("rejects invalid phone number %s", (phone) => {
+    expect(validatePhoneNumber(phone)).toMatch(/phone number/i);
+  });
+});
+
+describe("validateBirthYear", () => {
+  it("accepts a four-digit year from 1900 through the current year", () => {
+    expect(validateBirthYear(String(MIN_BIRTH_YEAR))).toBeNull();
+    expect(validateBirthYear(String(new Date().getFullYear()))).toBeNull();
+  });
+
+  it("rejects missing, malformed, or future birth years", () => {
+    expect(validateBirthYear("")).toMatch(/birth year/i);
+    expect(validateBirthYear("02")).toMatch(/four-digit/i);
+    expect(validateBirthYear(String(new Date().getFullYear() + 1))).toMatch(/year from/i);
+  });
+});
+
+describe("validateFacultyName", () => {
+  it("requires a faculty name and enforces its length cap", () => {
+    expect(validateFacultyName("   ")).toMatch(/faculty name/i);
+    expect(validateFacultyName("Faculty of Engineering")).toBeNull();
+    expect(validateFacultyName("x".repeat(MAX_FACULTY_NAME_LENGTH + 1))).toMatch(/120 characters/);
+  });
+});
+
+describe("validateCinecIdNumber", () => {
+  it("requires a CINEC ID and enforces its length cap", () => {
+    expect(validateCinecIdNumber("")).toMatch(/CINEC ID/i);
+    expect(validateCinecIdNumber("CINEC-123456")).toBeNull();
+    expect(validateCinecIdNumber("x".repeat(MAX_CINEC_ID_NUMBER_LENGTH + 1))).toMatch(/80 characters/);
   });
 });
 

@@ -96,6 +96,54 @@ describe("admin service RPC contracts", () => {
     expect(result.data?.limits.maxPhotoBytes).toBe(9437184);
   });
 
+  it("loads selected-user profile and marketplace activity from the admin-only RPC", async () => {
+    const fake = makeClient({
+      admin_get_user_details: () => ({
+        data: {
+          profile: {
+            user_id: "user-1", full_name: "Amaya Perera", email: "amaya@example.com", role: "buyer",
+            email_confirmed: true, account_created_at: "2026-12-01T10:00:00Z", last_sign_in_at: null,
+            suspended: false, suspension_reason: null, warning_count: 0, contact_phone: "+94712345678",
+            birth_year: 2002, faculty_name: "Faculty of Computing", cinec_id_number: "CINEC-123456",
+          },
+          listings: [{
+            id: "listing-1", title: "Calculator", listing_type: "sell", status: "approved",
+            price: "2500", price_period: null, created_at: "2026-12-02T10:00:00Z", hidden_at: null,
+          }],
+          requests: [{
+            id: "request-1", request_type: "sell", status: "completed", direction: "sent",
+            listing_title: "Textbook", counterparty_name: "Kasun", counterparty_email: "kasun@example.com",
+            created_at: "2026-12-03T10:00:00Z", decided_at: "2026-12-03T11:00:00Z",
+            start_date: null, end_date: null, handed_over_at: "2026-12-03T12:00:00Z",
+            completed_at: "2026-12-03T12:00:00Z", agreed_price: "1200",
+          }],
+        },
+        error: null,
+      }),
+    });
+
+    const result = await fake.service.fetchUserDetails("user-1");
+    expect(fake.calls).toEqual([{ name: "admin_get_user_details", args: { p_user_id: "user-1" } }]);
+    expect(result.data).toEqual({
+      profile: {
+        userId: "user-1", fullName: "Amaya Perera", email: "amaya@example.com", role: "buyer",
+        emailConfirmed: true, createdAt: "2026-12-01T10:00:00Z", lastSignInAt: null, suspended: false,
+        suspensionReason: null, warningCount: 0, phoneNumber: "+94712345678", birthYear: 2002,
+        facultyName: "Faculty of Computing", cinecIdNumber: "CINEC-123456",
+      },
+      listings: [{
+        id: "listing-1", title: "Calculator", listingType: "sell", status: "approved", price: 2500,
+        pricePeriod: null, createdAt: "2026-12-02T10:00:00Z", hiddenAt: null,
+      }],
+      requests: [{
+        id: "request-1", requestType: "sell", status: "completed", direction: "sent",
+        listingTitle: "Textbook", counterpartyName: "Kasun", counterpartyEmail: "kasun@example.com",
+        createdAt: "2026-12-03T10:00:00Z", decidedAt: "2026-12-03T11:00:00Z", startDate: null, endDate: null,
+        handedOverAt: "2026-12-03T12:00:00Z", completedAt: "2026-12-03T12:00:00Z", agreedPrice: 1200,
+      }],
+    });
+  });
+
   it("loads user moderation history through the admin-only RPC", async () => {
     const fake = makeClient({
       admin_list_user_moderation_actions: () => ({

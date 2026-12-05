@@ -12,6 +12,9 @@
 
 export const MIN_PASSWORD_LENGTH = 8;
 export const MAX_FULL_NAME_LENGTH = 100;
+export const MAX_FACULTY_NAME_LENGTH = 120;
+export const MAX_CINEC_ID_NUMBER_LENGTH = 80;
+export const MIN_BIRTH_YEAR = 1900;
 
 // Practical email shape check: local@domain.tld. Deliberately does not
 // restrict the domain — campus addresses (student.cinec.edu) and personal
@@ -28,6 +31,50 @@ export function validateFullName(rawName: string): string | null {
   if (name.length < 2) return "Enter your full name (at least 2 characters).";
   if (name.length > MAX_FULL_NAME_LENGTH) {
     return `Full name must be ${MAX_FULL_NAME_LENGTH} characters or fewer.`;
+  }
+  return null;
+}
+
+export function validatePhoneNumber(rawPhone: string): string | null {
+  const phone = rawPhone.trim().replace(/[\s\-().]/g, "");
+  if (!phone) return "Enter your phone number.";
+  const valid =
+    /^\+94[1-9][0-9]{8}$/.test(phone) ||
+    /^0094[1-9][0-9]{8}$/.test(phone) ||
+    /^94[1-9][0-9]{8}$/.test(phone) ||
+    /^0[1-9][0-9]{8}$/.test(phone) ||
+    /^[1-9][0-9]{8}$/.test(phone);
+  return valid
+    ? null
+    : "Enter a Sri Lankan phone number, for example 0712 345 678 or +94 71 234 5678.";
+}
+
+export function validateBirthYear(rawYear: string): string | null {
+  const value = rawYear.trim();
+  if (!value) return "Enter your birth year.";
+  if (!/^[0-9]{4}$/.test(value)) return "Enter your birth year as a four-digit year.";
+  const year = Number(value);
+  const currentYear = new Date().getFullYear();
+  if (year < MIN_BIRTH_YEAR || year > currentYear) {
+    return `Enter a year from ${MIN_BIRTH_YEAR} to ${currentYear}.`;
+  }
+  return null;
+}
+
+export function validateFacultyName(rawFaculty: string): string | null {
+  const faculty = rawFaculty.trim();
+  if (!faculty) return "Enter your faculty name.";
+  if (faculty.length > MAX_FACULTY_NAME_LENGTH) {
+    return `Faculty name must be ${MAX_FACULTY_NAME_LENGTH} characters or fewer.`;
+  }
+  return null;
+}
+
+export function validateCinecIdNumber(rawId: string): string | null {
+  const id = rawId.trim();
+  if (!id) return "Enter your CINEC ID number.";
+  if (id.length > MAX_CINEC_ID_NUMBER_LENGTH) {
+    return `CINEC ID number must be ${MAX_CINEC_ID_NUMBER_LENGTH} characters or fewer.`;
   }
   return null;
 }

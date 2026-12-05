@@ -43,6 +43,47 @@ export type AdminUser = {
   warningCount: number;
 };
 
+export type AdminUserProfile = AdminUser & {
+  phoneNumber: string | null;
+  birthYear: number | null;
+  facultyName: string | null;
+  cinecIdNumber: string | null;
+};
+
+export type AdminUserListing = {
+  id: string;
+  title: string;
+  listingType: string;
+  status: string;
+  price: number | null;
+  pricePeriod: string | null;
+  createdAt: string;
+  hiddenAt: string | null;
+};
+
+export type AdminUserRequest = {
+  id: string;
+  requestType: string;
+  status: string;
+  direction: "sent" | "received";
+  listingTitle: string;
+  counterpartyName: string;
+  counterpartyEmail: string;
+  createdAt: string;
+  decidedAt: string | null;
+  startDate: string | null;
+  endDate: string | null;
+  handedOverAt: string | null;
+  completedAt: string | null;
+  agreedPrice: number | null;
+};
+
+export type AdminUserDetails = {
+  profile: AdminUserProfile;
+  listings: AdminUserListing[];
+  requests: AdminUserRequest[];
+};
+
 export type UserModerationAction = {
   id: string;
   userId: string;
@@ -138,6 +179,15 @@ const numeric = (value: unknown, fallback = 0): number => {
   const result = Number(value);
   return Number.isFinite(result) ? result : fallback;
 };
+
+const nullableNumeric = (value: unknown): number | null => {
+  if (value === null || value === undefined) return null;
+  const result = Number(value);
+  return Number.isFinite(result) ? result : null;
+};
+
+const nullableString = (value: unknown): string | null =>
+  value === null || value === undefined ? null : String(value);
 
 function mapSettings(value: unknown): MarketplaceSettings {
   const row = value as {
@@ -270,6 +320,65 @@ export function createAdminService(client: SupabaseClient) {
       })));
     } catch (error) {
       return adminError(error, "Users could not be searched. Please try again.");
+    }
+  }
+
+  async function fetchUserDetails(userId: string): Promise<ServiceResult<AdminUserDetails>> {
+    try {
+      const { data, error } = await client.rpc("admin_get_user_details", { p_user_id: userId });
+      if (error) return adminError(error, "User profile and marketplace history could not be loaded.");
+      const response = data as Record<string, unknown> | null;
+      const profile = response?.profile as Record<string, unknown> | null;
+      if (!profile?.user_id) throw new Error("Unconfirmed user details response");
+
+      const listings = Array.isArray(response?.listings) ? response.listings as Array<Record<string, unknown>> : [];
+      const requests = Array.isArray(response?.requests) ? response.requests as Array<Record<string, unknown>> : [];
+      return ok({
+        profile: {
+          userId: String(profile.user_id),
+          fullName: String(profile.full_name ?? "Unknown"),
+          email: String(profile.email ?? ""),
+          role: String(profile.role ?? "buyer"),
+          emailConfirmed: profile.email_confirmed === true,
+          createdAt: String(profile.account_created_at ?? ""),
+          lastSignInAt: nullableString(profile.last_sign_in_at),
+          suspended: profile.suspended === true,
+          suspensionReason: nullableString(profile.suspension_reason),
+          warningCount: numeric(profile.warning_count),
+          phoneNumber: nullableString(profile.contact_phone),
+          birthYear: nullableNumeric(profile.birth_year),
+          facultyName: nullableString(profile.faculty_name),
+          cinecIdNumber: nullableString(profile.cinec_id_number),
+        },
+        listings: listings.map(row => ({
+          id: String(row.id ?? ""),
+          title: String(row.title ?? "Listing unavailable"),
+          listingType: String(row.listing_type ?? "unknown"),
+          status: String(row.status ?? "unknown"),
+          price: nullableNumeric(row.price),
+          pricePeriod: nullableString(row.price_period),
+          createdAt: String(row.created_at ?? ""),
+          hiddenAt: nullableString(row.hidden_at),
+        })),
+        requests: requests.map(row => ({
+          id: String(row.id ?? ""),
+          requestType: String(row.request_type ?? "unknown"),
+          status: String(row.status ?? "unknown"),
+          direction: row.direction === "received" ? "received" : "sent",
+          listingTitle: String(row.listing_title ?? "Listing unavailable"),
+          counterpartyName: String(row.counterparty_name ?? "Unknown"),
+          counterpartyEmail: String(row.counterparty_email ?? ""),
+          createdAt: String(row.created_at ?? ""),
+          decidedAt: nullableString(row.decided_at),
+          startDate: nullableString(row.start_date),
+          endDate: nullableString(row.end_date),
+          handedOverAt: nullableString(row.handed_over_at),
+          completedAt: nullableString(row.completed_at),
+          agreedPrice: nullableNumeric(row.agreed_price),
+        })),
+      });
+    } catch (error) {
+      return adminError(error, "User profile and marketplace history could not be loaded. Please try again.");
     }
   }
 
@@ -435,6 +544,7 @@ export function createAdminService(client: SupabaseClient) {
     hideListing,
     restoreHiddenListing,
     searchUsers,
+    fetchUserDetails,
     moderateUser,
     fetchUserModerationActions,
     fetchMyModerationStatus,

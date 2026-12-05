@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { safeServiceCall } from "../lib/safe-service-call";
 import { supabase } from "../lib/supabase";
-import { createAdminService, type AccountReport, type AccountReportFilter, type AdminCategory, type AdminListing, type AdminUser, type AuditEntry, type MarketplaceSettings, type UserModerationAction } from "../services/admin";
+import { createAdminService, type AccountReport, type AccountReportFilter, type AdminCategory, type AdminListing, type AdminUser, type AdminUserDetails, type AdminUserRequest, type AuditEntry, type MarketplaceSettings, type UserModerationAction } from "../services/admin";
 import { createModerationService } from "../services/moderation";
 import { createReportsService } from "../services/reports";
 import { createRequestsService } from "../services/requests";
@@ -19,6 +19,22 @@ const dateTime = (value: string | null | undefined): string => value
   ? new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "Asia/Colombo" }).format(new Date(value))
   : "—";
 const money = (value: number | null): string => value === null ? "—" : `Rs. ${new Intl.NumberFormat("en-LK", { maximumFractionDigits: 2 }).format(value)}`;
+const calendarDate = (value: string | null | undefined): string => value
+  ? new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "Asia/Colombo" }).format(new Date(`${value.slice(0, 10)}T12:00:00Z`))
+  : "—";
+const statusLabel = (value: string): string => value.split("_").map(part => part ? part[0].toUpperCase() + part.slice(1) : part).join(" ");
+const requestPerspective = (request: AdminUserRequest): string => {
+  if (request.direction === "sent") {
+    if (request.requestType === "rent") return "This user requested to rent from the listing owner";
+    if (request.requestType === "sell") return "This user requested to buy from the seller";
+    if (request.requestType === "exchange") return "This user requested an exchange with the owner";
+    return "This user requested a donation from the owner";
+  }
+  if (request.requestType === "rent") return "This user received a rental request from a renter";
+  if (request.requestType === "sell") return "This user received a purchase request from a buyer";
+  if (request.requestType === "exchange") return "This user received an exchange request";
+  return "This user received a donation request";
+};
 
 export function AdminDashboard({ section, onSection }: { section: string; onSection: (section: string) => void }) {
   if (section === "Dashboard") return <DashboardOverview onSection={onSection} />;
@@ -144,37 +160,61 @@ function UsersManager() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [selected, setSelected] = useState<AdminUser | null>(null);
+  const [details, setDetails] = useState<AdminUserDetails | null>(null);
+  const [detailsLoading, setDetailsLoading] = useState(false);
   const [history, setHistory] = useState<UserModerationAction[]>([]);
   const [reason, setReason] = useState("");
   const [action, setAction] = useState<"warning" | "suspended" | "restored">("warning");
   const [busy, setBusy] = useState(false);
   const actionLock = useRef(false);
+  const detailRequestId = useRef(0);
   async function search(event?: FormEvent) {
     event?.preventDefault();
     if (query.trim().length < 2) { setError("Enter at least 2 characters to search by name or email."); return; }
-    setLoading(true); setError(""); setSelected(null); setHistory([]); setSearched(query.trim());
+    detailRequestId.current += 1;
+    setLoading(true); setError(""); setSelected(null); setDetails(null); setDetailsLoading(false); setHistory([]); setSearched(query.trim());
     const result = await safeServiceCall(() => admin.searchUsers(query));
     setLoading(false);
     if (result.error) { setUsers([]); setError(result.error.message); }
     else setUsers(result.data);
   }
   async function chooseUser(user: AdminUser) {
-    setSelected(user); setAction(user.suspended ? "restored" : "warning"); setReason("");
-    const result = await safeServiceCall(() => admin.fetchUserModerationActions(user.userId));
-    if (result.error) setError(result.error.message); else setHistory(result.data);
+    const requestId = ++detailRequestId.current;
+    setSelected(user); setDetails(null); setDetailsLoading(true); setHistory([]);
+    setAction(user.suspended ? "restored" : "warning"); setReason(""); setError("");
+    const [detailsResult, historyResult] = await Promise.all([
+      safeServiceCall(() => admin.fetchUserDetails(user.userId)),
+      safeServiceCall(() => admin.fetchUserModerationActions(user.userId)),
+    ]);
+    if (requestId !== detailRequestId.current) return;
+    setDetailsLoading(false);
+    if (!detailsResult.error) setDetails(detailsResult.data);
+    if (!historyResult.error) setHistory(historyResult.data);
+    setError([detailsResult.error?.message, historyResult.error?.message].filter(Boolean).join(" "));
   }
   async function saveModeration(event: FormEvent) {
     event.preventDefault();
     if (!selected || actionLock.current) return;
+    const target = selected;
     actionLock.current = true; setBusy(true); setError("");
-    const result = await safeServiceCall(() => admin.moderateUser(selected.userId, action, reason));
+    const result = await safeServiceCall(() => admin.moderateUser(target.userId, action, reason));
     if (result.error) { setError(result.error.message); actionLock.current = false; setBusy(false); return; }
     setReason("");
     await search();
-    const refreshed = await safeServiceCall(() => admin.fetchUserModerationActions(selected.userId));
-    if (!refreshed.error) setHistory(refreshed.data);
-    const current = users.find(user => user.userId === selected.userId);
-    setSelected(current ? { ...current, suspended: result.data.suspended } : { ...selected, suspended: result.data.suspended });
+    const requestId = ++detailRequestId.current;
+    setSelected({ ...target, suspended: result.data.suspended, suspensionReason: result.data.suspended ? target.suspensionReason : null });
+    setAction(result.data.suspended ? "restored" : "warning");
+    setDetails(null); setDetailsLoading(true); setHistory([]);
+    const [detailsResult, historyResult] = await Promise.all([
+      safeServiceCall(() => admin.fetchUserDetails(target.userId)),
+      safeServiceCall(() => admin.fetchUserModerationActions(target.userId)),
+    ]);
+    if (requestId === detailRequestId.current) {
+      setDetailsLoading(false);
+      if (!detailsResult.error) setDetails(detailsResult.data);
+      if (!historyResult.error) setHistory(historyResult.data);
+      setError([detailsResult.error?.message, historyResult.error?.message].filter(Boolean).join(" "));
+    }
     actionLock.current = false; setBusy(false);
   }
   const selectedFromResults = selected ? users.find(user => user.userId === selected.userId) ?? selected : null;
@@ -189,9 +229,81 @@ function UsersManager() {
       <span className={user.suspended ? "status-suspended" : "status-active"}>{user.suspended ? "Suspended" : "Active"} · {user.warningCount} warning{user.warningCount === 1 ? "" : "s"}</span>
     </button>)}
     {selectedFromResults && <article className="panel admin-user-detail">
-      <h3>{selectedFromResults.fullName}</h3><p>{selectedFromResults.email} · {selectedFromResults.role}</p>
-      <p><strong>Account:</strong> {selectedFromResults.emailConfirmed ? "Email confirmed" : "Email not confirmed"} · created {dateTime(selectedFromResults.createdAt)} · last sign-in {dateTime(selectedFromResults.lastSignInAt)}</p>
-      <p><strong>Status:</strong> {selectedFromResults.suspended ? `Suspended — ${selectedFromResults.suspensionReason ?? "reason recorded"}` : "Active"} · {selectedFromResults.warningCount} warning(s)</p>
+      <h3>{details?.profile.fullName ?? selectedFromResults.fullName}</h3>
+      <p>{details?.profile.email ?? selectedFromResults.email} · {details?.profile.role ?? selectedFromResults.role}</p>
+      <section className="admin-user-section">
+        <h4>Account details</h4>
+        <dl className="admin-profile-grid">
+          <div><dt>Email</dt><dd>{details?.profile.email ?? selectedFromResults.email}</dd></div>
+          <div><dt>Role</dt><dd>{details?.profile.role ?? selectedFromResults.role}</dd></div>
+          <div><dt>Email status</dt><dd>{selectedFromResults.emailConfirmed ? "Confirmed" : "Not confirmed"}</dd></div>
+          <div><dt>Account created</dt><dd>{dateTime(selectedFromResults.createdAt)}</dd></div>
+          <div><dt>Last sign-in</dt><dd>{dateTime(selectedFromResults.lastSignInAt)}</dd></div>
+          <div><dt>Account status</dt><dd>{selectedFromResults.suspended ? `Suspended — ${selectedFromResults.suspensionReason ?? "reason recorded"}` : "Active"}</dd></div>
+          <div><dt>Warnings</dt><dd>{selectedFromResults.warningCount}</dd></div>
+        </dl>
+      </section>
+
+      {detailsLoading && <LoadingBlock label="Loading private profile and marketplace activity…" />}
+      {!detailsLoading && details && <>
+        <section className="admin-user-section">
+          <h4>Profile details</h4>
+          <dl className="admin-profile-grid">
+            <div><dt>Phone number</dt><dd>{details.profile.phoneNumber ?? "—"} <small>(not independently verified)</small></dd></div>
+            <div><dt>Birth year</dt><dd>{details.profile.birthYear ?? "—"}</dd></div>
+            <div><dt>Faculty</dt><dd>{details.profile.facultyName ?? "—"}</dd></div>
+            <div><dt>CINEC ID number</dt><dd>{details.profile.cinecIdNumber ?? "—"}</dd></div>
+          </dl>
+        </section>
+
+        <section className="admin-user-section">
+          <h4>Listings ({details.listings.length})</h4>
+          {details.listings.length === 0 ? <p className="helper">This account has no listings.</p> : <div className="admin-activity-list">
+            {details.listings.map(listing => <article className="admin-activity-card" key={listing.id}>
+              <div className="admin-activity-title">
+                <span className={`badge badge-${listing.listingType}`}>{statusLabel(listing.listingType)}</span>
+                <span className="badge badge-neutral">{statusLabel(listing.status)}</span>
+                <h5>{listing.title}</h5>
+              </div>
+              <p><strong>Created:</strong> {dateTime(listing.createdAt)} · <strong>Price:</strong> {money(listing.price)}{listing.pricePeriod ? ` / ${listing.pricePeriod}` : ""}</p>
+              {listing.hiddenAt && <p><strong>Hidden:</strong> {dateTime(listing.hiddenAt)}</p>}
+            </article>)}
+          </div>}
+        </section>
+
+        <section className="admin-user-section">
+          <h4>Requests & completed activity ({details.requests.length})</h4>
+          <p className="helper">Only the stored “completed” status is shown as completed activity. Accepted and handed-over records are active; other statuses remain requests. Agreed amounts are informational only—Vikka does not collect or confirm payments.</p>
+          {details.requests.length === 0 ? <p className="helper">This account has no rent, sell, exchange, or donation requests.</p> : <div className="admin-activity-list">
+            {details.requests.map(request => {
+              const completed = request.status === "completed";
+              const active = request.status === "accepted" || request.status === "handed_over";
+              const tone = completed || active ? "success" : request.status === "pending" ? "warning" : "neutral";
+              const kind = completed ? "Completed activity" : active ? "Active transaction" : "Request";
+              return <article className="admin-activity-card" key={request.id}>
+                <div className="admin-activity-heading">
+                  <div className="admin-activity-title">
+                    <span className={`badge badge-${tone}`}>{statusLabel(request.status)}</span>
+                    <span className="badge badge-neutral">{kind}</span>
+                    <h5>{request.listingTitle}</h5>
+                    <p>{statusLabel(request.requestType)} · {requestPerspective(request)}</p>
+                    <p><strong>Other participant:</strong> {request.counterpartyName}{request.counterpartyEmail ? ` · ${request.counterpartyEmail}` : ""}</p>
+                  </div>
+                  <div className="admin-activity-dates">
+                    <p><strong>Request date:</strong> {dateTime(request.createdAt)}</p>
+                    {request.decidedAt && <p><strong>Decision date:</strong> {dateTime(request.decidedAt)}</p>}
+                    {(request.startDate || request.endDate) && <p><strong>Rental dates:</strong> {calendarDate(request.startDate)} – {calendarDate(request.endDate)}</p>}
+                    {request.handedOverAt && <p><strong>Handover:</strong> {dateTime(request.handedOverAt)}</p>}
+                    {request.completedAt && <p><strong>Completed:</strong> {dateTime(request.completedAt)}</p>}
+                    {request.agreedPrice !== null && <p><strong>Agreed amount:</strong> {money(request.agreedPrice)} <small>(not a payment record)</small></p>}
+                  </div>
+                </div>
+              </article>;
+            })}
+          </div>}
+        </section>
+      </>}
+
       {selectedFromResults.role === "admin" ? <p className="helper">Administrator accounts are protected from moderation actions.</p> : <form className="form-stack" onSubmit={event => void saveModeration(event)}>
         <label>Action<select value={action} onChange={event => setAction(event.target.value as typeof action)} disabled={busy}><option value="warning">Issue warning</option><option value="suspended" disabled={selectedFromResults.suspended}>Suspend marketplace activity</option><option value="restored" disabled={!selectedFromResults.suspended}>Restore account</option></select></label>
         <label>Reason (required)<textarea value={reason} onChange={event => setReason(event.target.value)} maxLength={1000} placeholder="Explain the account action." disabled={busy} /></label>
