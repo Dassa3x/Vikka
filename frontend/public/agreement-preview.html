@@ -23,4 +23,148 @@
 .agreement-link { display: inline-block; margin: 0 0 8px 32px; color: var(--primary); text-decoration: underline; font-size: .8rem; }
 .footer-grid a { color: var(--muted); text-decoration: none; }
 .footer-grid a:hover { color: var(--primary); }
+
+/* Private wishlist: flexible cards/actions on narrow screens. */
+.wishlist-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 16px; }
+.wishlist-item { min-width: 0; padding: 18px; border: 1px solid var(--line); border-radius: 12px; overflow-wrap: anywhere; }
+.wishlist-item h3 { margin-top: 0; }
+.wishlist-control { margin-block: 16px; }
+.wishlist-control .btn { white-space: normal; max-width: 100%; }
+
+/* Mobile hardening: constrain content, not the viewport (no overflow-x hiding). */
+.form-stack, .form-stack > *, .split-fields > *, .panel, .panel-title > *,
+.footer-grid > *, .live-card-link, .rental-picker, .rental-calendar { min-width: 0; }
+.panel-title { flex-wrap: wrap; gap: 12px; }
+.panel, .card-content, .info-lead, .helper, .error-text, .agreement-consent,
+.footer-grid, .portal-profile, .state-block { overflow-wrap: anywhere; }
+.btn { max-width: 100%; white-space: normal; }
+.badge { max-width: 100%; white-space: normal; }
+input, select, textarea { max-width: 100%; min-width: 0; }
+input[type="checkbox"], input[type="radio"] {
+  width: 20px; height: 20px; min-height: 20px; padding: 0; flex: 0 0 20px;
+}
+.check-row { align-items: flex-start; padding-block: 10px; }
+.check-row input { margin-top: 3px; }
+.rental-calendar-grid { grid-template-columns: repeat(7, minmax(0, 1fr)); }
+.rental-calendar-grid .rental-day { min-width: 0; min-height: 44px; padding: 0; }
+.rental-calendar-head button { flex: 0 0 44px; width: 44px; height: 44px; }
+.rental-calendar-head strong { text-align: center; }
+.modal-backdrop { overflow-y: auto; overscroll-behavior: contain; }
+.modal { max-height: 92dvh; overscroll-behavior: contain; scroll-padding-block: 64px 24px; }
+.request-dialog .flow-body > h3 { padding-right: 32px; }
+.modal-close { width: 44px; height: 44px; }
+.portal-menu-toggle { width: 44px; height: 44px; }
+.account-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.account-navigation summary svg { flex: none; }
+@media (max-width: 1050px) {
+  .main-nav { max-height: calc(100vh - 100px); max-height: calc(100dvh - 100px); overflow-y: auto; overscroll-behavior: contain; }
+}
+@media (max-width: 760px) {
+  .nav-wrap { gap: 8px; }
+  .site-header .brand-logo { width: clamp(92px, 27vw, 135px); }
+  .nav-actions { min-width: 0; }
+  .site-header .nav-actions > .header-login { display: inline-flex; padding-inline: 10px; }
+  .site-header .nav-actions > .header-search { display: none; }
+  .account-navigation { min-width: 0; }
+  .account-navigation summary { max-width: min(40vw, 180px); padding-inline: 6px; min-height: 44px; }
+  .account-navigation-links { max-width: calc(100vw - 32px); }
+  .main-nav { top: 100%; left: 12px; right: 12px; }
+  .hero-actions, .portal-top { flex-wrap: wrap; }
+  .hero-actions .btn { flex: 1 1 140px; padding-block: 10px; }
+  .portal-top h1 { font-size: clamp(1.6rem, 7vw, 2.3rem); overflow-wrap: anywhere; }
+  .portal-top > * { min-width: 0; max-width: 100%; }
+  .admin .portal-side nav { display: flex; flex-wrap: wrap; overflow: visible; gap: 8px; }
+  .admin .portal-side > .btn { display: inline-flex; margin-top: 0; }
+  .admin .portal-side nav button { min-height: 44px; max-width: 100%; padding-block: 8px; }
+  .portal-side-content.is-open nav { max-height: min(65dvh, 530px); }
+  .modal-backdrop { padding: 8px; align-items: center; }
+  .modal { width: 100%; max-height: calc(100vh - 16px); max-height: calc(100dvh - 16px); border-radius: 18px; }
+  .request-dialog .flow-body { margin-top: 0; padding: 24px 16px max(20px, env(safe-area-inset-bottom)); }
+  .form-stack input:not([type="checkbox"]):not([type="radio"]), .form-stack select, .form-stack textarea { font-size: 16px; }
+  .guarantee-row { flex-direction: column; align-items: stretch; }
+  .guarantee-row button { align-self: flex-start; min-height: 44px; }
+  .footer-grid { gap: 24px; }
+  .footer-grid button, .footer-grid a { min-height: 44px; display: inline-flex; align-items: center; text-align: left; }
+  .footer-bottom { flex-wrap: wrap; gap: 12px; }
+}
+@media (max-width: 380px) {
+  .stat-grid, .admin-stats { grid-template-columns: minmax(0, 1fr); }
+  .panel { padding: 16px; }
+  .rental-calendar { padding: 8px; }
+  .rental-calendar-grid { gap: 2px; }
+}
+
+/* Consistent chevrons; only administrators have an account dropdown. */
+.nav-chevron { display: inline-flex; flex: none; transition: transform .18s ease; }
+.categories-trigger[aria-expanded="true"] .nav-chevron,
+.account-navigation[open] .nav-chevron { transform: rotate(180deg); }
+.account-navigation summary { list-style: none; }
+.account-navigation summary::-webkit-details-marker { display: none; }
+.account-direct { display: inline-flex; align-items: center; gap: 7px; padding: 10px; min-height: 44px; max-width: 180px; min-width: 0; border-radius: 8px; }
+.account-direct > svg { flex: none; }
+.account-direct:hover { background: var(--mint-soft); }
+.account-direct:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+@media (max-width: 600px) {
+  .account-direct { max-width: min(40vw, 180px); padding-inline: 6px; }
+}
+@media (prefers-reduced-motion: reduce) { .nav-chevron { transition: none; } }
+
+/* Keep posting accessible when the desktop CTA is hidden on phones. */
+.main-nav .mobile-post-action { display: none; }
+.nav-wrap > .brand, .menu-toggle { flex-shrink: 0; }
+@media (max-width: 760px) {
+  .main-nav .mobile-post-action { display: block; text-align: left; color: var(--primary); }
+  .nav-actions { flex: 1; justify-content: flex-end; }
+  .account-navigation, .account-direct { min-width: 0; }
+  .account-navigation summary, .account-direct { max-width: min(36vw, 180px); }
+  .menu-toggle { min-width: 44px; }
+}
+
+/* Live marketplace cards: uniform media and compact, readable phone rows. */
+.way-arrow { display: inline-flex; align-items: center; justify-content: center; }
+.listing-grid { align-items: stretch; }
+.live-card-link { height: 100%; padding: 0; color: var(--ink); }
+.live-card-link:focus-visible { outline: 3px solid var(--primary); outline-offset: -3px; }
+.listing-thumbnail { aspect-ratio: 4 / 3; overflow: hidden; background: #eef4f1; }
+.listing-thumbnail img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.listing-photo-placeholder { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 8px; color: var(--muted); font-size: .78rem; text-align: center; }
+.live-card-link .card-content { display: grid; gap: 7px; }
+.live-card-link .card-content small { color: var(--muted); font-size: .73rem; line-height: 1.45; }
+.live-card-link .card-content h3 { margin: 0; font-size: 1rem; line-height: 1.4; }
+.live-card-link .card-content strong { color: var(--primary); font-size: 1rem; line-height: 1.4; }
+.live-card-link .card-content p { margin: 0; color: var(--muted); font-size: .8rem; line-height: 1.4; }
+@media (max-width: 760px) {
+  .listing-grid { gap: 12px; }
+  .listing-card { border-radius: 16px; }
+  .live-card-link { display: grid; grid-template-columns: clamp(92px, 28vw, 150px) minmax(0, 1fr); align-items: center; padding: 10px; gap: 12px; }
+  .listing-thumbnail { width: 100%; aspect-ratio: 1; border-radius: 10px; }
+  .live-card-link .card-content { padding: 3px 0; gap: 5px; min-width: 0; }
+  .live-card-link .card-content h3 { font-size: .94rem; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .live-card-link .card-content strong { font-size: .94rem; }
+  .live-card-link .card-content small { font-size: .68rem; }
+  .live-card-link .card-content p { font-size: .73rem; }
+}
+@media (hover: none) { .listing-card:hover { transform: none; box-shadow: none; } }
+
+/* An item's purpose and key facts should be readable without opening it. */
+.live-card-link { display: flex; flex-direction: column; }
+.live-card-link > .listing-thumbnail { width: 100%; flex-shrink: 0; }
+.live-card-link .card-content { flex: 1; width: 100%; gap: 10px; grid-template-rows: auto auto 1fr auto auto auto; }
+.listing-card-labels { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; }
+.listing-type-badge { display: inline-flex; padding: 3px 8px; border-radius: 6px; background: var(--mint-soft); color: var(--primary); font-size: .67rem; font-weight: 700; line-height: 1.4; }
+.listing-card-category { color: var(--muted); font-size: .7rem; line-height: 1.4; }
+.live-card-link .card-content h3 { min-height: 2.8em; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.live-card-link .card-content .listing-card-description { font-size: .8rem; line-height: 1.55; min-height: 3.1em; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; align-self: start; }
+.listing-card-meta { display: flex; flex-wrap: wrap; gap: 4px 10px; color: var(--muted); font-size: .74rem; line-height: 1.4; }
+.listing-card-meta > span + span::before { content: '·'; margin-right: 10px; }
+.listing-card-details { display: flex; align-items: center; justify-content: space-between; border-top: 1px solid var(--line); padding-top: 10px; color: var(--primary); font-size: .76rem; font-weight: 600; }
+@media (max-width: 760px) {
+  .live-card-link { display: grid; align-items: start; }
+  .live-card-link .card-content { gap: 6px; grid-template-rows: auto; }
+  .live-card-link .card-content h3 { min-height: 0; }
+  .live-card-link .card-content .listing-card-description { min-height: 0; font-size: .75rem; }
+  .listing-card-category { font-size: .65rem; }
+  .listing-card-meta { font-size: .7rem; }
+  .listing-card-details { padding-top: 7px; font-size: .72rem; }
+}
 </style></head><body><main><div class="brand">Vikka.lk</div><p class="preview-note">DESIGN PREVIEW · Example item and dates. This page does not create a request, store consent or collect any identity information.</p><h1>Review your rental</h1><p><strong>Camera rental — example</strong><br>Pickup: 10 Dec 2026 · Return: 12 Dec 2026<br>Total: Rs. 1,000<br>Guarantee: Temporary custody of NIC until item return (where permitted)</p><section aria-label="Rental agreement"><div class="compact-consent"><label class="agreement-consent"><input type="checkbox"/><span>I have read and agree to the Rental Agreement, my selected guarantee and to return the item by the selected return date.</span></label><a class="agreement-link" href="/rental-agreement.html" target="_blank" rel="noopener noreferrer">Read Rental Agreement (opens in a new tab)</a></div></section><button id="preview-send" disabled>Send request — preview only</button><p id="preview-status" role="status"></p><p><a href="/">Back to the live marketplace</a></p></main><script>const checkbox=document.querySelector('input[type=checkbox]');const button=document.getElementById('preview-send');checkbox.addEventListener('change',()=>{button.disabled=!checkbox.checked});button.addEventListener('click',()=>{document.getElementById('preview-status').textContent='Visual preview only. Nothing was submitted. Use an approved listing in the marketplace to make a real request.'});</script></body></html>

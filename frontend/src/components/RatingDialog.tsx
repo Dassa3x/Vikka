@@ -1,3 +1,4 @@
+import { safeServiceCall } from "../lib/safe-service-call";
 /**
  * Leave one rating for the other participant of a completed request.
  *
@@ -6,7 +7,7 @@
  * the server accepted it.
  */
 
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { MAX_RATING_COMMENT, RATING_SCORES, type RatingsService } from "../services/ratings";
 
 export function RatingDialog({
@@ -27,15 +28,19 @@ export function RatingDialog({
   const [score, setScore] = useState<number | null>(null);
   const [comment, setComment] = useState("");
   const [busy, setBusy] = useState(false);
+  const actionLock = useRef(false);
   const [error, setError] = useState("");
   const [saved, setSaved] = useState(false);
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    if (busy || score === null) return;
+    if (actionLock.current || score === null) return;
+    if (!RATING_SCORES.includes(score as 1 | 2 | 3 | 4 | 5) || comment.trim().length > MAX_RATING_COMMENT) { setError("Choose a valid score and shorten your comment."); return; }
+    actionLock.current = true;
     setBusy(true);
     setError("");
-    const result = await service.submitRating(requestId, score, comment);
+    const result = await safeServiceCall(() => service.submitRating(requestId, score, comment));
+    actionLock.current = false;
     setBusy(false);
     if (result.error) {
       setError(result.error.message);

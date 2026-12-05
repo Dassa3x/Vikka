@@ -1,3 +1,4 @@
+import { safeServiceCall } from "../lib/safe-service-call";
 /**
  * Ratings the user received and gave.
  *
@@ -6,7 +7,7 @@
  * exchange; nothing here is public.
  */
 
-import { useCallback, useEffect, useState } from "react";
+import { useRef, useCallback, useEffect, useState } from "react";
 import type { Rating, RatingDirection, RatingsService } from "../services/ratings";
 import { ErrorBlock, LoadingBlock } from "./Feedback";
 
@@ -27,10 +28,13 @@ export function ReviewsPanel({ service }: { service: RatingsService }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
+  const loadVersion = useRef(0);
   const load = useCallback(async () => {
+    const version = ++loadVersion.current;
     setLoading(true);
     setError("");
-    const result = await service.fetchMyRatings(direction);
+    const result = await safeServiceCall(() => service.fetchMyRatings(direction));
+    if (version !== loadVersion.current) return;
     if (result.error) {
       setError(result.error.message);
       setItems([]);
@@ -42,6 +46,7 @@ export function ReviewsPanel({ service }: { service: RatingsService }) {
 
   useEffect(() => {
     void load();
+    return () => { loadVersion.current++; };
   }, [load]);
 
   if (loading) return <LoadingBlock label="Loading your ratings…" />;

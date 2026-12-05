@@ -77,3 +77,12 @@ describe("ReportDialog", () => {
     expect(screen.queryByText(/Your report was sent/i)).toBeNull();
   });
 });
+it("recovers from a thrown report submission without false confirmation", async () => {
+  const service = makeService({ submitReport: vi.fn().mockRejectedValue(new Error("private failure")) });
+  renderDialog(service);
+  await userEvent.selectOptions(screen.getByLabelText(/Reason/i), "misleading");
+  await userEvent.click(screen.getByRole("button", { name: "Send report" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("could not be confirmed");
+  expect(screen.getByRole("button", { name: "Send report" })).toBeEnabled();
+  expect(screen.queryByText(/Your report was sent/)).not.toBeInTheDocument();
+});

@@ -89,6 +89,7 @@ export function createRatingsService(client: SupabaseClient) {
       });
       if (error) return ratingError(error, "The rating could not be saved.");
       const row = data as { id: string; request_id: string; ratee_id: string; score: number };
+      if (!row || !row.id || row.request_id !== requestId || !row.ratee_id || !RATING_SCORES.includes(row.score as 1 | 2 | 3 | 4 | 5)) throw new Error("Unconfirmed rating response");
       return ok({ id: row.id, requestId: row.request_id, rateeId: row.ratee_id, score: row.score });
     } catch (error) {
       return ratingError(error, "The rating could not be saved. Please try again.");

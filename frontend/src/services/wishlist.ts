@@ -1,8 +1,8 @@
 /**
  * Wishlist.
  *
- * A signed-in student saves published listings. The list is private and every
- * read and write goes through the wishlist functions, which derive the student
+ * A signed-in user saves published listings. The list is private and every
+ * read and write goes through the wishlist functions, which derive the user
  * from the session.
  */
 

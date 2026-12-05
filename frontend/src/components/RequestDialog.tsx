@@ -1,3 +1,5 @@
+import { safeServiceCall } from "../lib/safe-service-call";
+import { useDialogInteraction } from "../lib/use-dialog-interaction";
 import { rentalGuarantees } from "../lib/guarantees";
 import { RentalAgreementPanel } from "./RentalAgreementPanel";
 import { RENTAL_AGREEMENT_VERSION, RENTAL_AGREEMENT_CLAUSES } from "../lib/rental-agreement";
@@ -13,7 +15,7 @@ import { RENTAL_AGREEMENT_VERSION, RENTAL_AGREEMENT_CLAUSES } from "../lib/renta
  * return date minus the pickup date, exactly like the server computes it.
  */
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useRef, useEffect, useState, type FormEvent } from "react";
 import { formatPrice, type ListingSummary } from "../services/marketplace";
 import {
   MAX_RENTAL_DAYS,
@@ -54,6 +56,8 @@ export function RequestDialog({
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
   const [busy, setBusy] = useState(false);
+  const actionLock = useRef(false);
+  const dialogRef = useDialogInteraction(onClose, busy);
   const [error, setError] = useState("");
   const [result, setResult] = useState<RequestActionResult | null>(null);
   const [booked, setBooked] = useState<BookedRange[]>([]);
@@ -66,7 +70,7 @@ export function RequestDialog({
   useEffect(() => {
     if (!isRent) return;
     let active = true;
-    void service.fetchBookedRanges(listing.id).then((response) => {
+    void safeServiceCall(() => service.fetchBookedRanges(listing.id)).then((response) => {
       if (!active) return;
       if (response.error) {
         setBookedNote("The booked dates could not be loaded. The server still checks your dates.");
@@ -113,7 +117,7 @@ export function RequestDialog({
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (busy) return;
+    if (actionLock.current || result) return;
 
     if (isRent) {
       const dateProblem = validateRentalDates(startDate, endDate);
@@ -132,10 +136,12 @@ export function RequestDialog({
 
     if (isRent && guaranteeOptions.length > 0 && !guaranteeOptions.includes(guarantee)) { setError("Choose a guarantee option offered by the owner."); return; }
     if (isRent && !agreementAccepted) { setError("Please read and accept the rental agreement."); return; }
+    if (message.trim().length > MAX_REQUEST_MESSAGE) { setError("Your message is too long."); return; }
+    actionLock.current = true;
     setBusy(true);
     setError("");
 
-    const response = await service.submitRequest(listing.id, {
+    const response = await safeServiceCall(() => service.submitRequest(listing.id, {
       startDate: isRent ? startDate : null,
       endDate: isRent ? endDate : null,
       message,
@@ -143,8 +149,9 @@ export function RequestDialog({
       agreementAccepted: isRent && agreementAccepted,
       agreementVersion: isRent ? RENTAL_AGREEMENT_VERSION : null,
       agreementDetails: isRent ? { item: listing.title, pickup_date: startDate, return_date: endDate, guarantee: guarantee || null, daily_price: listing.price, total: Math.round(listing.price * rentalDayCount(startDate, endDate) * 100) / 100 } : null,
-    });
+    }));
 
+    actionLock.current = false;
     setBusy(false);
 
     if (response.error) {
@@ -161,7 +168,7 @@ export function RequestDialog({
 
   return (
     <div className="modal-backdrop" role="presentation" onMouseDown={() => { if (!busy) onClose(); }}>
-      <div className="modal" role="dialog" aria-modal="true" aria-label="Send a request" onMouseDown={(event) => event.stopPropagation()}>
+      <div ref={dialogRef} tabIndex={-1} className="modal request-dialog" role="dialog" aria-modal="true" aria-label="Send a request" onMouseDown={(event) => event.stopPropagation()}>
         <button type="button" className="modal-close" disabled={busy} onClick={onClose} aria-label="Close">
           ×
         </button>

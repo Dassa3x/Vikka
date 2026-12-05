@@ -1,3 +1,4 @@
+import { safeServiceCall } from "../lib/safe-service-call";
 /**
  * Admin queue for listing reports.
  *
@@ -5,7 +6,7 @@
  * when. A closed report cannot be decided again.
  */
 
-import { useCallback, useEffect, useState } from "react";
+import { useRef, useCallback, useEffect, useState } from "react";
 import {
   MAX_REPORT_NOTE,
   REPORT_REASON_LABELS,
@@ -41,15 +42,19 @@ export function AdminReportsQueue({ service }: { service: ReportsService }) {
   const [loadError, setLoadError] = useState("");
   const [actionError, setActionError] = useState("");
   const [busyId, setBusyId] = useState<string | null>(null);
+  const actionLock = useRef(false);
   const [noteFor, setNoteFor] = useState<string | null>(null);
   const [note, setNote] = useState("");
 
+  const loadVersion = useRef(0);
   const load = useCallback(
     async (silent = false) => {
+      const version = ++loadVersion.current;
       if (!silent) setLoading(true);
       setLoadError("");
-      const result = await service.fetchReports(filter);
-      if (result.error) {
+      const result = await safeServiceCall(() => service.fetchReports(filter));
+      if (version !== loadVersion.current) return;
+    if (result.error) {
         setLoadError(result.error.message);
         if (!silent) setItems([]);
       } else {
@@ -62,21 +67,24 @@ export function AdminReportsQueue({ service }: { service: ReportsService }) {
 
   useEffect(() => {
     void load();
+    return () => { loadVersion.current++; };
   }, [load]);
 
   const decide = async (report: ListingReport, decision: ReportDecision) => {
-    if (busyId) return;
+    if (actionLock.current) return;
+    actionLock.current = true;
     setBusyId(report.id);
     setActionError("");
-    const result = await service.resolveReport(report.id, decision, note);
-    setBusyId(null);
+    const result = await safeServiceCall(() => service.resolveReport(report.id, decision, note));
     if (result.error) {
+      actionLock.current = false; setBusyId(null);
       setActionError(result.error.message);
       return;
     }
     setNoteFor(null);
     setNote("");
     await load(true);
+    actionLock.current = false; setBusyId(null);
   };
 
   if (loading) return <LoadingBlock label="Loading reports…" />;

@@ -444,6 +444,7 @@ const toActionResult = (value: unknown): RequestActionResult => {
     rental_days?: number | null;
     cancellation_policy?: string | null;
   };
+  if (!row || typeof row.id !== "string" || !row.id || !Object.prototype.hasOwnProperty.call(REQUEST_STATUS_LABELS, row.status)) throw new Error("Unconfirmed request response");
   return {
     id: row.id,
     status: row.status,

@@ -2,7 +2,7 @@ begin;
 
 -- Day 3 (03 Dec 2026) - wishlist (migration 20261203106000_wishlist.sql).
 
-select plan(17);
+select plan(22);
 
 -- ===== Fixture (as superuser) =====
 insert into auth.users (id, email, email_confirmed_at, raw_user_meta_data)
@@ -112,6 +112,19 @@ select throws_ok(
   '42501',
   'The wishlist table cannot be read directly'
 );
+
+-- Other users cannot remove the owner's saved rows, even knowing the listing ID.
+select lives_ok($sql$select public.remove_from_wishlist('c1000000-0000-4000-8000-000000000001')$sql$, 'Removing another user saved ID is a scoped no-op');
+select throws_ok($sql$delete from public.wishlists where user_id='b1000000-0000-4000-8000-00000000000b'$sql$, '42501', 'Direct cross-user deletion denied');
+reset role;
+update public.user_roles set role='admin' where user_id='b1000000-0000-4000-8000-00000000000c';
+set local role authenticated;
+select is((select count(*)::int from public.list_my_wishlist()),0,'Admin session cannot list another user wishlist');
+select throws_ok($sql$select * from public.wishlists$sql$,'42501','Admin has no direct wishlist table access');
+reset role;
+select set_config('request.jwt.claims','{"sub":"b1000000-0000-4000-8000-00000000000b","role":"authenticated"}',true);
+set local role authenticated;
+select is((select count(*)::int from public.list_my_wishlist()),2,'Original user retains both saved items after session switch and unauthorized removal');
 
 -- ===== The listing stops being published =====
 reset role;

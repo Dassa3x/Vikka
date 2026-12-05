@@ -1,3 +1,4 @@
+import { safeServiceCall } from "../lib/safe-service-call";
 /**
  * Admin queue for transaction-issue reports.
  *
@@ -9,7 +10,7 @@
  * request actions.
  */
 
-import { useCallback, useEffect, useState } from "react";
+import { useRef, useCallback, useEffect, useState } from "react";
 import {
   MAX_ISSUE_DESCRIPTION,
   REQUEST_ISSUE_STATUS_LABELS,
@@ -46,15 +47,19 @@ export function AdminRequestIssuesQueue({ service }: { service: RequestsService 
   const [loadError, setLoadError] = useState("");
   const [actionError, setActionError] = useState("");
   const [busyId, setBusyId] = useState<string | null>(null);
+  const actionLock = useRef(false);
   const [noteFor, setNoteFor] = useState<string | null>(null);
   const [note, setNote] = useState("");
 
+  const loadVersion = useRef(0);
   const load = useCallback(
     async (silent = false) => {
+      const version = ++loadVersion.current;
       if (!silent) setLoading(true);
       setLoadError("");
-      const result = await service.fetchAdminRequestIssues(filter);
-      if (result.error) {
+      const result = await safeServiceCall(() => service.fetchAdminRequestIssues(filter));
+      if (version !== loadVersion.current) return;
+    if (result.error) {
         setLoadError(result.error.message);
         if (!silent) setItems([]);
       } else {
@@ -67,21 +72,24 @@ export function AdminRequestIssuesQueue({ service }: { service: RequestsService 
 
   useEffect(() => {
     void load();
+    return () => { loadVersion.current++; };
   }, [load]);
 
   const decide = async (issue: AdminRequestIssue, decision: "resolved" | "dismissed") => {
-    if (busyId) return;
+    if (actionLock.current) return;
+    actionLock.current = true;
     setBusyId(issue.id);
     setActionError("");
-    const result = await service.resolveAdminRequestIssue(issue.id, decision, note);
-    setBusyId(null);
+    const result = await safeServiceCall(() => service.resolveAdminRequestIssue(issue.id, decision, note));
     if (result.error) {
+      actionLock.current = false; setBusyId(null);
       setActionError(result.error.message);
       return;
     }
     setNoteFor(null);
     setNote("");
     await load(true);
+    actionLock.current = false; setBusyId(null);
   };
 
   if (loading) return <LoadingBlock label="Loading transaction issues…" />;

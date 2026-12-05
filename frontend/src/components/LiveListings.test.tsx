@@ -4,7 +4,7 @@ const mocks = vi.hoisted(() => ({ create: vi.fn(), update: vi.fn(), upload: vi.f
 vi.mock("../lib/supabase", () => ({ supabase: {} }));
 vi.mock("../services/listings", async importOriginal => ({ ...await importOriginal<object>(), createListingsService: () => ({ createDraftListing: mocks.create, updateOwnListing: mocks.update, uploadListingPhotos: mocks.upload, submitListingForReview: mocks.submit, fetchOwnListings: mocks.own }) }));
 vi.mock("../services/marketplace", async importOriginal => ({ ...await importOriginal<object>(), createMarketplaceService: () => ({ fetchCategories: mocks.categories, fetchApprovedListings: mocks.browse, fetchListingById: mocks.detail }) }));
-import { LiveListingForm, LiveDetail, LiveOwnListings } from "./LiveListings";
+import { MarketplaceCard, ListingThumbnail, LiveListingForm, LiveDetail, LiveOwnListings } from "./LiveListings";
 const row = { id: "test-listing", title: "Camera", status: "pending", description: "Working camera with battery", location: "Malabe", listing_type: "sell" };
 beforeEach(() => {
   vi.clearAllMocks();
@@ -75,4 +75,46 @@ it("locks default CINEC/NIC custody options and saves a custom guarantee", async
   fireEvent.click(screen.getByRole("button", { name: "Submit for approval" }));
   await screen.findByText("Your listing is awaiting admin approval");
   expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({ guaranteeOptions: expect.arrayContaining(["Sign a handover acknowledgement"]) }));
+});
+it("handles an unexpected upload rejection and retains the draft for retry", async () => {
+  mocks.upload.mockRejectedValueOnce(new Error("internal upload failure"));
+  await fill(); fireEvent.click(screen.getByRole("button", { name: "Submit for approval" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Your draft is saved");
+  expect(mocks.submit).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Submit for approval" }));
+  await screen.findByText("Your listing is awaiting admin approval");
+  expect(mocks.create).toHaveBeenCalledTimes(1);
+});
+it("does not blindly retry an ambiguous initial draft save", async () => {
+  mocks.create.mockRejectedValueOnce(new Error("response lost"));
+  await fill(); fireEvent.click(screen.getByRole("button", { name: "Submit for approval" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Check My Listings");
+  fireEvent.click(screen.getByRole("button", { name: "Submit for approval" }));
+  expect(mocks.create).toHaveBeenCalledTimes(1);
+  expect(screen.getByRole("button", { name: /Back to dashboard/ })).toBeEnabled();
+});
+
+it("renders a consistent placeholder for absent listing photos", () => {
+  const { container } = render(<ListingThumbnail title="Camera" />);
+  expect(screen.getByText("No photo")).toBeInTheDocument();
+  expect(container.querySelector(".listing-thumbnail")).not.toBeNull();
+});
+it("replaces broken listing images and recovers when the URL changes", () => {
+  const { rerender } = render(<ListingThumbnail title="Camera" url="/broken.jpg" />);
+  fireEvent.error(screen.getByRole("img", { name: "Camera" }));
+  expect(screen.getByText("Photo unavailable")).toBeInTheDocument();
+  rerender(<ListingThumbnail title="Camera" url="/new.jpg" />);
+  expect(screen.getByRole("img", { name: "Camera" })).toHaveAttribute("src", "/new.jpg");
+});
+
+it("shows real item context and opens the correct listing", () => {
+  const openItem = vi.fn();
+  const item = { id: "camera-1", title: "Canon camera", description: "Includes lens and charged battery for weekend photography.", type: "rent", typeLabel: "Rent", price: 500, pricePeriod: "day", categoryName: "Cameras", location: "Malabe", condition: "Good", photos: [] } as unknown as import("../services/marketplace").ListingSummary;
+  render(<MarketplaceCard item={item} openItem={openItem} />);
+  expect(screen.getByText(item.description)).toBeInTheDocument();
+  expect(screen.getByText("Rent")).toBeInTheDocument();
+  expect(screen.getByText("Good")).toBeInTheDocument();
+  expect(screen.getByText("View details")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "View Canon camera" }));
+  expect(openItem).toHaveBeenCalledWith("camera-1");
 });
