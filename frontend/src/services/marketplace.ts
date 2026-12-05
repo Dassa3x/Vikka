@@ -1,3 +1,4 @@
+import { rentalGuarantees } from "../lib/guarantees";
 /**
  * Read service for the public marketplace (Dasun, Day 1).
  *
@@ -155,7 +156,7 @@ export function createMarketplaceService(client: SupabaseClient) {
       categoryName: listing.category_id ? (names.get(listing.category_id) ?? "Other") : "Other",
       status: listing.status,
       sellerId: listing.seller_id,
-      guaranteeOptions: listing.guarantee_options ?? [],
+      guaranteeOptions: listing.listing_type === "rent" ? rentalGuarantees(listing.guarantee_options ?? []) : listing.guarantee_options ?? [],
       createdAt: listing.created_at,
       rejectionReason: null,
       photos,

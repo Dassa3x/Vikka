@@ -63,10 +63,13 @@ describe("Live listing submission", () => {
   });
 });
 
-it("offers CINEC/NIC visual checks and saves a custom guarantee", async () => {
+it("locks default CINEC/NIC custody options and saves a custom guarantee", async () => {
   await fill();
   expect(screen.getByLabelText("Guarantee option 1")).toHaveValue("Temporary custody of CINEC Student ID until item return (where permitted)");
   expect(screen.getByLabelText("Guarantee option 2")).toHaveValue("Temporary custody of NIC until item return (where permitted)");
+  expect(screen.getByLabelText("Guarantee option 1")).toHaveAttribute("readonly");
+  expect(screen.getByRole("button", { name: "Remove option 1" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Remove option 2" })).toBeDisabled();
   fireEvent.click(screen.getByRole("button", { name: "Add custom guarantee" }));
   fireEvent.change(screen.getByLabelText("Guarantee option 3"), { target: { value: "Sign a handover acknowledgement" } });
   fireEvent.click(screen.getByRole("button", { name: "Submit for approval" }));

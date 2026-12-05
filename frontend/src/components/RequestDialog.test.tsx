@@ -1,3 +1,4 @@
+import { DEFAULT_RENTAL_GUARANTEES } from "../lib/guarantees";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
@@ -91,6 +92,8 @@ describe("RequestDialog", () => {
     render(<RequestDialog listing={rentListing} service={service} onClose={() => {}} />);
 
     expect(screen.getByText(/Choose a pickup date, then a return date/)).toBeInTheDocument();
+    const defaultOption = screen.queryByRole("radio", { name: DEFAULT_RENTAL_GUARANTEES[0] });
+    if (defaultOption) await user.click(defaultOption);
     var consent = screen.queryByRole("checkbox", { name: /I have read and agree/ });
     if (consent && !(consent as HTMLInputElement).checked) await user.click(consent);
     await user.click(screen.getByRole("button", { name: "Send request" }));
@@ -110,6 +113,8 @@ describe("RequestDialog", () => {
     expect(screen.getByText(new RegExp(`Pickup .*${new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short" }).format(new Date(`${day(2)}T00:00:00`))}`))).toBeInTheDocument();
     expect(screen.getByText(/now choose a return date/)).toBeInTheDocument();
 
+    const defaultOption = screen.queryByRole("radio", { name: DEFAULT_RENTAL_GUARANTEES[0] });
+    if (defaultOption) await user.click(defaultOption);
     var consent = screen.queryByRole("checkbox", { name: /I have read and agree/ });
     if (consent && !(consent as HTMLInputElement).checked) await user.click(consent);
     await user.click(screen.getByRole("button", { name: "Send request" }));
@@ -146,6 +151,8 @@ describe("RequestDialog", () => {
     expect(screen.getByRole("alert")).toHaveTextContent(/already booked/i);
     expect(screen.getByText(/now choose a return date/)).toBeInTheDocument();
 
+    const defaultOption = screen.queryByRole("radio", { name: DEFAULT_RENTAL_GUARANTEES[0] });
+    if (defaultOption) await user.click(defaultOption);
     var consent = screen.queryByRole("checkbox", { name: /I have read and agree/ });
     if (consent && !(consent as HTMLInputElement).checked) await user.click(consent);
     await user.click(screen.getByRole("button", { name: "Send request" }));
@@ -161,6 +168,8 @@ describe("RequestDialog", () => {
 
     await clickDay(user, day(7));
     await clickDay(user, day(9));
+    const defaultOption = screen.queryByRole("radio", { name: DEFAULT_RENTAL_GUARANTEES[0] });
+    if (defaultOption) await user.click(defaultOption);
     var consent = screen.queryByRole("checkbox", { name: /I have read and agree/ });
     if (consent && !(consent as HTMLInputElement).checked) await user.click(consent);
     await user.click(screen.getByRole("button", { name: "Send request" }));
@@ -170,8 +179,8 @@ describe("RequestDialog", () => {
         startDate: day(7),
         endDate: day(9),
         message: "",
-        selectedGuarantee: null,
-        agreementAccepted: true, agreementVersion: "rental-v1",
+        selectedGuarantee: DEFAULT_RENTAL_GUARANTEES[0],
+        agreementAccepted: true, agreementVersion: "rental-v2",
       })),
     );
   });
@@ -185,6 +194,8 @@ describe("RequestDialog", () => {
     await clickDay(user, day(20));
 
     expect(screen.getByRole("alert")).toHaveTextContent(/limited to 14 days/i);
+    const defaultOption = screen.queryByRole("radio", { name: DEFAULT_RENTAL_GUARANTEES[0] });
+    if (defaultOption) await user.click(defaultOption);
     var consent = screen.queryByRole("checkbox", { name: /I have read and agree/ });
     if (consent && !(consent as HTMLInputElement).checked) await user.click(consent);
     await user.click(screen.getByRole("button", { name: "Send request" }));
@@ -221,6 +232,8 @@ describe("RequestDialog", () => {
     await clickDay(user, day(2));
     await clickDay(user, day(4));
     await user.type(screen.getByLabelText(/Message to the owner/), "Can I collect after lectures?");
+    const defaultOption = screen.queryByRole("radio", { name: DEFAULT_RENTAL_GUARANTEES[0] });
+    if (defaultOption) await user.click(defaultOption);
     var consent = screen.queryByRole("checkbox", { name: /I have read and agree/ });
     if (consent && !(consent as HTMLInputElement).checked) await user.click(consent);
     await user.click(screen.getByRole("button", { name: "Send request" }));
@@ -230,8 +243,8 @@ describe("RequestDialog", () => {
         startDate: day(2),
         endDate: day(4),
         message: "Can I collect after lectures?",
-        selectedGuarantee: null,
-        agreementAccepted: true, agreementVersion: "rental-v1",
+        selectedGuarantee: DEFAULT_RENTAL_GUARANTEES[0],
+        agreementAccepted: true, agreementVersion: "rental-v2",
       })),
     );
     expect(await screen.findByRole("heading", { name: "Request sent" })).toBeInTheDocument();
@@ -250,6 +263,8 @@ describe("RequestDialog", () => {
 
     expect(screen.queryByText(/Choose a pickup date/)).not.toBeInTheDocument();
     expect(service.fetchBookedRanges).not.toHaveBeenCalled();
+    const defaultOption = screen.queryByRole("radio", { name: DEFAULT_RENTAL_GUARANTEES[0] });
+    if (defaultOption) await user.click(defaultOption);
     var consent = screen.queryByRole("checkbox", { name: /I have read and agree/ });
     if (consent && !(consent as HTMLInputElement).checked) await user.click(consent);
     await user.click(screen.getByRole("button", { name: "Send request" }));

@@ -1,3 +1,4 @@
+import { rentalGuarantees } from "../lib/guarantees";
 import { RentalAgreementPanel } from "./RentalAgreementPanel";
 import { RENTAL_AGREEMENT_VERSION, RENTAL_AGREEMENT_CLAUSES } from "../lib/rental-agreement";
 /**
@@ -58,6 +59,7 @@ export function RequestDialog({
   const [booked, setBooked] = useState<BookedRange[]>([]);
   const [bookedNote, setBookedNote] = useState("");
 
+  const guaranteeOptions = rentalGuarantees(listing.guaranteeOptions);
   const isRent = listing.type === "rent";
   useEffect(() => { setAgreementAccepted(false); }, [startDate, endDate, guarantee, listing.id, listing.price, listing.title]);
 
@@ -128,7 +130,7 @@ export function RequestDialog({
       }
     }
 
-    if (isRent && listing.guaranteeOptions.length > 0 && !listing.guaranteeOptions.includes(guarantee)) { setError("Choose a guarantee option offered by the owner."); return; }
+    if (isRent && guaranteeOptions.length > 0 && !guaranteeOptions.includes(guarantee)) { setError("Choose a guarantee option offered by the owner."); return; }
     if (isRent && !agreementAccepted) { setError("Please read and accept the rental agreement."); return; }
     setBusy(true);
     setError("");
@@ -221,7 +223,7 @@ export function RequestDialog({
             )}
             {isRent && bookedNote && <p className="helper">{bookedNote}</p>}
 
-            {isRent && <fieldset><legend>Choose a guarantee</legend>{listing.guaranteeOptions.length ? listing.guaranteeOptions.map(option => <label className="check-row" key={option}><input type="radio" name="guarantee" value={option} checked={guarantee === option} onChange={() => setGuarantee(option)} /><span>{option}</span></label>) : <p>The owner has not required a guarantee for this listing.</p>}<p className="helper">Your choice is recorded with the request. Visual-only checks and temporary custody are different options. Never upload ID photos.</p></fieldset>}
+            {isRent && <fieldset><legend>Choose a guarantee</legend>{guaranteeOptions.length ? guaranteeOptions.map(option => <label className="check-row" key={option}><input type="radio" name="guarantee" value={option} checked={guarantee === option} onChange={() => setGuarantee(option)} /><span>{option}</span></label>) : <p>The owner has not required a guarantee for this listing.</p>}<p className="helper">Choose one option. ID custody is only permitted where law and issuer rules allow it; otherwise choose an owner-offered alternative. Your choice is recorded with the request. Visual-only checks and temporary custody are different options. Never upload ID photos.</p></fieldset>}
             <label>
               Message to the owner (optional)
               <textarea

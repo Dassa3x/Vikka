@@ -1,3 +1,4 @@
+import { DEFAULT_RENTAL_GUARANTEES, rentalGuarantees } from "../lib/guarantees";
 import { ListingCommunity } from "./CommunityFeatures";
 import { RequestEntry } from "./LiveRequests";
 import { useEffect, useState, useRef } from "react";
@@ -12,10 +13,10 @@ import { ErrorBlock, LoadingBlock } from "./Feedback";
 const listings = createListingsService(supabase);
 const marketplace = createMarketplaceService(supabase);
 const moderation = createModerationService(supabase);
-const emptyDraft: ListingDraftInput = { listingType: "rent", title: "", description: "", categoryId: null, location: "", condition: "", price: null, guaranteeOptions: ["Temporary custody of CINEC Student ID until item return (where permitted)", "Temporary custody of NIC until item return (where permitted)"] };
+const emptyDraft: ListingDraftInput = { listingType: "rent", title: "", description: "", categoryId: null, location: "", condition: "", price: null, guaranteeOptions: [...DEFAULT_RENTAL_GUARANTEES] };
 
 export function LiveListingForm({ close, existing }: { close: () => void; existing?: ListingRecord }) {
-  const [draft, setDraft] = useState<ListingDraftInput>(existing ? { listingType: existing.listing_type, title: existing.title, description: existing.description ?? "", categoryId: existing.category_id, location: existing.location, condition: existing.condition ?? "", price: existing.price, guaranteeOptions: existing.guarantee_options ?? [], pickupLocation: existing.pickup_location } : emptyDraft);
+  const [draft, setDraft] = useState<ListingDraftInput>(existing ? { listingType: existing.listing_type, title: existing.title, description: existing.description ?? "", categoryId: existing.category_id, location: existing.location, condition: existing.condition ?? "", price: existing.price, guaranteeOptions: rentalGuarantees(existing.guarantee_options ?? []), pickupLocation: existing.pickup_location } : emptyDraft);
   const [price, setPrice] = useState(existing?.price == null ? "" : String(existing.price));
   const [files, setFiles] = useState<File[]>([]);
   const [categories, setCategories] = useState<CategoryRecord[]>([]);
@@ -31,7 +32,7 @@ export function LiveListingForm({ close, existing }: { close: () => void; existi
   async function save(submit: boolean) {
     if (lock.current) return;
     const parsed = parsePrice(draft.listingType, price);
-    const input = { ...draft, price: parsed.price, guaranteeOptions: draft.listingType === "rent" ? draft.guaranteeOptions : [] };
+    const input = { ...draft, price: parsed.price, guaranteeOptions: draft.listingType === "rent" ? draft.guaranteeOptions.filter(g => !DEFAULT_RENTAL_GUARANTEES.includes(g)) : [] };
     const validation = Object.values(validateListingDraft(input));
     if (parsed.error || validation.length || (submit && !terms)) { setError(parsed.error || validation.join(" ") || "Confirm the item follows the policy."); return; }
     lock.current = true; setBusy(true); setError("");
@@ -64,7 +65,7 @@ export function LiveListingForm({ close, existing }: { close: () => void; existi
         <label>General area<select value={draft.location} onChange={e => patch({ location: e.target.value })} required><option value="">Select area</option>{LISTING_LOCATIONS.map(l => <option key={l}>{l}</option>)}</select></label>
         <label>{draft.listingType === "rent" ? "Daily price (Rs.)" : "Price (Rs.)"}<input type="number" min="0" step="0.01" disabled={draft.listingType === "donate"} value={draft.listingType === "donate" ? "0" : price} onChange={e => setPrice(e.target.value)} /></label>
         {draft.listingType === "exchange" && <p>Cash amount is optional for exchanges. Describe the item you want in the description.</p>}
-        {draft.listingType === "rent" && <fieldset className="form-stack"><legend>Guarantee options</legend><p>Offer up to five options. The renter chooses one when sending a request.</p>{draft.guaranteeOptions.map((option, i) => <div className="guarantee-row" key={i}><label>Guarantee option {i + 1}<input value={option} maxLength={120} onChange={e => patch({ guaranteeOptions: draft.guaranteeOptions.map((g, j) => j === i ? e.target.value : g) })} /></label><button type="button" onClick={() => patch({ guaranteeOptions: draft.guaranteeOptions.filter((_, j) => j !== i) })}>Remove option {i + 1}</button></div>)}<button type="button" className="btn btn-secondary" disabled={draft.guaranteeOptions.length >= 5} onClick={() => patch({ guaranteeOptions: [...draft.guaranteeOptions, ""] })}>Add custom guarantee</button><p className="helper">State whether an option is visual-only or temporary custody. Do not use ID custody where law or issuer rules prohibit it. Never copy, photograph or upload an ID. No options means no separate guarantee; rental terms still apply.</p></fieldset>}
+        {draft.listingType === "rent" && <fieldset className="form-stack"><legend>Guarantee options</legend><p>NIC and CINEC ID are fixed platform defaults, where permitted. Add up to five alternatives. The renter chooses one option.</p>{draft.guaranteeOptions.map((option, i) => <div className="guarantee-row" key={i}><label>Guarantee option {i + 1}<input value={option} readOnly={i < 2} maxLength={120} onChange={e => patch({ guaranteeOptions: draft.guaranteeOptions.map((g, j) => j === i ? e.target.value : g) })} /></label><button type="button" disabled={i < 2} onClick={() => patch({ guaranteeOptions: draft.guaranteeOptions.filter((_, j) => j !== i) })}>Remove option {i + 1}</button></div>)}<button type="button" className="btn btn-secondary" disabled={draft.guaranteeOptions.length >= 7} onClick={() => patch({ guaranteeOptions: [...draft.guaranteeOptions, ""] })}>Add custom guarantee</button><p className="helper">State whether an option is visual-only or temporary custody. Do not use ID custody where law or issuer rules prohibit it. Never copy, photograph or upload an ID. Provide a non-ID alternative if document custody is not permitted.</p></fieldset>}
         {!existing && <PhotoPicker files={files} onChange={setFiles} disabled={busy || photosSaved} />}
         {photosSaved && <p>Saved photos are kept unchanged. They will not be uploaded twice.</p>}
         <label className="check-row"><input type="checkbox" checked={terms} onChange={e => setTerms(e.target.checked)} />I confirm this item follows the Terms and Prohibited Items policy.</label>

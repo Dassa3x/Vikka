@@ -52,3 +52,11 @@ No dependencies changed, PR merges, or production writes.
 The request dialog now shows only mandatory unchecked consent and a link to the full English Rental Agreement. Existing date/price/guarantee fields remain in place; no duplicate large agreement panel. The footer links to Rental Agreement directly below Privacy under Legal. Terms open in a separate tab so the request draft stays intact. The full recorded agreement remains visible in request records. Backend consent enforcement and version are unchanged.
 
 `npm run build` generates `/rental-agreement.html` from the same clause constants as the consent snapshot, along with the updated backend-free `/agreement-preview.html`.
+
+## Fixed defaults and rental-v2
+
+All rental requests now offer fixed conditional NIC/CINEC custody defaults plus owner alternatives (up to five custom options). Defaults are computed in the UI and database request guard, not backfilled into listing rows. Existing custom and visual-only options retain their meaning. Editors display read-only defaults and save custom options separately. No existing consent or listing records were rewritten.
+
+New requests require rental-v2, adding platform-connection role, owner custody responsibility and a legally limited liability disclaimer. Existing v1 consent snapshots remain unchanged and can still be accepted against their recorded terms. No-consent historical pending rentals still require resubmission. Legal/issuer permission has not been verified.
+
+Staging migrations: default_guarantees_agreement_v2 and enforce_effective_default_guarantees. A formatting-sensitive first replacement did not update the hosted guarantee guard; an explicit replacement corrected it. Rollback trigger probes then passed both default choices, missing/invalid guarantee refusal, v1 new-request refusal and v2 six-clause server evidence. These were isolated temporary-table trigger probes, not authenticated end-to-end RPC/browser tests.
