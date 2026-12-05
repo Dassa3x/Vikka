@@ -1282,6 +1282,7 @@ function AccountSettings({
 }) {
   const [name, setName] = useState(accountName);
   const [saving, setSaving] = useState(false);
+  const saveLock = useRef(false);
   const [message, setMessage] = useState("");
 
   useEffect(() => {
@@ -1291,7 +1292,10 @@ function AccountSettings({
   const saveName = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const nextName = name.trim();
-    if (!nextName || saving) return;
+    if (saveLock.current) return;
+    const problem = validateFullName(nextName);
+    if (problem) { setMessage(problem); return; }
+    saveLock.current = true;
 
     setSaving(true);
     setMessage("");
@@ -1328,6 +1332,7 @@ function AccountSettings({
     } catch {
       setMessage("Could not save your name. Please try again.");
     } finally {
+      saveLock.current = false;
       setSaving(false);
     }
   };

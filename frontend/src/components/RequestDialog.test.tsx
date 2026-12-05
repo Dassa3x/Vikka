@@ -1,5 +1,5 @@
 import { DEFAULT_RENTAL_GUARANTEES } from "../lib/guarantees";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { RequestDialog } from "./RequestDialog";
@@ -336,4 +336,23 @@ it("requires a default guarantee even when a historical listing stores no option
   await user.click(screen.getByRole("button", { name: "Send request" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("Choose a guarantee");
   expect(service.submitRequest).not.toHaveBeenCalled();
+});
+
+it("recovers from a rejected submit promise without claiming success", async () => {
+  const user = userEvent.setup(); const service = makeService({ submitRequest: vi.fn().mockRejectedValue(new Error("internal failure")) });
+  render(<RequestDialog listing={sellListing} service={service} onClose={() => {}} />);
+  await user.click(screen.getByRole("button", { name: "Send request" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("could not be confirmed");
+  expect(screen.getByRole("button", { name: "Send request" })).toBeEnabled();
+  expect(screen.queryByRole("heading", { name: "Request sent" })).not.toBeInTheDocument();
+});
+it("locks same-tick form submissions until the service resolves", async () => {
+  const service = makeService(); let resolve!: (value: typeof sent) => void;
+  vi.mocked(service.submitRequest).mockImplementation(() => new Promise(r => { resolve = r; }));
+  render(<RequestDialog listing={sellListing} service={service} onClose={() => {}} />);
+  const form = screen.getByRole("button", { name: "Send request" }).closest("form")!;
+  await act(async () => { fireEvent.submit(form); fireEvent.submit(form); });
+  expect(service.submitRequest).toHaveBeenCalledTimes(1);
+  await act(async () => resolve(sent));
+  await screen.findByRole("heading", { name: "Request sent" });
 });

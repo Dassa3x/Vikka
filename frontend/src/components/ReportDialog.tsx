@@ -1,3 +1,4 @@
+import { safeServiceCall } from "../lib/safe-service-call";
 /**
  * Report a published listing to the admin team.
  *
@@ -5,7 +6,7 @@
  * from the session. Nothing is shown as sent unless the server accepted it.
  */
 
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import {
   MAX_REPORT_DETAILS,
   REPORT_REASONS,
@@ -31,15 +32,19 @@ export function ReportDialog({
   const [reason, setReason] = useState<ReportReason | "">("");
   const [details, setDetails] = useState("");
   const [busy, setBusy] = useState(false);
+  const actionLock = useRef(false);
   const [error, setError] = useState("");
   const [sent, setSent] = useState(false);
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    if (busy) return;
+    if (actionLock.current || !loggedIn) return;
+    if (!REPORT_REASONS.some(option => option.value === reason) || details.trim().length > MAX_REPORT_DETAILS) { setError("Choose a valid report reason and shorten your description."); return; }
+    actionLock.current = true;
     setBusy(true);
     setError("");
-    const result = await service.submitReport(listingId, reason, details);
+    const result = await safeServiceCall(() => service.submitReport(listingId, reason, details));
+    actionLock.current = false;
     setBusy(false);
     if (result.error) {
       setError(result.error.message);

@@ -76,3 +76,20 @@ it("locks default CINEC/NIC custody options and saves a custom guarantee", async
   await screen.findByText("Your listing is awaiting admin approval");
   expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({ guaranteeOptions: expect.arrayContaining(["Sign a handover acknowledgement"]) }));
 });
+it("handles an unexpected upload rejection and retains the draft for retry", async () => {
+  mocks.upload.mockRejectedValueOnce(new Error("internal upload failure"));
+  await fill(); fireEvent.click(screen.getByRole("button", { name: "Submit for approval" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Your draft is saved");
+  expect(mocks.submit).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Submit for approval" }));
+  await screen.findByText("Your listing is awaiting admin approval");
+  expect(mocks.create).toHaveBeenCalledTimes(1);
+});
+it("does not blindly retry an ambiguous initial draft save", async () => {
+  mocks.create.mockRejectedValueOnce(new Error("response lost"));
+  await fill(); fireEvent.click(screen.getByRole("button", { name: "Submit for approval" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Check My Listings");
+  fireEvent.click(screen.getByRole("button", { name: "Submit for approval" }));
+  expect(mocks.create).toHaveBeenCalledTimes(1);
+  expect(screen.getByRole("button", { name: /Back to dashboard/ })).toBeEnabled();
+});

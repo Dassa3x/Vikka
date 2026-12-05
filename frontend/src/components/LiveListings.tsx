@@ -1,3 +1,4 @@
+import { safeServiceCall } from "../lib/safe-service-call";
 import { WishlistButton } from "./Wishlist";
 import { DEFAULT_RENTAL_GUARANTEES, rentalGuarantees } from "../lib/guarantees";
 import { ListingCommunity } from "./CommunityFeatures";
@@ -24,14 +25,15 @@ export function LiveListingForm({ close, existing }: { close: () => void; existi
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [savedId, setSavedId] = useState<string | null>(existing?.id ?? null);
+  const [uncertainCreate, setUncertainCreate] = useState(false);
   const [photosSaved, setPhotosSaved] = useState(Boolean(existing));
   const [done, setDone] = useState(false);
   const [terms, setTerms] = useState(false);
   const lock = useRef(false);
   const patch = (value: Partial<ListingDraftInput>) => setDraft(current => ({ ...current, ...value }));
-  useEffect(() => { let active = true; void marketplace.fetchCategories().then(result => { if (active) { if (result.error) setError(result.error.message); else setCategories(result.data); } }); return () => { active = false; }; }, []);
+  useEffect(() => { let active = true; void safeServiceCall(() => marketplace.fetchCategories()).then(result => { if (active) { if (result.error) setError(result.error.message); else setCategories(result.data); } }); return () => { active = false; }; }, []);
   async function save(submit: boolean) {
-    if (lock.current) return;
+    if (lock.current || uncertainCreate) return;
     const parsed = parsePrice(draft.listingType, price);
     const input = { ...draft, price: parsed.price, guaranteeOptions: draft.listingType === "rent" ? draft.guaranteeOptions.filter(g => !DEFAULT_RENTAL_GUARANTEES.includes(g)) : [] };
     const validation = Object.values(validateListingDraft(input));
@@ -39,25 +41,32 @@ export function LiveListingForm({ close, existing }: { close: () => void; existi
     lock.current = true; setBusy(true); setError("");
     try {
       let id = savedId;
-      const saved = id ? await listings.updateOwnListing(id, input) : await listings.createDraftListing(input);
-      if (saved.error) { setError(saved.error.message); return; }
+      const previousId = id;
+      const saved = previousId ? await safeServiceCall(() => listings.updateOwnListing(previousId, input)) : await safeServiceCall(() => listings.createDraftListing(input));
+      if (saved.error) {
+        if (!previousId && ["unexpected", "network", "unknown", "invalid_response"].includes(saved.error.code)) {
+          setUncertainCreate(true);
+          setError(`${saved.error.message} Check My Listings before creating another draft; the first save may have reached the server.`);
+        } else setError(saved.error.message);
+        return;
+      }
       id = saved.data.id; setSavedId(id);
       if (!photosSaved) {
-        const upload = await listings.uploadListingPhotos(id, files);
+        const upload = await safeServiceCall(() => listings.uploadListingPhotos(id, files));
         if (upload.error) { setError(`${upload.error.message} Your draft is saved in My Listings. Retry here without creating another listing.`); return; }
         setPhotosSaved(true);
       }
       if (submit) {
-        const result = await listings.submitListingForReview(id);
+        const result = await safeServiceCall(() => listings.submitListingForReview(id));
         if (result.error) { setError(result.error.message); return; }
         setDone(true);
       } else close();
-    } finally { lock.current = false; setBusy(false); }
+    } catch { setError("The listing update could not be confirmed. Check My Listings before retrying."); } finally { lock.current = false; setBusy(false); }
   }
   if (done) return <main className="section"><div className="panel"><h1>Your listing is awaiting admin approval</h1><p>It is saved, but not public yet. Check My Listings for the decision and any rejection reason.</p><button className="btn btn-primary" onClick={close}>Return to dashboard</button></div></main>;
   return <main className="section live-listing-form"><button className="back-link" disabled={busy} onClick={close}>← Back to dashboard</button><h1>{existing ? "Edit listing details" : "Post an item"}</h1><p>Save a draft or submit for admin review. Only approved listings are public.</p>
     <form className="panel form-stack" onSubmit={event => { event.preventDefault(); void save(true); }}>
-      <fieldset disabled={busy} className="form-stack">
+      <fieldset disabled={busy || uncertainCreate} className="form-stack">
         <label>Listing type<select value={draft.listingType} onChange={e => patch({ listingType: e.target.value as ListingDraftInput["listingType"] })}>{LISTING_TYPES.map(type => <option key={type} value={type}>{type.toUpperCase()}</option>)}</select></label>
         <label>Listing title<input value={draft.title} maxLength={120} onChange={e => patch({ title: e.target.value })} required /></label>
         <label>Description<textarea value={draft.description} maxLength={2000} onChange={e => patch({ description: e.target.value })} required /></label>
@@ -72,7 +81,7 @@ export function LiveListingForm({ close, existing }: { close: () => void; existi
         <label className="check-row"><input type="checkbox" checked={terms} onChange={e => setTerms(e.target.checked)} />I confirm this item follows the Terms and Prohibited Items policy.</label>
       </fieldset>
       {error && <ErrorBlock message={error} />}
-      <div className="wizard-actions"><button type="button" className="btn btn-secondary" disabled={busy} onClick={() => void save(false)}>Save draft & exit</button><button className="btn btn-primary" disabled={busy}>{busy ? "Saving…" : "Submit for approval"}</button></div>
+      <div className="wizard-actions"><button type="button" className="btn btn-secondary" disabled={busy || uncertainCreate} onClick={() => void save(false)}>Save draft & exit</button><button className="btn btn-primary" disabled={busy || uncertainCreate}>{busy ? "Saving…" : "Submit for approval"}</button></div>
     </form></main>;
 }
 
@@ -83,10 +92,11 @@ export function LiveOwnListings() {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [version, setVersion] = useState(0);
-  useEffect(() => { let active = true; setLoading(true); void listings.fetchOwnListings().then(result => { if (!active) return; setError(result.error?.message ?? ""); setRows(result.data?.listings ?? []); setLoading(false); }); return () => { active = false; }; }, [version]);
-  async function submit(id: string) { setBusy(true); const result = await listings.submitListingForReview(id); setError(result.error?.message ?? ""); setBusy(false); if (!result.error) setVersion(v => v + 1); }
+  const actionLock = useRef(false);
+  useEffect(() => { let active = true; setLoading(true); void safeServiceCall(() => listings.fetchOwnListings()).then(result => { if (!active) return; setError(result.error?.message ?? ""); setRows(result.data?.listings ?? []); setLoading(false); }); return () => { active = false; }; }, [version]);
+  async function submit(id: string) { if (actionLock.current) return; actionLock.current = true; setBusy(true); const result = await safeServiceCall(() => listings.submitListingForReview(id)); setError(result.error?.message ?? ""); actionLock.current = false; setBusy(false); if (!result.error) setVersion(v => v + 1); }
   if (editing) return <LiveListingForm key={editing.id} existing={editing} close={() => { setEditing(null); setVersion(v => v + 1); }} />;
-  return <section className="panel"><div className="panel-title"><h2>Your listings</h2><button className="btn btn-secondary" disabled={loading || busy} onClick={() => setVersion(v => v + 1)}>Refresh</button></div>{error && <ErrorBlock message={error} />}{loading ? <LoadingBlock /> : rows.length === 0 ? <p>No listings yet. Post an item to get started.</p> : rows.map(row => <article className="panel" key={row.id}><h3>{row.title}</h3><p>{row.description}</p><p>{row.location} · {row.listing_type}</p><strong>{LISTING_STATUS_LABELS[row.status]}</strong>{row.rejection_reason && <p>Review feedback: {row.rejection_reason}</p>}{["draft", "rejected", "approved"].includes(row.status) && <button className="btn btn-secondary" disabled={busy} onClick={() => setEditing(row)}>Edit details & resubmit</button>}{row.status === "draft" && <button className="btn btn-primary" disabled={busy} onClick={() => void submit(row.id)}>Submit for approval</button>}</article>)}</section>;
+  return <section className="panel"><div className="panel-title"><h2>Your listings</h2><button className="btn btn-secondary" disabled={loading || busy} onClick={() => setVersion(v => v + 1)}>Refresh</button></div>{error && <ErrorBlock message={error} />}{loading ? <LoadingBlock /> : !error && rows.length === 0 ? <p>No listings yet. Post an item to get started.</p> : rows.map(row => <article className="panel" key={row.id}><h3>{row.title}</h3><p>{row.description}</p><p>{row.location} · {row.listing_type}</p><strong>{LISTING_STATUS_LABELS[row.status]}</strong>{row.rejection_reason && <p>Review feedback: {row.rejection_reason}</p>}{["draft", "rejected", "approved"].includes(row.status) && <button className="btn btn-secondary" disabled={busy} onClick={() => setEditing(row)}>Edit details & resubmit</button>}{row.status === "draft" && <button className="btn btn-primary" disabled={busy} onClick={() => void submit(row.id)}>Submit for approval</button>}</article>)}</section>;
 }
 
 export function LiveBrowse({ openItem, initialType = "All", initialCategory = "All categories", initialSearch = "", compact = false }: { openItem: (id: string) => void; initialType?: string; initialCategory?: string; initialSearch?: string; compact?: boolean }) {
@@ -100,8 +110,8 @@ export function LiveBrowse({ openItem, initialType = "All", initialCategory = "A
   const [loading, setLoading] = useState(true);
   const [version, setVersion] = useState(0);
   const [categories, setCategories] = useState<CategoryRecord[] | null>(null);
-  useEffect(() => { let active = true; void marketplace.fetchCategories().then(r => { if (active) { if (r.error) { setError(r.error.message); setLoading(false); } else setCategories(r.data); } }); return () => { active = false; }; }, [version]);
-  useEffect(() => { if (!categories) return; let active = true; setLoading(true); const timer = window.setTimeout(() => { void marketplace.fetchApprovedListings({ search, type: type as "all" | ListingDraftInput["listingType"], categoryId: categories.find(c => c.name === category)?.id, sort, page, pageSize: compact ? 4 : 12 }).then(r => { if (!active) return; setResult(r.data); setError(r.error?.message ?? ""); setLoading(false); }); }, 200); return () => { active = false; window.clearTimeout(timer); }; }, [search, type, category, sort, page, compact, version, categories]);
+  useEffect(() => { let active = true; void safeServiceCall(() => marketplace.fetchCategories()).then(r => { if (active) { if (r.error) { setError(r.error.message); setLoading(false); } else setCategories(r.data); } }); return () => { active = false; }; }, [version]);
+  useEffect(() => { if (!categories) return; let active = true; setLoading(true); const timer = window.setTimeout(() => { void safeServiceCall(() => marketplace.fetchApprovedListings({ search, type: type as "all" | ListingDraftInput["listingType"], categoryId: categories.find(c => c.name === category)?.id, sort, page, pageSize: compact ? 4 : 12 })).then(r => { if (!active) return; setResult(r.data); setError(r.error?.message ?? ""); setLoading(false); }); }, 200); return () => { active = false; window.clearTimeout(timer); }; }, [search, type, category, sort, page, compact, version, categories]);
   return <section className={compact ? "" : "section"}>{!compact && <><h1>Browse the marketplace</h1><div className="split-fields"><label>Search listings<input value={search} onChange={e => { setSearch(e.target.value); setPage(1); }} /></label><label>Type<select value={type} onChange={e => { setType(e.target.value); setPage(1); }}><option value="all">All</option>{LISTING_TYPES.map(t => <option key={t}>{t}</option>)}</select></label><label>Category<select value={category} onChange={e => { setCategory(e.target.value); setPage(1); }}><option>All categories</option>{categories?.map(c => <option key={c.id}>{c.name}</option>)}</select></label><label>Sort<select value={sort} onChange={e => { setSort(e.target.value as BrowseSort); setPage(1); }}><option value="newest">Newest first</option><option value="price_asc">Price: low to high</option><option value="price_desc">Price: high to low</option></select></label></div></>}
     {error && <ErrorBlock message={error} onRetry={() => setVersion(v => v + 1)} />}{loading ? <LoadingBlock /> : result && <>{result.photoError && <ErrorBlock message={result.photoError.message} onRetry={() => setVersion(v => v + 1)} />}{!result.listings.length && <p>No approved listings match your search.</p>}<div className="listing-grid">{result.listings.map(item => <article className="listing-card" key={item.id}><button className="live-card-link" onClick={() => openItem(item.id)}>{item.photos[0] ? <img src={item.photos[0].url} alt={item.title} /> : <div className="state-block">{item.photosFailed ? "Photo unavailable" : "No photo"}</div>}<div className="card-content"><small>{item.typeLabel} · {item.categoryName}</small><h3>{item.title}</h3><strong>{formatPrice(item)}</strong><p>{item.location} · {item.condition}</p></div></button></article>)}</div>{!compact && <div className="wizard-actions"><button className="btn btn-secondary" disabled={page === 1} onClick={() => setPage(p => p - 1)}>Previous</button><span>Page {page} · {result.total} results</span><button className="btn btn-secondary" disabled={page * result.pageSize >= result.total} onClick={() => setPage(p => p + 1)}>Next</button></div>}</>}
   </section>;
@@ -112,7 +122,7 @@ export function LiveDetail({ id, back, onLogin = back }: { id: string; back: () 
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [version, setVersion] = useState(0);
-  useEffect(() => { let active = true; setLoading(true); void marketplace.fetchListingById(id).then(r => { if (!active) return; setItem(r.data?.listing ?? null); setError(r.error?.message ?? r.data?.photoError?.message ?? ""); setLoading(false); }); return () => { active = false; }; }, [id, version]);
+  useEffect(() => { let active = true; setLoading(true); void safeServiceCall(() => marketplace.fetchListingById(id)).then(r => { if (!active) return; setItem(r.data?.listing ?? null); setError(r.error?.message ?? r.data?.photoError?.message ?? ""); setLoading(false); }); return () => { active = false; }; }, [id, version]);
   return <main className="section"><button className="back-link" onClick={back}>← Back to listings</button>{loading ? <LoadingBlock /> : <>{error && <ErrorBlock message={error} onRetry={() => setVersion(v => v + 1)} />}{item && <div className="panel"><h1>{item.title}</h1><div className="review-images">{item.photos.map(p => <img key={p.id} src={p.url} alt={item.title} />)}</div><h2>{formatPrice(item)}</h2><p>{item.typeLabel} · {item.categoryName} · {item.condition} · {item.location}</p><p style={{ whiteSpace: "pre-wrap" }}>{item.description}</p>{item.guaranteeOptions.map(g => <p key={g}>{g}</p>)}<WishlistButton listingId={item.id} onLogin={onLogin} /><RequestEntry listing={item} onLogin={onLogin} /><ListingCommunity id={item.id} title={item.title} onLogin={onLogin} /></div>}</>}</main>;
 }
 

@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { safeServiceCall } from "../lib/safe-service-call";
+import { useRef, useEffect, useState } from "react";
 import { supabase } from "../lib/supabase";
 import { createNotificationsService } from "../services/notifications";
 import { createRatingsService, type ListingRating } from "../services/ratings";
@@ -24,7 +25,7 @@ export function LiveNotifications({ onRequests, onListings }: { onRequests: () =
 }
 export function UnreadBadge() {
   const [count, setCount] = useState<number | null>(null);
-  useEffect(() => { let active = true; const load = () => { void notifications.fetchUnreadCount().then(r => { if (active) setCount(r.error ? null : r.data); }); }; load(); const timer = window.setInterval(load, 30000); window.addEventListener("vikka:notifications-changed", load); return () => { active = false; window.clearInterval(timer); window.removeEventListener("vikka:notifications-changed", load); }; }, []);
+  useEffect(() => { let active = true; const load = () => { void safeServiceCall(() => notifications.fetchUnreadCount()).then(r => { if (active) setCount(r.error ? null : r.data); }); }; load(); const timer = window.setInterval(load, 30000); window.addEventListener("vikka:notifications-changed", load); return () => { active = false; window.clearInterval(timer); window.removeEventListener("vikka:notifications-changed", load); }; }, []);
   return count ? <b className="portal-nav-count" aria-label={`${count} unread notifications`}>{count}</b> : null;
 }
 
@@ -33,7 +34,7 @@ export function ListingCommunity({ id, title, onLogin }: { id: string; title: st
   const [ratingError, setRatingError] = useState("");
   const [report, setReport] = useState(false);
   const [loggedIn, setLoggedIn] = useState(false);
-  useEffect(() => { let active = true; void ratings.fetchListingRating(id).then(r => { if (active) { setRating(r.data); setRatingError(r.error?.message ?? ""); } }); void supabase.auth.getUser().then(r => { if (active) setLoggedIn(Boolean(r.data.user)); }).catch(() => {}); return () => { active = false; }; }, [id]);
+  useEffect(() => { let active = true; void safeServiceCall(() => ratings.fetchListingRating(id)).then(r => { if (active) { setRating(r.data); setRatingError(r.error?.message ?? ""); } }); void supabase.auth.getUser().then(r => { if (active) setLoggedIn(Boolean(r.data.user)); }).catch(() => {}); return () => { active = false; }; }, [id]);
   return <><p>{ratingError ? "Seller ratings are temporarily unavailable." : rating?.ratingCount ? `Seller rating: ${rating.averageScore.toFixed(1)} / 5 (${rating.ratingCount} ratings)` : "No seller ratings yet."}</p><button className="btn btn-secondary" onClick={() => setReport(true)}>Report this listing</button>{report && <ReportDialog listingId={id} listingTitle={title} loggedIn={loggedIn} service={reports} onLogin={onLogin} onClose={() => setReport(false)} />}</>;
 }
 
@@ -44,13 +45,16 @@ export function RequestAftercare({ row, otherName }: { row: RequestRecord; other
   const [reason, setReason] = useState("");
   const [description, setDescription] = useState("");
   const [busy, setBusy] = useState(false);
+  const issueLock = useRef(false);
   const [error, setError] = useState("");
   const [issues, setIssues] = useState<RequestIssue[]>([]);
   const [version, setVersion] = useState(0);
-  useEffect(() => { let active = true; void requests.fetchMyRequestIssues().then(r => { if (active) { setIssues((r.data ?? []).filter(i => i.requestId === row.id)); setError(r.error?.message ?? ""); } }); if (row.status === "completed") void ratings.fetchMyRatings("given").then(r => { if (active && r.data) setRated(r.data.some(rating => rating.requestId === row.id)); }); return () => { active = false; }; }, [row.id, row.status, version]);
+  useEffect(() => { let active = true; void safeServiceCall(() => requests.fetchMyRequestIssues()).then(r => { if (active) { setIssues((r.data ?? []).filter(i => i.requestId === row.id)); setError(r.error?.message ?? ""); } }); if (row.status === "completed") void safeServiceCall(() => ratings.fetchMyRatings("given")).then(r => { if (active && r.data) setRated(r.data.some(rating => rating.requestId === row.id)); }); return () => { active = false; }; }, [row.id, row.status, version]);
   async function submitIssue(event: React.FormEvent) {
-    event.preventDefault(); if (busy) return; setBusy(true); setError("");
-    const result = await requests.reportRequestIssue(row.id, reason, description); setBusy(false);
+    event.preventDefault(); if (issueLock.current) return;
+    if (reason.trim().length < 3 || reason.trim().length > 1000 || description.trim().length > 2000) { setError("Enter a reason of 3–1000 characters and details up to 2000 characters."); return; }
+    issueLock.current = true; setBusy(true); setError("");
+    const result = await safeServiceCall(() => requests.reportRequestIssue(row.id, reason, description)); issueLock.current = false; setBusy(false);
     if (result.error) { setError(result.error.message); return; }
     setReportOpen(false); setReason(""); setDescription(""); setVersion(v => v + 1);
   }

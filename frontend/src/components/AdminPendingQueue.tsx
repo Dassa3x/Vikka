@@ -1,3 +1,4 @@
+import { safeServiceCall } from "../lib/safe-service-call";
 /**
  * Admin pending queue and listing review (Irushi, Day 1).
  *
@@ -7,7 +8,7 @@
  * the database confirmed the decision.
  */
 
-import { useCallback, useEffect, useState } from "react";
+import { useRef, useCallback, useEffect, useState } from "react";
 import { formatPrice } from "../services/marketplace";
 import {
   MAX_REJECTION_REASON,
@@ -56,12 +57,16 @@ export function AdminPendingQueue({
   const [reason, setReason] = useState("");
   const [actionError, setActionError] = useState("");
   const [busy, setBusy] = useState<ModerationDecision | null>(null);
+  const actionLock = useRef(false);
   const [notice, setNotice] = useState("");
 
+  const loadVersion = useRef(0);
   const load = useCallback(async () => {
+    const version = ++loadVersion.current;
     setLoading(true);
     setLoadError("");
-    const result = await service.fetchPendingListings();
+    const result = await safeServiceCall(() => service.fetchPendingListings());
+    if (version !== loadVersion.current) return;
     if (result.error) {
       setLoadError(result.error.message);
       setItems([]);
@@ -75,6 +80,7 @@ export function AdminPendingQueue({
 
   useEffect(() => {
     void load();
+    return () => { loadVersion.current++; };
   }, [load]);
 
   const selected = items.find((item) => item.id === selectedId) ?? null;
@@ -88,16 +94,18 @@ export function AdminPendingQueue({
   };
 
   const decide = async (decision: ModerationDecision) => {
-    if (!selected || busy) return;
+    if (!selected || actionLock.current) return;
+    actionLock.current = true;
 
     setBusy(decision);
     setActionError("");
 
     const result =
       decision === "approved"
-        ? await service.approveListing(selected.id)
-        : await service.rejectListing(selected.id, reason);
+        ? await safeServiceCall(() => service.approveListing(selected.id))
+        : await safeServiceCall(() => service.rejectListing(selected.id, reason));
 
+    actionLock.current = false;
     setBusy(null);
 
     if (result.error) {

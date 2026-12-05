@@ -1,3 +1,4 @@
+import { safeServiceCall } from "../lib/safe-service-call";
 /**
  * In-app notifications.
  *
@@ -6,7 +7,7 @@
  * server confirmed it.
  */
 
-import { useCallback, useEffect, useState } from "react";
+import { useRef, useCallback, useEffect, useState } from "react";
 import type { AppNotification, NotificationsService } from "../services/notifications";
 import { ErrorBlock, LoadingBlock } from "./Feedback";
 
@@ -37,11 +38,15 @@ export function NotificationsPanel({
   const [loadError, setLoadError] = useState("");
   const [actionError, setActionError] = useState("");
   const [busy, setBusy] = useState(false);
+  const actionLock = useRef(false);
 
+  const loadVersion = useRef(0);
   const load = useCallback(async () => {
+    const version = ++loadVersion.current;
     setLoading(true);
     setLoadError("");
-    const result = await service.fetchNotifications(unreadOnly);
+    const result = await safeServiceCall(() => service.fetchNotifications(unreadOnly));
+    if (version !== loadVersion.current) return;
     if (result.error) {
       setLoadError(result.error.message);
       setItems([]);
@@ -53,33 +58,38 @@ export function NotificationsPanel({
 
   useEffect(() => {
     void load();
+    return () => { loadVersion.current++; };
   }, [load]);
 
   const markRead = async (notification: AppNotification) => {
-    if (busy) return;
+    if (actionLock.current) return;
+    actionLock.current = true;
     setBusy(true);
     setActionError("");
-    const result = await service.markRead(notification.id);
-    setBusy(false);
+    const result = await safeServiceCall(() => service.markRead(notification.id));
     if (result.error) {
+      actionLock.current = false; setBusy(false);
       setActionError(result.error.message);
       return;
     }
     await load();
+    actionLock.current = false; setBusy(false);
     onChanged?.();
   };
 
   const markAllRead = async () => {
-    if (busy) return;
+    if (actionLock.current) return;
+    actionLock.current = true;
     setBusy(true);
     setActionError("");
-    const result = await service.markAllRead();
-    setBusy(false);
+    const result = await safeServiceCall(() => service.markAllRead());
     if (result.error) {
+      actionLock.current = false; setBusy(false);
       setActionError(result.error.message);
       return;
     }
     await load();
+    actionLock.current = false; setBusy(false);
     onChanged?.();
   };
 

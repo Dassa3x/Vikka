@@ -116,6 +116,7 @@ export function createReportsService(client: SupabaseClient) {
       });
       if (error) return reportError(error, "The report could not be sent.");
       const row = data as { id: string; status: ReportStatus };
+      if (!row || typeof row.id !== "string" || !row.id || !["open", "resolved", "dismissed"].includes(row.status)) throw new Error("Unconfirmed report response");
       return ok({ id: row.id, status: row.status });
     } catch (error) {
       return reportError(error, "The report could not be sent. Please try again.");
@@ -169,6 +170,7 @@ export function createReportsService(client: SupabaseClient) {
       });
       if (error) return reportError(error, "The report could not be closed.");
       const row = data as { id: string; status: ReportStatus };
+      if (!row || typeof row.id !== "string" || !row.id || !["open", "resolved", "dismissed"].includes(row.status)) throw new Error("Unconfirmed report response");
       return ok({ id: row.id, status: row.status });
     } catch (error) {
       return reportError(error, "The report could not be closed. Please try again.");

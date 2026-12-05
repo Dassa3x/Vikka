@@ -160,3 +160,12 @@ describe("AdminPendingQueue", () => {
     expect(screen.getByRole("button", { name: "Approve listing" })).toBeEnabled();
   });
 });
+it("does not remove a listing or show approval after an unexpected rejection", async () => {
+  const user = userEvent.setup();
+  const service = makeService({ approveListing: vi.fn().mockRejectedValue(new Error("transport failure")) });
+  await openListing(user, service);
+  await user.click(screen.getByRole("button", { name: "Approve listing" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("could not be confirmed");
+  expect(screen.getByRole("button", { name: "Approve listing" })).toBeEnabled();
+  expect(screen.queryByText(/is approved and now visible/)).not.toBeInTheDocument();
+});

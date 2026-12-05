@@ -1,4 +1,4 @@
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { act, render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { NotificationsPanel } from "./NotificationsPanel";
 import { RatingDialog } from "./RatingDialog";
@@ -39,4 +39,30 @@ describe("Community panels", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Already rated");
     expect(screen.queryByText("Your rating was saved.")).not.toBeInTheDocument();
   });
+});
+it("recovers from rejected rating submission and permits a retry", async () => {
+  const submitRating = vi.fn().mockRejectedValue(new Error("private detail"));
+  render(<RatingDialog requestId="r1" listingTitle="Camera" otherName="Owner" service={{ submitRating } as unknown as RatingsService} onClose={vi.fn()} />);
+  fireEvent.click(screen.getByRole("radio", { name: "4" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save rating" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("could not be confirmed");
+  expect(screen.getByRole("button", { name: "Save rating" })).toBeEnabled();
+  expect(screen.queryByText("Your rating was saved.")).not.toBeInTheDocument();
+});
+it("stops loading notifications after an unexpected fetch rejection", async () => {
+  const service = { fetchNotifications: vi.fn().mockRejectedValue(new Error("offline")) };
+  render(<NotificationsPanel service={service as unknown as NotificationsService} />);
+  expect(await screen.findByRole("alert")).toHaveTextContent("could not be confirmed");
+  expect(screen.queryByText("Loading your notifications…")).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Try again" })).toBeEnabled();
+});
+it("deduplicates notification actions until the mutation returns", async () => {
+  let resolve!: (result: { data: { id: string }; error: null }) => void;
+  const markRead = vi.fn(() => new Promise(r => { resolve = r; }));
+  const service = { fetchNotifications: vi.fn().mockResolvedValue({ data: [{ id: "n1", title: "Pending", body: "New request", readAt: null, createdAt: new Date().toISOString() }], error: null }), markRead, markAllRead: vi.fn() };
+  render(<NotificationsPanel service={service as unknown as NotificationsService} />);
+  const button = await screen.findByRole("button", { name: "Mark as read" });
+  fireEvent.click(button); fireEvent.click(button);
+  expect(markRead).toHaveBeenCalledTimes(1);
+  await act(async () => resolve({ data: { id: "n1" }, error: null }));
 });
