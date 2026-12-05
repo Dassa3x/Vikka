@@ -1802,3 +1802,18 @@ input[type="checkbox"], input[type="radio"] {
   .rental-calendar { padding: 8px; }
   .rental-calendar-grid { gap: 2px; }
 }
+
+/* Consistent chevrons; only administrators have an account dropdown. */
+.nav-chevron { display: inline-flex; flex: none; transition: transform .18s ease; }
+.categories-trigger[aria-expanded="true"] .nav-chevron,
+.account-navigation[open] .nav-chevron { transform: rotate(180deg); }
+.account-navigation summary { list-style: none; }
+.account-navigation summary::-webkit-details-marker { display: none; }
+.account-direct { display: inline-flex; align-items: center; gap: 7px; padding: 10px; min-height: 44px; max-width: 180px; min-width: 0; border-radius: 8px; }
+.account-direct > svg { flex: none; }
+.account-direct:hover { background: var(--mint-soft); }
+.account-direct:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+@media (max-width: 600px) {
+  .account-direct { max-width: min(40vw, 180px); padding-inline: 6px; }
+}
+@media (prefers-reduced-motion: reduce) { .nav-chevron { transition: none; } }

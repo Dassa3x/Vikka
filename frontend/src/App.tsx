@@ -67,6 +67,7 @@ const photos = {
 
 const Icon = ({ name, size = 20 }: { name: string; size?: number }) => {
   const paths: Record<string, ReactNode> = {
+    chevron: <path d="m6 9 6 6 6-6" />,
     search: <><circle cx="11" cy="11" r="7" /><path d="m20 20-4-4" /></>,
     arrow: <><path d="M5 12h14" /><path d="m14 7 5 5-5 5" /></>,
     check: <path d="m5 12 4 4L19 6" />,
@@ -169,7 +170,7 @@ export function Header({ navigate, openBrowse, loggedIn, accountName, isAdmin }:
       <Brand onClick={() => navigate("home")} />
       <nav className={open ? "main-nav open" : "main-nav"} aria-label="Primary">
         <div className="nav-categories" ref={categoriesRef} onKeyDown={handleCategoryKeys}>
-          <button ref={categoriesButtonRef} className={`categories-trigger ${categoriesOpen ? "active" : ""}`} aria-expanded={categoriesOpen} aria-controls="categories-menu" onClick={() => setCategoriesOpen(!categoriesOpen)} onKeyDown={(event) => { if (event.key === "ArrowDown") { event.preventDefault(); openCategoriesFromKeyboard(); } }}>Categories <span aria-hidden="true">⌄</span></button>
+          <button ref={categoriesButtonRef} className={`categories-trigger ${categoriesOpen ? "active" : ""}`} aria-expanded={categoriesOpen} aria-controls="categories-menu" onClick={() => setCategoriesOpen(!categoriesOpen)} onKeyDown={(event) => { if (event.key === "ArrowDown") { event.preventDefault(); openCategoriesFromKeyboard(); } }}>Categories <span className="nav-chevron" aria-hidden="true"><Icon name="chevron" size={16} /></span></button>
           <div id="categories-menu" className={`categories-menu ${categoriesOpen ? "open" : ""}`} role="menu" aria-label="Categories">
             {categories.map(([category, icon]) => <button role="menuitem" key={category} onClick={() => { openBrowse("All", category); setCategoriesOpen(false); setOpen(false); }}><span className="nav-category-icon"><Icon name={icon} size={18} /></span><span>{category}</span></button>)}
           </div>
@@ -179,13 +180,13 @@ export function Header({ navigate, openBrowse, loggedIn, accountName, isAdmin }:
       </nav>
       <div className="nav-actions">
         <Button variant="ghost" className="icon-btn header-search" onClick={() => openBrowse()}><Icon name="search" /><span className="sr-only">Search</span></Button>
-        {loggedIn ? <details className="account-navigation" onKeyDown={(event) => { if (event.key === "Escape") { event.currentTarget.open = false; event.currentTarget.querySelector("summary")?.focus(); } }}>
-          <summary><Icon name="user" /> <span className="account-name">{accountName || "Account"}</span> <span aria-hidden="true">⌄</span></summary>
+        {loggedIn ? isAdmin ? <details className="account-navigation" onKeyDown={(event) => { if (event.key === "Escape") { event.currentTarget.open = false; event.currentTarget.querySelector("summary")?.focus(); } }}>
+          <summary><Icon name="user" /> <span className="account-name">{accountName || "Account"}</span> <span className="nav-chevron" aria-hidden="true"><Icon name="chevron" size={16} /></span></summary>
           <div className="account-navigation-links">
             <button onClick={(event) => { event.currentTarget.closest("details")?.removeAttribute("open"); navigate("dashboard", { dashboardSection: "Overview" }); }}>My account</button>
             {isAdmin && <button onClick={(event) => { event.currentTarget.closest("details")?.removeAttribute("open"); navigate("admin", { adminSection: "Dashboard" }); }}>Admin dashboard</button>}
           </div>
-        </details> : <Button variant="ghost" className="header-login" onClick={() => navigate("auth", { authMode: "login" })}>Log in</Button>}
+        </details> : <button className="account-direct" onClick={() => navigate("dashboard", { dashboardSection: "Overview" })}><Icon name="user" /><span className="account-name">{accountName || "My account"}</span></button> : <Button variant="ghost" className="header-login" onClick={() => navigate("auth", { authMode: "login" })}>Log in</Button>}
         <Button onClick={() => loggedIn ? navigate("post") : navigate("auth", { authMode: "register" })}><Icon name="plus" /> Post an item</Button>
         <button className="menu-toggle" onClick={() => setOpen(!open)} aria-expanded={open}><Icon name={open ? "close" : "menu"} /><span className="sr-only">Menu</span></button>
       </div>
@@ -1473,34 +1474,38 @@ export default function App() {
   // row only). Admin capabilities are enforced server-side by the database;
   // this flag only decides what the UI shows. Any failure defaults to
   // non-admin — the frontend is never the source of truth for permissions.
-  const refreshAdminFlag = async (userId?: string) => {
-    if (!userId) {
-      setIsAdmin(false);
-      return;
-    }
-
-    try {
-      const { data, error } = await supabase
-        .from("user_roles")
-        .select("role")
-        .eq("user_id", userId)
-        .maybeSingle();
-
-      if (!error) setIsAdmin(data?.role === "admin");
-      else setIsAdmin(false);
-    } catch {
-      setIsAdmin(false);
-    }
-  };
-
   useEffect(() => {
     let active = true;
+    let identityVersion = 0;
 
     const applySession = (session: Session | null) => {
       setLoggedIn(Boolean(session));
       setAccountEmail(session?.user.email ?? "");
-      setAccountName(String(session?.user.user_metadata?.full_name ?? ""));
-      void refreshAdminFlag(session?.user.id);
+      const version = ++identityVersion;
+      const metadata = session?.user.user_metadata;
+      const fallbackName = [metadata?.full_name, metadata?.name, session?.user.email?.split("@")[0]]
+        .find(value => typeof value === "string" && value.trim())?.trim() ?? "";
+      setAccountName(fallbackName);
+      setIsAdmin(false);
+      if (!session) return;
+      const userId = session.user.id;
+      const current = () => active && version === identityVersion;
+      // Defer database work outside the synchronous auth callback. Ignore
+      // responses belonging to a previous account or an unmounted app.
+      void Promise.resolve().then(async () => {
+        try {
+          const { data, error } = await supabase.from("user_roles").select("role").eq("user_id", userId).maybeSingle();
+          if (current()) setIsAdmin(!error && data?.role === "admin");
+        } catch { if (current()) setIsAdmin(false); }
+      });
+      void Promise.resolve().then(async () => {
+        try {
+          const { data, error } = await supabase.from("profiles").select("full_name").eq("id", userId).maybeSingle();
+          if (current() && !error && typeof data?.full_name === "string" && data.full_name.trim()) {
+            setAccountName(data.full_name.trim());
+          }
+        } catch { /* Keep the session-derived name when profile loading fails. */ }
+      });
     };
 
     // Single subscription; cleaned up below. supabase-js broadcasts auth

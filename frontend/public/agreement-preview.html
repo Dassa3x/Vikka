@@ -93,4 +93,19 @@ input[type="checkbox"], input[type="radio"] {
   .rental-calendar { padding: 8px; }
   .rental-calendar-grid { gap: 2px; }
 }
+
+/* Consistent chevrons; only administrators have an account dropdown. */
+.nav-chevron { display: inline-flex; flex: none; transition: transform .18s ease; }
+.categories-trigger[aria-expanded="true"] .nav-chevron,
+.account-navigation[open] .nav-chevron { transform: rotate(180deg); }
+.account-navigation summary { list-style: none; }
+.account-navigation summary::-webkit-details-marker { display: none; }
+.account-direct { display: inline-flex; align-items: center; gap: 7px; padding: 10px; min-height: 44px; max-width: 180px; min-width: 0; border-radius: 8px; }
+.account-direct > svg { flex: none; }
+.account-direct:hover { background: var(--mint-soft); }
+.account-direct:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+@media (max-width: 600px) {
+  .account-direct { max-width: min(40vw, 180px); padding-inline: 6px; }
+}
+@media (prefers-reduced-motion: reduce) { .nav-chevron { transition: none; } }
 </style></head><body><main><div class="brand">Vikka.lk</div><p class="preview-note">DESIGN PREVIEW · Example item and dates. This page does not create a request, store consent or collect any identity information.</p><h1>Review your rental</h1><p><strong>Camera rental — example</strong><br>Pickup: 10 Dec 2026 · Return: 12 Dec 2026<br>Total: Rs. 1,000<br>Guarantee: Temporary custody of NIC until item return (where permitted)</p><section aria-label="Rental agreement"><div class="compact-consent"><label class="agreement-consent"><input type="checkbox"/><span>I have read and agree to the Rental Agreement, my selected guarantee and to return the item by the selected return date.</span></label><a class="agreement-link" href="/rental-agreement.html" target="_blank" rel="noopener noreferrer">Read Rental Agreement (opens in a new tab)</a></div></section><button id="preview-send" disabled>Send request — preview only</button><p id="preview-status" role="status"></p><p><a href="/">Back to the live marketplace</a></p></main><script>const checkbox=document.querySelector('input[type=checkbox]');const button=document.getElementById('preview-send');checkbox.addEventListener('change',()=>{button.disabled=!checkbox.checked});button.addEventListener('click',()=>{document.getElementById('preview-status').textContent='Visual preview only. Nothing was submitted. Use an approved listing in the marketplace to make a real request.'});</script></body></html>

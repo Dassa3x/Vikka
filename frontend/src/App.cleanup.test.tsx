@@ -57,3 +57,24 @@ it("keeps an explicitly styled guest login action available for narrow navigatio
   fireEvent.click(login);
   expect(navigate).toHaveBeenCalledWith("auth", { authMode: "login" });
 });
+it("normal users navigate directly by name without an account dropdown", () => {
+  const navigate = vi.fn();
+  const { container } = render(<Header navigate={navigate} openBrowse={vi.fn()} loggedIn accountName="Nimal" isAdmin={false} />);
+  fireEvent.click(screen.getByRole("button", { name: "Nimal" }));
+  expect(navigate).toHaveBeenCalledWith("dashboard", { dashboardSection: "Overview" });
+  expect(container.querySelector("details")).toBeNull();
+  expect(screen.queryByText("Admin dashboard")).not.toBeInTheDocument();
+});
+it("administrators see their name and both destinations in the dropdown", () => {
+  const navigate = vi.fn();
+  const { container } = render(<Header navigate={navigate} openBrowse={vi.fn()} loggedIn accountName="Dasun" isAdmin />);
+  const summary = container.querySelector("summary")!;
+  expect(summary).toHaveTextContent("Dasun");
+  expect(summary.querySelector(".nav-chevron svg")).not.toBeNull();
+  fireEvent.click(summary);
+  fireEvent.click(screen.getByRole("button", { name: "Admin dashboard" }));
+  expect(navigate).toHaveBeenCalledWith("admin", { adminSection: "Dashboard" });
+  fireEvent.click(summary);
+  fireEvent.click(screen.getByRole("button", { name: "My account" }));
+  expect(navigate).toHaveBeenCalledWith("dashboard", { dashboardSection: "Overview" });
+});
