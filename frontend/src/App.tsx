@@ -23,6 +23,7 @@ import {
   confirmationSuccessMessage,
 } from "./lib/auth-callback";
 import { supabase } from "./lib/supabase";
+import { PROFILE_DETAILS_ENABLED } from "./lib/feature-flags";
 import {
   friendlyAuthErrorMessage,
   isEmailNotConfirmedError,
@@ -629,12 +630,15 @@ export function AuthFlow({
 
     // Any valid email address is allowed — personal or campus. No domain
     // restrictions are applied here or anywhere else in the client.
+    const profileDetailsProblem = PROFILE_DETAILS_ENABLED
+      ? validatePhoneNumber(phoneNumber) ??
+        validateBirthYear(birthYear) ??
+        validateFacultyName(facultyName) ??
+        validateCinecIdNumber(cinecIdNumber)
+      : null;
     const problem =
       validateFullName(fullName) ??
-      validatePhoneNumber(phoneNumber) ??
-      validateBirthYear(birthYear) ??
-      validateFacultyName(facultyName) ??
-      validateCinecIdNumber(cinecIdNumber) ??
+      profileDetailsProblem ??
       validateEmailInput(email) ??
       validatePassword(password) ??
       validatePasswordConfirmation(password, confirmPassword) ??
@@ -659,10 +663,14 @@ export function AuthFlow({
           // protected by the existing profile grants and RLS policies.
           data: {
             full_name: fullName,
-            phone_number: phoneNumber,
-            birth_year: Number(birthYear),
-            faculty_name: facultyName,
-            cinec_id_number: cinecIdNumber,
+            ...(PROFILE_DETAILS_ENABLED
+              ? {
+                  phone_number: phoneNumber,
+                  birth_year: Number(birthYear),
+                  faculty_name: facultyName,
+                  cinec_id_number: cinecIdNumber,
+                }
+              : {}),
           },
         },
       });
@@ -1042,61 +1050,63 @@ export function AuthFlow({
                     />
                   </label>
 
-                  <label>
-                    Phone number
-                    <input
-                      name="phone_number"
-                      type="tel"
-                      required
-                      maxLength={40}
-                      autoComplete="tel"
-                      placeholder="0712 345 678"
-                    />
-                    <small className="password-guide">
-                      Sri Lankan number; format-checked but not independently verified.
-                    </small>
-                  </label>
+                  {PROFILE_DETAILS_ENABLED && <>
+                    <label>
+                      Phone number
+                      <input
+                        name="phone_number"
+                        type="tel"
+                        required
+                        maxLength={40}
+                        autoComplete="tel"
+                        placeholder="0712 345 678"
+                      />
+                      <small className="password-guide">
+                        Sri Lankan number; format-checked but not independently verified.
+                      </small>
+                    </label>
 
-                  <label>
-                    Birth year
-                    <input
-                      name="birth_year"
-                      type="number"
-                      required
-                      min={1900}
-                      max={new Date().getFullYear()}
-                      step={1}
-                      inputMode="numeric"
-                      placeholder="2002"
-                    />
-                  </label>
+                    <label>
+                      Birth year
+                      <input
+                        name="birth_year"
+                        type="number"
+                        required
+                        min={1900}
+                        max={new Date().getFullYear()}
+                        step={1}
+                        inputMode="numeric"
+                        placeholder="2002"
+                      />
+                    </label>
 
-                  <label>
-                    Faculty name
-                    <input
-                      name="faculty_name"
-                      type="text"
-                      required
-                      maxLength={120}
-                      autoComplete="organization-title"
-                      placeholder="Your faculty"
-                    />
-                  </label>
+                    <label>
+                      Faculty name
+                      <input
+                        name="faculty_name"
+                        type="text"
+                        required
+                        maxLength={120}
+                        autoComplete="organization-title"
+                        placeholder="Your faculty"
+                      />
+                    </label>
 
-                  <label>
-                    CINEC ID number
-                    <input
-                      name="cinec_id_number"
-                      type="text"
-                      required
-                      maxLength={80}
-                      autoComplete="off"
-                      placeholder="Your CINEC ID number"
-                    />
-                    <small className="password-guide">
-                      Saved privately; this does not verify student identity.
-                    </small>
-                  </label>
+                    <label>
+                      CINEC ID number
+                      <input
+                        name="cinec_id_number"
+                        type="text"
+                        required
+                        maxLength={80}
+                        autoComplete="off"
+                        placeholder="Your CINEC ID number"
+                      />
+                      <small className="password-guide">
+                        Saved privately; this does not verify student identity.
+                      </small>
+                    </label>
+                  </>}
 
                   <label>
                     Email address

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { safeServiceCall } from "../lib/safe-service-call";
+import { PROFILE_DETAILS_ENABLED } from "../lib/feature-flags";
 import { supabase } from "../lib/supabase";
 import { createAdminService, type AccountReport, type AccountReportFilter, type AdminCategory, type AdminListing, type AdminUser, type AdminUserDetails, type AdminUserRequest, type AuditEntry, type MarketplaceSettings, type UserModerationAction } from "../services/admin";
 import { createModerationService } from "../services/moderation";
@@ -180,17 +181,19 @@ function UsersManager() {
   }
   async function chooseUser(user: AdminUser) {
     const requestId = ++detailRequestId.current;
-    setSelected(user); setDetails(null); setDetailsLoading(true); setHistory([]);
+    setSelected(user); setDetails(null); setDetailsLoading(PROFILE_DETAILS_ENABLED); setHistory([]);
     setAction(user.suspended ? "restored" : "warning"); setReason(""); setError("");
     const [detailsResult, historyResult] = await Promise.all([
-      safeServiceCall(() => admin.fetchUserDetails(user.userId)),
+      PROFILE_DETAILS_ENABLED
+        ? safeServiceCall(() => admin.fetchUserDetails(user.userId))
+        : Promise.resolve(null),
       safeServiceCall(() => admin.fetchUserModerationActions(user.userId)),
     ]);
     if (requestId !== detailRequestId.current) return;
     setDetailsLoading(false);
-    if (!detailsResult.error) setDetails(detailsResult.data);
+    if (detailsResult && !detailsResult.error) setDetails(detailsResult.data);
     if (!historyResult.error) setHistory(historyResult.data);
-    setError([detailsResult.error?.message, historyResult.error?.message].filter(Boolean).join(" "));
+    setError([detailsResult?.error?.message, historyResult.error?.message].filter(Boolean).join(" "));
   }
   async function saveModeration(event: FormEvent) {
     event.preventDefault();
@@ -204,16 +207,18 @@ function UsersManager() {
     const requestId = ++detailRequestId.current;
     setSelected({ ...target, suspended: result.data.suspended, suspensionReason: result.data.suspended ? target.suspensionReason : null });
     setAction(result.data.suspended ? "restored" : "warning");
-    setDetails(null); setDetailsLoading(true); setHistory([]);
+    setDetails(null); setDetailsLoading(PROFILE_DETAILS_ENABLED); setHistory([]);
     const [detailsResult, historyResult] = await Promise.all([
-      safeServiceCall(() => admin.fetchUserDetails(target.userId)),
+      PROFILE_DETAILS_ENABLED
+        ? safeServiceCall(() => admin.fetchUserDetails(target.userId))
+        : Promise.resolve(null),
       safeServiceCall(() => admin.fetchUserModerationActions(target.userId)),
     ]);
     if (requestId === detailRequestId.current) {
       setDetailsLoading(false);
-      if (!detailsResult.error) setDetails(detailsResult.data);
+      if (detailsResult && !detailsResult.error) setDetails(detailsResult.data);
       if (!historyResult.error) setHistory(historyResult.data);
-      setError([detailsResult.error?.message, historyResult.error?.message].filter(Boolean).join(" "));
+      setError([detailsResult?.error?.message, historyResult.error?.message].filter(Boolean).join(" "));
     }
     actionLock.current = false; setBusy(false);
   }
@@ -244,8 +249,8 @@ function UsersManager() {
         </dl>
       </section>
 
-      {detailsLoading && <LoadingBlock label="Loading private profile and marketplace activity…" />}
-      {!detailsLoading && details && <>
+      {PROFILE_DETAILS_ENABLED && detailsLoading && <LoadingBlock label="Loading private profile and marketplace activity…" />}
+      {PROFILE_DETAILS_ENABLED && !detailsLoading && details && <>
         <section className="admin-user-section">
           <h4>Profile details</h4>
           <dl className="admin-profile-grid">

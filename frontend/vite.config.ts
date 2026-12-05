@@ -4,14 +4,23 @@ import tailwindcss from '@tailwindcss/vite'
 import path from 'node:path'
 
 import siteConfiguration from './.figma/make/site.json'
+import { isProfileDetailsEnabledForBuild } from './src/lib/profile-details-rollout.ts'
 
 
 // Vite config — https://vitejs.dev/config/
 export default defineConfig(({ mode }) => {
   // .figma/make/deploy-preview passes `--mode development` for cached-preview builds.
   const emitSourcemaps = mode === 'development'
+  const profileDetailsEnabled = isProfileDetailsEnabledForBuild({
+    CF_PAGES: process.env.CF_PAGES,
+    CF_PAGES_BRANCH: process.env.CF_PAGES_BRANCH,
+    VITE_PROFILE_DETAILS_ENABLED: process.env.VITE_PROFILE_DETAILS_ENABLED,
+  })
 
   return {
+    define: {
+      __VIKKA_PROFILE_DETAILS_ENABLED__: JSON.stringify(profileDetailsEnabled),
+    },
     base: process.env.FIGMA_PUBLIC_URL ? `${process.env.FIGMA_PUBLIC_URL}/` : '/',
     build: {
       sourcemap: emitSourcemaps ? 'inline' : false,
