@@ -1,11 +1,52 @@
-import { CSSProperties, FormEvent, KeyboardEvent as ReactKeyboardEvent, ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { CSSProperties, FormEvent, KeyboardEvent as ReactKeyboardEvent, ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import handoffPusher from "./assets/handoff-pusher.png";
 import handoffReceiver from "./assets/handoff-receiver.png";
 import handoffCarton from "./assets/handoff-carton-illustrated.png";
 import heroCampus from "./assets/vikka-hero-campus.webp";
 import vikkaLogo from "./assets/vikka-logo.svg";
 import vikkaLogoLight from "./assets/vikka-logo-light.svg";
-import { supabase } from "./lib/supabase";
+import { getSupabase } from "./lib/supabase";
+import { EmptyBlock, ErrorBlock, LoadingBlock, NotConfigured, PhotoLoadNotice } from "./components/Feedback";
+import { EligibilityNotice, eligibilityLabel } from "./components/EligibilityNotice";
+import { PhotoPicker } from "./components/PhotoPicker";
+import { AdminPendingQueue } from "./components/AdminPendingQueue";
+import { AdminAuditLog } from "./components/AdminAuditLog";
+import { AdminReportsQueue } from "./components/AdminReportsQueue";
+import { AdminRequestIssuesQueue } from "./components/AdminRequestIssuesQueue";
+import { NotificationsPanel } from "./components/NotificationsPanel";
+import { OnboardingChecklist } from "./components/OnboardingChecklist";
+import { ReportDialog } from "./components/ReportDialog";
+import { RequestDialog } from "./components/RequestDialog";
+import { ReviewsPanel } from "./components/ReviewsPanel";
+import { WishlistPanel } from "./components/WishlistPanel";
+import { RequestsPanel } from "./components/RequestsPanel";
+import { RegistrationNumberForm } from "./components/RegistrationNumberForm";
+import { ContactPhoneForm } from "./components/ContactPhoneForm";
+import { createServices } from "./services";
+import { ServicesProvider, useServices } from "./services/context";
+import {
+  LISTING_CONDITIONS,
+  LISTING_LOCATIONS,
+  LISTING_STATUS_LABELS,
+  LISTING_TYPE_LABELS,
+  MAX_GUARANTEES,
+  MAX_PHOTOS,
+  hasValidationErrors,
+  parsePrice,
+  validateListingDraft,
+  type ListingDraftInput,
+  type ListingField,
+  type ListingRecord,
+  type ListingType as DbListingType,
+  type ListingValidationErrors,
+} from "./services/listings";
+import { BROWSE_PAGE_SIZE, BROWSE_SORTS, formatPrice, type BrowseSort, type CategoryRecord, type ListingSummary } from "./services/marketplace";
+import type { ListingPhoto } from "./services/photos";
+import type { MarketplaceEligibility } from "./services/profile";
+import type { BookedRange, RequestRecord } from "./services/requests";
+
+// Created once. null means the backend environment variables are not set.
+const supabase = getSupabase();
 
 // Capture the callback before Supabase removes its one-time URL tokens.
 // Read only the type; never store the tokens or print the callback URL.
@@ -13,14 +54,22 @@ const recoveryLinkInUrl =
   new URLSearchParams(window.location.hash.slice(1)).get("type") === "recovery";
 
 type Page = "home" | "browse" | "detail" | "auth" | "dashboard" | "post" | "admin" | "info";
-type ListingType = "Rent" | "Sell" | "Exchange" | "Donate";
 type AuthMode = "register" | "login" | "forgot" | "sent" | "reset";
-type BrowseState = { tab: string; query: string; empty: boolean; category: string };
+type BrowseState = {
+  tab: string;
+  query: string;
+  categoryId: number | null;
+  minPrice: string;
+  maxPrice: string;
+  conditions: string[];
+  sort: BrowseSort;
+  page: number;
+};
 type RouteState = {
   vikka: true;
   index: number;
   page: Page;
-  listingId?: number;
+  listingId?: string;
   authMode?: AuthMode;
   dashboardSection?: string;
   adminSection?: string;
@@ -28,10 +77,71 @@ type RouteState = {
   browse?: BrowseState;
 };
 
-const defaultBrowse: BrowseState = { tab: "All", query: "", empty: false, category: "All categories" };
+const BROWSE_TABS = ["All", "Rent", "Buy", "Exchange", "Donate"];
+const defaultBrowse: BrowseState = { tab: "All", query: "", categoryId: null, minPrice: "", maxPrice: "", conditions: [], sort: "newest", page: 1 };
 
-function demoFeedback(message: string) {
-  window.dispatchEvent(new CustomEvent("vikka:feedback", { detail: message }));
+/** The browse filters as a query string, so a filtered page survives a refresh and can be shared. */
+function browseQuery(browse: BrowseState): string {
+  const params = new URLSearchParams();
+  if (browse.tab !== "All") params.set("type", browse.tab);
+  if (browse.query.trim()) params.set("q", browse.query.trim());
+  if (browse.categoryId) params.set("category", String(browse.categoryId));
+  if (browse.minPrice) params.set("min", browse.minPrice);
+  if (browse.maxPrice) params.set("max", browse.maxPrice);
+  if (browse.conditions.length > 0) params.set("condition", browse.conditions.join(","));
+  if (browse.sort !== "newest") params.set("sort", browse.sort);
+  if (browse.page > 1) params.set("page", String(browse.page));
+  const text = params.toString();
+  return text ? `?${text}` : "";
+}
+
+function browseFromQuery(query: string): BrowseState {
+  const params = new URLSearchParams(query);
+  const amount = (value: string | null) => (value && /^\d+(\.\d{1,2})?$/.test(value) ? value : "");
+  const page = Number(params.get("page"));
+  const sort = params.get("sort");
+  const category = Number(params.get("category"));
+  return {
+    tab: BROWSE_TABS.includes(params.get("type") ?? "") ? (params.get("type") as string) : "All",
+    query: params.get("q") ?? "",
+    categoryId: Number.isInteger(category) && category > 0 ? category : null,
+    minPrice: amount(params.get("min")),
+    maxPrice: amount(params.get("max")),
+    conditions: (params.get("condition") ?? "").split(",").filter((value) => (LISTING_CONDITIONS as readonly string[]).includes(value)),
+    sort: BROWSE_SORTS.includes(sort as BrowseSort) ? (sort as BrowseSort) : "newest",
+    page: Number.isInteger(page) && page > 0 ? page : 1,
+  };
+}
+
+/**
+ * The only address domain that can create an account. The database repeats
+ * this rule (public.is_student_email); this check only saves a round trip.
+ */
+const STUDENT_EMAIL_PATTERN = /^[^@\s]+@student\.cinec\.edu$/i;
+
+const PAGES: Page[] = ["home", "browse", "detail", "auth", "dashboard", "post", "admin", "info"];
+
+/** URL hash for a route, so a page or a listing can be opened and refreshed directly. */
+function hashFor(route: RouteState): string {
+  if ((route.page === "detail" || route.page === "post") && route.listingId) return `#/${route.page}/${route.listingId}`;
+  if (route.page === "browse") return `#/browse${browseQuery(route.browse ?? defaultBrowse)}`;
+  return `#/${route.page}`;
+}
+
+function routeFromHash(): RouteState | null {
+  const [pathPart, queryPart = ""] = window.location.hash.replace(/^#\/?/, "").split("?");
+  const [page, param] = pathPart.split("/");
+  if (!PAGES.includes(page as Page)) return null;
+  const route: RouteState = { vikka: true, index: 0, page: page as Page, browse: defaultBrowse };
+  if ((page === "detail" || page === "post") && param) route.listingId = param;
+  if (page === "browse") route.browse = browseFromQuery(queryPart);
+  return route;
+}
+
+/** Counter that lets an effect run again when the user presses "Try again". */
+function useReload() {
+  const [key, setKey] = useState(0);
+  return [key, () => setKey((current) => current + 1)] as const;
 }
 
 const photos = {
@@ -43,15 +153,6 @@ const photos = {
   headphones: "https://images.unsplash.com/photo-1607102291356-76abe1f5fdae?auto=format&fit=crop&w=1200&q=85",
   laptop: "https://images.unsplash.com/photo-1646911996830-187b66019a2d?auto=format&fit=crop&w=1200&q=85",
 };
-
-const listings = [
-  { id: 1, type: "Rent" as ListingType, category: "Cameras", title: "Canon EOS 80D camera kit", price: "Rs. 750 / day", condition: "Excellent", location: "CINEC Campus", rating: "4.9", image: photos.camera },
-  { id: 2, type: "Sell" as ListingType, category: "Calculators", title: "Casio scientific calculator", price: "Rs. 4,500", condition: "Like new", location: "Malabe", rating: "4.8", image: photos.tech },
-  { id: 3, type: "Exchange" as ListingType, category: "Electronics", title: "Noise-cancelling headphones", price: "Looking for: Mini projector", condition: "Good", location: "CINEC Hostel", rating: "4.7", image: photos.headphones },
-  { id: 4, type: "Donate" as ListingType, category: "Books & Notes", title: "First-year engineering notes", price: "Free", condition: "Good", location: "Kaduwela", rating: "5.0", image: photos.desk },
-  { id: 5, type: "Sell" as ListingType, category: "Electronics", title: "Aluminium laptop stand", price: "Rs. 3,200 · Negotiable", condition: "Excellent", location: "Millennium City", rating: "4.6", image: photos.laptop },
-  { id: 6, type: "Rent" as ListingType, category: "Cameras", title: "50mm portrait lens", price: "Rs. 500 / day", condition: "Excellent", location: "Malabe", rating: "4.9", image: photos.lens },
-];
 
 const Icon = ({ name, size = 20 }: { name: string; size?: number }) => {
   const paths: Record<string, ReactNode> = {
@@ -93,8 +194,7 @@ const Icon = ({ name, size = 20 }: { name: string; size?: number }) => {
 function Button({ children, variant = "primary", onClick, type = "button", disabled = false, className = "" }: {
   children: ReactNode; variant?: "primary" | "secondary" | "ghost" | "danger"; onClick?: () => void; type?: "button" | "submit"; disabled?: boolean; className?: string;
 }) {
-  const fallback = type === "button" ? () => demoFeedback("This prototype action is ready for backend integration.") : undefined;
-  return <button className={`btn btn-${variant} ${className}`} onClick={onClick ?? fallback} type={type} disabled={disabled}>{children}</button>;
+  return <button className={`btn btn-${variant} ${className}`} onClick={onClick} type={type} disabled={disabled}>{children}</button>;
 }
 
 function Badge({ children, tone = "neutral" }: { children: ReactNode; tone?: string }) {
@@ -110,22 +210,24 @@ function Brand({ onClick }: { onClick: () => void }) {
   );
 }
 
-function Header({ navigate, openBrowse, loggedIn, accountName }: { navigate: (p: Page, state?: Partial<RouteState>) => void; openBrowse: (tab?: string, category?: string) => void; loggedIn: boolean; accountName: string }) {
+const CATEGORY_ICONS: Record<string, string> = {
+  electronics: "electronics",
+  "textbooks-notes": "book",
+  "stationery-supplies": "art",
+  calculators: "calculator",
+  "cameras-accessories": "camera",
+  "hostel-essentials": "furniture",
+  "clothing-accessories": "user",
+  "sports-equipment": "sports",
+  other: "grid",
+};
+
+function Header({ navigate, openBrowse, loggedIn, accountName, categories }: { navigate: (p: Page, state?: Partial<RouteState>) => void; openBrowse: (tab?: string, categoryId?: number | null) => void; loggedIn: boolean; accountName: string; categories: CategoryRecord[] }) {
   const [open, setOpen] = useState(false);
   const [categoriesOpen, setCategoriesOpen] = useState(false);
   const categoriesRef = useRef<HTMLDivElement>(null);
   const categoriesButtonRef = useRef<HTMLButtonElement>(null);
   const navItems = [["Rent", "Rent"], ["Buy", "Buy"], ["Exchange", "Exchange"], ["Donate", "Donate"]];
-  const categories = [
-    ["Electronics", "electronics"],
-    ["Books & Notes", "book"],
-    ["Calculators", "calculator"],
-    ["Cameras", "camera"],
-    ["Sports Equipment", "sports"],
-    ["Art & Design", "art"],
-    ["Furniture", "furniture"],
-    ["Other", "grid"],
-  ];
   useEffect(() => {
     const closeOutside = (event: PointerEvent) => {
       if (!categoriesRef.current?.contains(event.target as Node)) setCategoriesOpen(false);
@@ -159,7 +261,7 @@ function Header({ navigate, openBrowse, loggedIn, accountName }: { navigate: (p:
         <div className="nav-categories" ref={categoriesRef} onKeyDown={handleCategoryKeys}>
           <button ref={categoriesButtonRef} className={`categories-trigger ${categoriesOpen ? "active" : ""}`} aria-expanded={categoriesOpen} aria-controls="categories-menu" onClick={() => setCategoriesOpen(!categoriesOpen)} onKeyDown={(event) => { if (event.key === "ArrowDown") { event.preventDefault(); openCategoriesFromKeyboard(); } }}>Categories <span aria-hidden="true">⌄</span></button>
           <div id="categories-menu" className={`categories-menu ${categoriesOpen ? "open" : ""}`} role="menu" aria-label="Categories">
-            {categories.map(([category, icon]) => <button role="menuitem" key={category} onClick={() => { openBrowse("All", category); setCategoriesOpen(false); setOpen(false); }}><span className="nav-category-icon"><Icon name={icon} size={18} /></span><span>{category}</span></button>)}
+            {categories.map((category) => <button role="menuitem" key={category.id} onClick={() => { openBrowse("All", category.id); setCategoriesOpen(false); setOpen(false); }}><span className="nav-category-icon"><Icon name={CATEGORY_ICONS[category.slug] ?? "grid"} size={18} /></span><span>{category.name}</span></button>)}
           </div>
         </div>
         {navItems.map(([item, tab]) => <button key={item} onClick={() => { openBrowse(tab); setOpen(false); }}>{item}</button>)}
@@ -175,28 +277,58 @@ function Header({ navigate, openBrowse, loggedIn, accountName }: { navigate: (p:
   </header>;
 }
 
-function ListingCard({ item, onOpen }: { item: typeof listings[number]; onOpen: (item: typeof listings[number]) => void }) {
-  const [saved, setSaved] = useState(false);
+function ListingCard({ item, onOpen }: { item: ListingSummary; onOpen: (item: ListingSummary) => void }) {
+  const photo = item.photos[0]?.url;
   return <article className="listing-card">
     <div className="card-image-wrap">
       <button className="card-image-link" onClick={() => onOpen(item)} aria-label={`View ${item.title}`}>
-        <img src={item.image} alt={item.title} className="card-image" />
+        {photo
+          ? <img src={photo} alt={item.title} className="card-image" />
+          : <span className="card-image card-image-empty">{item.photosFailed ? "Photo unavailable" : "No photo"}</span>}
       </button>
-      <Badge tone={item.type.toLowerCase()}>{item.type}</Badge>
-      <button className={`save-btn ${saved ? "saved" : ""}`} onClick={() => setSaved(!saved)} aria-label={saved ? "Remove from wishlist" : "Add to wishlist"}><Icon name="heart" /></button>
+      <Badge tone={item.type}>{item.typeLabel}</Badge>
     </div>
     <button className="card-copy" onClick={() => onOpen(item)}>
-      <div className="card-top"><span>{item.condition}</span><span><Icon name="pin" size={15} />{item.location}</span></div>
+      <div className="card-top"><span>{item.condition || "Condition not stated"}</span><span><Icon name="pin" size={15} />{item.location}</span></div>
       <h3>{item.title}</h3>
-      <p className="price">{item.price}</p>
-      <div className="owner-line"><span className="avatar avatar-sm">KD</span><span>Kasun D.</span><span className="rating">★ {item.rating}</span></div>
+      <p className="price">{formatPrice(item)}</p>
+      <div className="owner-line"><span>{item.categoryName}</span></div>
     </button>
   </article>;
 }
 
-function Home({ navigate, openBrowse, openItem }: { navigate: (p: Page, state?: Partial<RouteState>) => void; openBrowse: (tab?: string, category?: string) => void; openItem: (i: typeof listings[number]) => void }) {
+function Home({ navigate, openBrowse, openItem }: { navigate: (p: Page, state?: Partial<RouteState>) => void; openBrowse: (tab?: string, categoryId?: number | null, query?: string) => void; openItem: (item: ListingSummary) => void }) {
+  const services = useServices();
+  const [fresh, setFresh] = useState<ListingSummary[]>([]);
+  const [freshLoading, setFreshLoading] = useState(true);
+  const [freshError, setFreshError] = useState("");
+  const [freshPhotoError, setFreshPhotoError] = useState("");
+  const [reloadKey, reload] = useReload();
   const waysRef = useRef<HTMLElement>(null);
   const [waysVisible, setWaysVisible] = useState(false);
+  const [heroQuery, setHeroQuery] = useState("");
+
+  useEffect(() => {
+    if (!services) return;
+    let active = true;
+    setFreshLoading(true);
+    setFreshError("");
+    void services.marketplace.fetchApprovedListings().then((result) => {
+      if (!active) return;
+      if (result.error) {
+        setFreshError(result.error.message);
+        setFresh([]);
+        setFreshPhotoError("");
+      } else {
+        setFresh(result.data.listings);
+        setFreshPhotoError(result.data.photoError?.message ?? "");
+      }
+      setFreshLoading(false);
+    });
+    return () => {
+      active = false;
+    };
+  }, [services, reloadKey]);
   useEffect(() => {
     const section = waysRef.current;
     if (!section) return;
@@ -242,14 +374,14 @@ function Home({ navigate, openBrowse, openItem }: { navigate: (p: Page, state?: 
   return <main>
     <section className="hero section">
       <div className="hero-copy reveal">
-        <Badge tone="verified"><Icon name="shield" size={14} /> Built for verified CINEC students</Badge>
+        <Badge tone="verified"><Icon name="shield" size={14} /> Built for CINEC students</Badge>
         <h1>Good things deserve a <em>second story.</em></h1>
         <p>Rent, buy, exchange or share what you need—within a campus community you can trust.</p>
-        <form className="hero-search" onSubmit={(e) => { e.preventDefault(); openBrowse(); }}>
-          <Icon name="search" /><input aria-label="Search items" placeholder="Search cameras, calculators, books and more" /><Button type="submit">Search</Button>
+        <form className="hero-search" onSubmit={(e) => { e.preventDefault(); openBrowse("All", null, heroQuery); }}>
+          <Icon name="search" /><input aria-label="Search items" placeholder="Search cameras, calculators, books and more" value={heroQuery} onChange={(e) => setHeroQuery(e.target.value)} /><Button type="submit">Search</Button>
         </form>
         <div className="hero-actions"><Button onClick={() => openBrowse()}>Browse items <Icon name="arrow" /></Button><Button variant="secondary" onClick={() => navigate("auth", { authMode: "register" })}>Post an item</Button></div>
-        <div className="trust-row"><span><Icon name="check" /> Campus verified</span><span><Icon name="check" /> No hidden fees</span><span><Icon name="check" /> Contact stays private</span></div>
+        <div className="trust-row"><span><Icon name="check" /> CINEC students only</span><span><Icon name="check" /> No hidden fees</span><span><Icon name="check" /> Contact stays private</span></div>
       </div>
       <div className="hero-collage reveal delay">
         <div className="collage-float collage-main-wrap">
@@ -332,7 +464,11 @@ function Home({ navigate, openBrowse, openItem }: { navigate: (p: Page, state?: 
 
     <section className="section">
       <div className="section-heading"><div><span className="eyebrow">Fresh on campus</span><h2>Worth a closer look</h2></div><Button variant="ghost" onClick={() => openBrowse()}>See all listings <Icon name="arrow" /></Button></div>
-      <div className="listing-grid">{listings.slice(0, 4).map((item) => <ListingCard item={item} key={item.id} onOpen={openItem} />)}</div>
+      {!services ? <NotConfigured /> : freshLoading ? <LoadingBlock label="Loading the latest listings…" /> : freshError ? <ErrorBlock message={freshError} onRetry={reload} /> : fresh.length === 0 ? <EmptyBlock title="No approved listings yet" message="Items appear here once an admin has approved them." action={{ label: "Browse the marketplace", onClick: () => openBrowse() }} /> :
+        <>
+          {freshPhotoError && <PhotoLoadNotice message={`${freshPhotoError} Listings are shown without their photos.`} onRetry={reload} />}
+          <div className="listing-grid">{fresh.slice(0, 4).map((item) => <ListingCard item={item} key={item.id} onOpen={openItem} />)}</div>
+        </>}
     </section>
 
     <section className="trust-band">
@@ -341,8 +477,11 @@ function Home({ navigate, openBrowse, openItem }: { navigate: (p: Page, state?: 
           <Badge tone="light">Your safety matters</Badge>
           <h2>Share items.<br />Keep your details private.</h2>
           <p>
-            Students can browse freely. Only verified accounts can send
-            requests. Your phone number is shared after you accept a request.
+            Anyone can browse. Only accounts with a confirmed
+            student.cinec.edu email and a saved registration number can post
+            listings or send requests. The other person’s name and account
+            email are shared with you once a request is sent, and stop being
+            shared when it is cancelled.
           </p>
           <Button
             variant="secondary"
@@ -359,7 +498,7 @@ function Home({ navigate, openBrowse, openItem }: { navigate: (p: Page, state?: 
             [
               "shield",
               "Student-only requests",
-              "A verified student account is required to contact an owner.",
+              "A confirmed student.cinec.edu account is required to contact an owner.",
             ],
             [
               "check",
@@ -368,13 +507,13 @@ function Home({ navigate, openBrowse, openItem }: { navigate: (p: Page, state?: 
             ],
             [
               "star",
-              "Reviews after exchange",
-              "Feedback comes after a completed transaction.",
+              "Ratings after a completed exchange",
+              "Both participants can rate each other once the exchange is completed.",
             ],
             [
               "user",
               "Contact stays private",
-              "Phone numbers stay hidden until a request is accepted.",
+              "Names, emails and phone numbers are never shown publicly; they are shared only with the two participants of a request.",
             ],
           ].map(([icon, title, copy]) => (
             <div className="trust-point" key={title}>
@@ -390,95 +529,244 @@ function Home({ navigate, openBrowse, openItem }: { navigate: (p: Page, state?: 
     </section>
 
     <section className="section how-section" id="how"><div className="section-heading"><div><span className="eyebrow">Simple from start to finish</span><h2>How Vikka works</h2></div></div>
-      <div className="steps">{["Find or post an item", "Send or review a request", "Connect after acceptance", "Complete and leave a rating"].map((s, i) => <div key={s}><span>{i + 1}</span><strong>{s}</strong><p>{["Browse approved listings or create one of your own.", "Choose dates, guarantees, or send a short message.", "Contact details stay hidden until both sides agree.", "Confirm the handover and help the community build trust."][i]}</p></div>)}</div>
+      <div className="steps">{["Find or post an item", "Send or review a request", "Connect over the request", "Confirm the handover"].map((s, i) => <div key={s}><span>{i + 1}</span><strong>{s}</strong><p>{["Browse approved listings or create one of your own.", "Choose dates, guarantees, or send a short message.", "Contact details are shared when the request is sent.", "Both sides confirm the handover; for a rental the customer reports the return and the owner confirms receipt."][i]}</p></div>)}</div>
     </section>
   </main>;
 }
 
-function Browse({ openItem, state, setState }: { openItem: (i: typeof listings[number]) => void; state: BrowseState; setState: (state: BrowseState) => void }) {
-  const { tab, query, empty, category } = state;
+const PRICE_PATTERN = /^\d+(\.\d{1,2})?$/;
+
+function Browse({ openItem, state, setState, categories }: { openItem: (item: ListingSummary) => void; state: BrowseState; setState: (state: BrowseState) => void; categories: CategoryRecord[] }) {
+  const services = useServices();
+  const { tab, query, categoryId, minPrice, maxPrice, conditions, sort, page } = state;
   const [filtersOpen, setFiltersOpen] = useState(false);
-  const update = (next: Partial<BrowseState>) => setState({ ...state, ...next });
-  const shown = listings.filter((l) => (tab === "All" || l.type === tab || (tab === "Buy" && l.type === "Sell")) && (category === "All categories" || l.category === category) && l.title.toLowerCase().includes(query.toLowerCase()));
+  const [items, setItems] = useState<ListingSummary[]>([]);
+  const [total, setTotal] = useState(0);
+  const [pageSize, setPageSize] = useState(BROWSE_PAGE_SIZE);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [photoError, setPhotoError] = useState("");
+  const [reloadKey, reload] = useReload();
+
+  /** Changing a filter starts again on the first page. */
+  const update = (next: Partial<BrowseState>) => setState({ ...state, ...next, page: 1 });
+
+  const typeFilter = tab === "Rent" ? "rent" : tab === "Buy" ? "sell" : tab === "Exchange" ? "exchange" : tab === "Donate" ? "donate" : "all";
+  const activeCategory = categories.find((category) => category.id === categoryId);
+  const priceInvalid = (minPrice !== "" && !PRICE_PATTERN.test(minPrice)) || (maxPrice !== "" && !PRICE_PATTERN.test(maxPrice));
+  const min = minPrice === "" ? null : Number(minPrice);
+  const max = maxPrice === "" ? null : Number(maxPrice);
+  const priceReversed = min !== null && max !== null && max < min;
+  const pageCount = Math.max(1, Math.ceil(total / pageSize));
+
+  useEffect(() => {
+    if (!services) return;
+    let active = true;
+    setLoading(true);
+    setError("");
+
+    if (priceInvalid || priceReversed) {
+      setError(priceInvalid ? "Enter price amounts with up to two decimals." : "The maximum price cannot be below the minimum price.");
+      setItems([]);
+      setTotal(0);
+      setPhotoError("");
+      setLoading(false);
+      return;
+    }
+
+    const timer = window.setTimeout(() => {
+      void services.marketplace.fetchApprovedListings({
+        type: typeFilter,
+        categoryId,
+        search: query,
+        minPrice: min,
+        maxPrice: max,
+        conditions,
+        sort,
+        page,
+      }).then((result) => {
+        if (!active) return;
+        if (result.error) {
+          setError(result.error.message);
+          setItems([]);
+          setTotal(0);
+          setPhotoError("");
+        } else {
+          setItems(result.data.listings);
+          setTotal(result.data.total);
+          setPageSize(result.data.pageSize);
+          setPhotoError(result.data.photoError?.message ?? "");
+        }
+        setLoading(false);
+      });
+    }, 200);
+
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [services, typeFilter, categoryId, query, minPrice, maxPrice, conditions, sort, page, reloadKey, priceInvalid, priceReversed]);
+
+  const clearAll = () => setState(defaultBrowse);
+
+  const toggleCondition = (value: string) =>
+    update({ conditions: conditions.includes(value) ? conditions.filter((item) => item !== value) : [...conditions, value] });
+
   return <main className="browse-page">
     <div className="browse-head section">
-      <Badge tone="neutral">CINEC marketplace</Badge><h1>Find something useful</h1><p>Browse verified listings from students around campus.</p>
-      <div className="wide-search"><Icon name="search" /><input value={query} onChange={(e) => update({ query: e.target.value })} placeholder="Search by item, category or keyword" /><Button onClick={() => update({ empty: query.toLowerCase() === "drone" })}>Search</Button></div>
-      <div className="tabs" role="tablist">{["All", "Rent", "Buy", "Exchange", "Donate"].map((t) => <button role="tab" aria-selected={tab === t} className={tab === t ? "active" : ""} onClick={() => update({ tab: t, empty: false })} key={t}>{t}</button>)}</div>
-      {category !== "All categories" && <div className="active-category" role="status"><span>Category</span><strong>{category}</strong><button onClick={() => update({ category: "All categories" })} aria-label={`Clear ${category} category filter`}><Icon name="close" size={15} /></button></div>}
+      <Badge tone="neutral">CINEC marketplace</Badge><h1>Find something useful</h1><p>Browse approved listings from students around campus.</p>
+      <form className="wide-search" onSubmit={(event) => { event.preventDefault(); reload(); }}><Icon name="search" /><input value={query} onChange={(e) => update({ query: e.target.value })} placeholder="Search by item, category or keyword" aria-label="Search listings" /><Button type="submit">Search</Button></form>
+      <div className="tabs" role="tablist">{BROWSE_TABS.map((t) => <button role="tab" aria-selected={tab === t} className={tab === t ? "active" : ""} onClick={() => update({ tab: t })} key={t}>{t}</button>)}</div>
+      {activeCategory && <div className="active-category" role="status"><span>Category</span><strong>{activeCategory.name}</strong><button onClick={() => update({ categoryId: null })} aria-label={`Clear ${activeCategory.name} category filter`}><Icon name="close" size={15} /></button></div>}
     </div>
     <div className="browse-layout section">
-      <aside className={`filters ${filtersOpen ? "open" : ""}`}><div className="filter-title"><strong>Filters</strong><button onClick={() => setFiltersOpen(false)}><Icon name="close" /></button></div>
-        <label>Category<select value={category} onChange={(e) => update({ category: e.target.value })}><option>All categories</option><option>Electronics</option><option>Books & Notes</option><option>Cameras</option><option>Sports Equipment</option><option>Art & Design</option><option>Furniture</option><option>Other</option></select></label>
-        <fieldset><legend>Price range</legend><div className="price-fields"><input placeholder="Min" aria-label="Minimum price" /><span>—</span><input placeholder="Max" aria-label="Maximum price" /></div></fieldset>
-        <fieldset><legend>Condition</legend>{["New", "Like new", "Good", "Fair"].map((x) => <label className="check-row" key={x}><input type="checkbox" />{x}</label>)}</fieldset>
-        <fieldset><legend>Rental availability</legend><label>From<input type="date" /></label><label>Until<input type="date" /></label></fieldset>
-        <Button className="full" onClick={() => setFiltersOpen(false)}>Apply filters</Button><Button variant="ghost" className="full" onClick={() => setState(defaultBrowse)}>Clear all</Button>
+      <aside className={`filters ${filtersOpen ? "open" : ""}`}><div className="filter-title"><strong>Filters</strong><button onClick={() => setFiltersOpen(false)} aria-label="Close filters"><Icon name="close" /></button></div>
+        <label>Category<select value={categoryId ?? ""} onChange={(e) => update({ categoryId: e.target.value ? Number(e.target.value) : null })}><option value="">All categories</option>{categories.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}</select></label>
+        <fieldset><legend>Price range</legend><div className="price-fields"><input placeholder="Min" aria-label="Minimum price" inputMode="decimal" value={minPrice} onChange={(e) => update({ minPrice: e.target.value.replace(/[^0-9.]/g, "") })} /><span>—</span><input placeholder="Max" aria-label="Maximum price" inputMode="decimal" value={maxPrice} onChange={(e) => update({ maxPrice: e.target.value.replace(/[^0-9.]/g, "") })} /></div>{priceInvalid && <small className="error-text" role="alert">Enter amounts with up to two decimals.</small>}{priceReversed && <small className="error-text" role="alert">The maximum cannot be below the minimum.</small>}<small className="helper">An exchange without a cash amount has no price and is left out when a price is set.</small></fieldset>
+        <fieldset><legend>Condition</legend>{LISTING_CONDITIONS.map((x) => <label className="check-row" key={x}><input type="checkbox" checked={conditions.includes(x)} onChange={() => toggleCondition(x)} />{x}</label>)}</fieldset>
+        <Button className="full" onClick={() => setFiltersOpen(false)}>Apply filters</Button><Button variant="ghost" className="full" onClick={clearAll}>Clear all</Button>
       </aside>
-      <section className="results"><div className="results-bar"><div><strong>{empty ? 0 : shown.length} listings</strong><span> near CINEC Campus</span></div><div><Button variant="secondary" className="mobile-filter" onClick={() => setFiltersOpen(true)}>Filters</Button><select aria-label="Sort listings"><option>Newest first</option><option>Price: low to high</option><option>Price: high to low</option></select><button className="view-btn" onClick={() => demoFeedback("Grid view is active.")}><Icon name="grid" /><span className="sr-only">Grid view</span></button></div></div>
-        {empty || shown.length === 0 ? <div className="empty-state"><span><Icon name="search" size={30} /></span><h2>No listings found</h2><p>Try a broader search or clear a few filters. New items are added every day.</p><Button onClick={() => update({ empty: false, query: "" })}>Clear search</Button></div> :
-          <><div className="listing-grid three">{shown.map((item) => <ListingCard item={item} key={item.id} onOpen={openItem} />)}</div><Button variant="secondary" className="load-more" onClick={() => demoFeedback("All available prototype listings are already shown.")}>Load more listings</Button></>}
+      <section className="results"><div className="results-bar"><div><strong>{loading ? "…" : `${total} ${total === 1 ? "listing" : "listings"}`}</strong><span> matching your filters</span></div><div><Button variant="secondary" className="mobile-filter" onClick={() => setFiltersOpen(true)}>Filters</Button><select aria-label="Sort listings" value={sort} onChange={(e) => update({ sort: e.target.value as BrowseSort })}><option value="newest">Newest first</option><option value="oldest">Oldest first</option><option value="price_asc">Price: low to high</option><option value="price_desc">Price: high to low</option><option value="title">Title: A to Z</option></select></div></div>
+        {!services ? <NotConfigured /> : loading ? <LoadingBlock label="Loading listings…" /> : error ? <ErrorBlock message={error} onRetry={priceInvalid || priceReversed ? undefined : reload} /> : items.length === 0 ? <EmptyBlock title="No listings found" message="Try a broader search or clear a few filters." action={{ label: "Clear all filters", onClick: clearAll }} /> :
+          <>
+            {photoError && <PhotoLoadNotice message={`${photoError} Listings are shown without their photos.`} onRetry={reload} />}
+            <div className="listing-grid three">{items.map((item) => <ListingCard item={item} key={item.id} onOpen={openItem} />)}</div>
+            {total > pageSize && <nav className="pagination" aria-label="Listing pages"><button type="button" className="btn btn-secondary" disabled={page <= 1} onClick={() => setState({ ...state, page: page - 1 })}>Previous</button><span>Page {page} of {pageCount}</span><button type="button" className="btn btn-secondary" disabled={page >= pageCount} onClick={() => setState({ ...state, page: page + 1 })}>Next</button></nav>}
+          </>}
       </section>
     </div>
   </main>;
 }
 
-function Detail({ item, onRequest, guestAction, goBack, navigate }: { item: typeof listings[number]; onRequest: () => void; guestAction: () => void; goBack: () => void; navigate: (p: Page, state?: Partial<RouteState>) => void }) {
+const shortDate = (value: string): string =>
+  new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric" }).format(
+    new Date(`${value}T00:00:00`),
+  );
+
+function Detail({ listingId, onRequest, goBack, navigate, loggedIn }: { listingId: string | undefined; onRequest: (listing: ListingSummary) => void; goBack: () => void; navigate: (p: Page, state?: Partial<RouteState>) => void; loggedIn: boolean }) {
+  const services = useServices();
+  const [item, setItem] = useState<ListingSummary | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [photoError, setPhotoError] = useState("");
+  const [sellerConfirmed, setSellerConfirmed] = useState<boolean | null>(null);
+  const [booked, setBooked] = useState<BookedRange[] | null>(null);
   const [photo, setPhoto] = useState(0);
-  const gallery = [item.image, item.type === "Rent" ? photos.lens : photos.desk, photos.tech];
+  const [reportOpen, setReportOpen] = useState(false);
+  const [sellerRating, setSellerRating] = useState<{ averageScore: number; ratingCount: number } | null>(null);
+  const [saved, setSaved] = useState<boolean | null>(null);
+  const [saveBusy, setSaveBusy] = useState(false);
+  const [saveError, setSaveError] = useState("");
+  const [reloadKey, reload] = useReload();
+
+  useEffect(() => {
+    if (!services) return;
+    if (!listingId) {
+      setLoading(false);
+      setError("This listing is not available.");
+      return;
+    }
+    let active = true;
+    setLoading(true);
+    setError("");
+    void services.marketplace.fetchListingById(listingId).then((result) => {
+      if (!active) return;
+      if (result.error) {
+        setError(result.error.message);
+        setItem(null);
+        setPhotoError("");
+        setSellerConfirmed(null);
+      } else {
+        const listing = result.data.listing;
+        setItem(listing);
+        setPhotoError(result.data.photoError?.message ?? "");
+        setSellerConfirmed(result.data.sellerConfirmedStudent);
+        setPhoto(0);
+        setBooked(null);
+        setSellerRating(null);
+        setSaved(null);
+        setSaveError("");
+        if (loggedIn) {
+          void services.wishlist.fetchWishlist().then((wishlist) => {
+            if (active && !wishlist.error) {
+              setSaved(wishlist.data.some((entry) => entry.listingId === listing.id));
+            }
+          });
+        }
+        // Only the average and the count are public, never who rated.
+        void services.ratings.fetchListingRating(listing.id).then((rating) => {
+          if (active && !rating.error) setSellerRating(rating.data);
+        });
+        // Booked dates are public (dates only) and matter only for rentals.
+        if (listing.type === "rent") {
+          void services.requests.fetchBookedRanges(listing.id).then((ranges) => {
+            if (active && !ranges.error) setBooked(ranges.data);
+          });
+        }
+      }
+      setLoading(false);
+    });
+    return () => {
+      active = false;
+    };
+  }, [services, listingId, reloadKey, loggedIn]);
+
+  const toggleSaved = async () => {
+    if (!services || !item || saveBusy) return;
+    if (!loggedIn) {
+      navigate("auth", { authMode: "login" });
+      return;
+    }
+    setSaveBusy(true);
+    setSaveError("");
+    const result = saved ? await services.wishlist.remove(item.id) : await services.wishlist.save(item.id);
+    setSaveBusy(false);
+    if (result.error) {
+      setSaveError(result.error.message);
+      return;
+    }
+    setSaved(result.data.saved);
+  };
+
+  if (!services) return <main className="detail-page section"><NotConfigured /></main>;
+  if (loading) return <main className="detail-page section"><LoadingBlock label="Loading this listing…" /></main>;
+  if (!item) return <main className="detail-page section"><button className="back-link" onClick={goBack}><span>←</span> Back</button><ErrorBlock message={error || "This listing is not available."} onRetry={listingId ? reload : undefined} /></main>;
+
+  const gallery = item.photos;
+  const current = gallery[Math.min(photo, Math.max(0, gallery.length - 1))];
+  const requestLabel = item.type === "rent" ? "Request to rent" : item.type === "sell" ? "Request to buy" : item.type === "exchange" ? "Make exchange offer" : "Request donation";
+
   return <main className="detail-page section">
     <button className="back-link" onClick={goBack}><span>←</span> Back</button>
     <div className="detail-layout">
-      <section className="gallery"><div className="main-photo"><img src={gallery[photo]} alt={`${item.title}, view ${photo + 1}`} /><button className="expand-btn" onClick={() => window.open(gallery[photo], "_blank")}>View full size</button></div><div className="thumbs">{gallery.map((p, i) => <button className={photo === i ? "active" : ""} onClick={() => setPhoto(i)} key={p}><img src={p} alt={`Select view ${i + 1}`} /></button>)}</div></section>
+      <section className="gallery">
+        {current ? <>
+          <div className="main-photo"><img src={current.url} alt={`${item.title}, view ${photo + 1}`} /><button className="expand-btn" onClick={() => window.open(current.url, "_blank")}>View full size</button></div>
+          {gallery.length > 1 && <div className="thumbs">{gallery.map((p, i) => <button className={photo === i ? "active" : ""} onClick={() => setPhoto(i)} key={p.id} aria-label={`Select view ${i + 1}`}><img src={p.url} alt="" /></button>)}</div>}
+        </> : item.photosFailed
+          ? <div className="main-photo"><ErrorBlock message={`${photoError || "The photos could not be loaded."} This listing is not shown as having no photos.`} onRetry={reload} /></div>
+          : <div className="main-photo"><span className="card-image-empty">No photos were added to this listing.</span></div>}
+      </section>
       <section className="detail-copy">
-        <div className="detail-badges"><Badge tone={item.type.toLowerCase()}>{item.type}</Badge><Badge tone="verified"><Icon name="check" size={12} /> Admin approved</Badge></div>
-        <h1>{item.title}</h1><p className="detail-price">{item.price}</p>
-        <div className="detail-meta"><span><small>Condition</small><strong>{item.condition}</strong></span><span><small>Category</small><strong>{item.type === "Rent" ? "Cameras" : "Electronics"}</strong></span><span><small>Location</small><strong>{item.location}</strong></span></div>
-        <div className="description"><h2>About this item</h2><p>{item.type === "Rent" ? "Reliable camera kit in excellent condition, ideal for student projects and campus events. Includes an 18–135mm lens, battery, charger and padded carry bag." : "Carefully used and fully working. Available for collection near campus. You are welcome to inspect it before confirming the exchange."}</p></div>
-        {item.type === "Rent" && <div className="availability"><Icon name="calendar" /><div><strong>Available this week</strong><p>Minimum 1 day · Maximum 14 days</p></div></div>}
-        <div className="owner-card"><span className="avatar avatar-lg">KD</span><div><strong>Kasun Dissanayake</strong><span><Badge tone="verified"><Icon name="check" size={12} /> Verified CINEC student</Badge></span><p>★ 4.9 · 12 reviews · 8 completed exchanges</p></div><Button variant="ghost" onClick={() => navigate("info", { infoTitle: "Kasun’s student profile" })}>View profile</Button></div>
-        <div className="privacy-note"><Icon name="shield" /><p><strong>Contact details stay private.</strong> Phone numbers are shown to both people only after the owner accepts a request.</p></div>
-        <div className="detail-actions"><Button onClick={onRequest}>{item.type === "Rent" ? "Request to rent" : item.type === "Sell" ? "Request to buy" : item.type === "Exchange" ? "Make exchange offer" : "Request donation"} <Icon name="arrow" /></Button><Button variant="secondary" onClick={guestAction}><Icon name="heart" /> Save</Button></div>
-        <button className="report-link" onClick={() => navigate("info", { infoTitle: "Report this listing" })}>Report this listing</button>
+        <div className="detail-badges"><Badge tone={item.type}>{item.typeLabel}</Badge><Badge tone="verified"><Icon name="check" size={12} /> Admin approved</Badge></div>
+        <h1>{item.title}</h1><p className="detail-price">{formatPrice(item)}</p>
+        <div className="detail-meta"><span><small>Condition</small><strong>{item.condition || "Not stated"}</strong></span><span><small>Category</small><strong>{item.categoryName}</strong></span><span><small>Location</small><strong>{item.location}</strong></span></div>
+        <div className="description"><h2>About this item</h2><p>{item.description || "The seller did not add a description."}</p></div>
+        {item.type === "rent" && <div className="availability"><Icon name="calendar" /><div><strong>Rental terms</strong><p>1 to 14 days. Dates are reserved once the owner accepts.</p>{booked && (booked.length > 0 ? <p>Already booked: {booked.map((range) => `${shortDate(range.startDate)} – ${shortDate(range.endDate)}`).join(", ")}</p> : <p>No dates are booked at the moment.</p>)}</div></div>}
+        {item.guaranteeOptions.length > 0 && <div className="description"><h2>Guarantee options</h2>{item.guaranteeOptions.map((option) => <div className="safe-option" key={option}><Icon name="check" /><span>{option}</span></div>)}</div>}
+        <div className="owner-card"><span className="avatar avatar-lg"><Icon name="user" /></span><div><strong>{sellerConfirmed ? "Confirmed CINEC student" : "Campus member"}</strong>{sellerRating && sellerRating.ratingCount > 0 && <span className="request-detail">Rated {sellerRating.averageScore.toFixed(1)} / 5 from {sellerRating.ratingCount} {sellerRating.ratingCount === 1 ? "rating" : "ratings"}</span>}<span><Badge tone="verified"><Icon name="check" size={12} /> Approved listing</Badge></span><p>The seller’s contact details are shared once you send a request.</p></div></div>
+        <div className="privacy-note"><Icon name="shield" /><p><strong>Contact details stay private.</strong> The other person’s name, account email and saved phone number are shared only with the two participants of a request.</p></div>
+        <div className="detail-actions"><Button onClick={() => onRequest(item)}>{requestLabel} <Icon name="arrow" /></Button><Button variant="secondary" onClick={() => void toggleSaved()} disabled={saveBusy}>{saveBusy ? "Saving…" : saved ? "Saved in wishlist" : "Save to wishlist"}</Button></div>
+        {saveError && <p className="error-text" role="alert">{saveError}</p>}
+        <button className="report-link" onClick={() => setReportOpen(true)}>Report this listing</button>
       </section>
     </div>
+    {reportOpen && <Modal onClose={() => setReportOpen(false)}><ReportDialog listingId={item.id} listingTitle={item.title} service={services.reports} loggedIn={loggedIn} onLogin={() => navigate("auth", { authMode: "login" })} onClose={() => setReportOpen(false)} /></Modal>}
   </main>;
 }
 
 function Modal({ children, onClose, wide = false }: { children: ReactNode; onClose: () => void; wide?: boolean }) {
   return <div className="modal-backdrop" role="presentation" onMouseDown={onClose}><div className={`modal ${wide ? "modal-wide" : ""}`} role="dialog" aria-modal="true" onMouseDown={(e) => e.stopPropagation()}><button className="modal-close" onClick={onClose} aria-label="Close"><Icon name="close" /></button>{children}</div></div>;
-}
-
-function RentalFlow({ item, close }: { item: typeof listings[number]; close: () => void }) {
-  const [step, setStep] = useState(1);
-  const guarantees = ["Show CINEC Student ID at handover", "Verified CINEC student guarantor", "Sign a physical handover acknowledgement"];
-  const [guarantee, setGuarantee] = useState("");
-  const titles = ["Choose rental dates", "Select a guarantee", "Review your request", "Request sent", "Owner response", "Complete rental", "Rate your experience"];
-  return <Modal onClose={close} wide>
-    <div className="flow-head"><Badge tone="rent">Rental demo flow</Badge><span>Step {Math.min(step, 7)} of 7</span><h2>{titles[step - 1]}</h2><div className="progress"><span style={{ width: `${step / 7 * 100}%` }} /></div></div>
-    {step === 1 && <div className="calendar-layout">
-      <div><div className="item-mini"><img src={item.image} alt="" /><div><strong>{item.title}</strong><span>Rs. 750 per day</span></div></div><div className="fake-calendar"><div className="cal-head"><button onClick={() => demoFeedback("Previous month loaded.")}>←</button><strong>October 2026</strong><button onClick={() => demoFeedback("Next month loaded.")}>→</button></div><div className="week">{["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"].map(d => <b key={d}>{d}</b>)}</div><div className="days">{Array.from({ length: 35 }, (_, i) => <button key={i} onClick={() => demoFeedback("Rental dates updated.")} disabled={i < 3 || (i > 17 && i < 21)} className={i === 12 || i === 14 ? "selected" : i === 13 ? "between" : ""}>{i < 3 ? "" : i - 2}</button>)}</div><div className="cal-legend"><span><i /> Selected dates</span><span><i className="blocked" /> Unavailable</span></div></div></div>
-      <div className="booking-summary"><label>Pickup date<input type="text" value="10 Oct 2026" readOnly /></label><label>Return date<input type="text" value="12 Oct 2026" readOnly /></label><div className="cost-row"><span>Rs. 750 × 2 rental days</span><strong>Rs. 1,500</strong></div><div className="cost-row total"><span>Estimated total</span><strong>Rs. 1,500</strong></div><p className="helper">Same-day rentals have a minimum one-day charge. Confirmed bookings block dates; pending requests do not.</p><Button className="full" onClick={() => setStep(2)}>Continue to guarantee <Icon name="arrow" /></Button></div>
-    </div>}
-    {step === 2 && <div className="flow-body"><p className="lead">Select at least one option you’re willing to provide at handover.</p><div className="choice-list">{guarantees.map((g) => <label className={guarantee === g ? "choice active" : "choice"} key={g}><input type="radio" name="guarantee" checked={guarantee === g} onChange={() => setGuarantee(g)} /><span><strong>{g}</strong><small>Visual confirmation at handover only</small></span></label>)}</div><div className="safety-alert"><Icon name="shield" /><p><strong>Protect your identity documents</strong> Original government identity documents must not be retained, copied, photographed, or uploaded through Vikka.lk.</p></div><Button className="full" disabled={!guarantee} onClick={() => setStep(3)}>Review request</Button></div>}
-    {step === 3 && <div className="flow-body"><SummaryRows rows={[["Item", item.title], ["Dates", "10–12 October 2026"], ["Rental period", "2 days"], ["Guarantee", guarantee], ["Estimated total", "Rs. 1,500"]]} /><div className="no-payment"><strong>No payment is collected here.</strong><p>Vikka.lk does not process payments. Payment arrangements are made directly between users.</p></div><Button className="full" onClick={() => setStep(4)}>Submit rental request</Button></div>}
-    {step === 4 && <Success icon="check" title="Request sent to Kasun" copy="We’ll notify you when the owner responds. This request does not block the selected dates yet."><p className="deadline">Cancellation available until 14 October, 3:42 PM</p><Button onClick={() => setStep(5)}>Demo owner acceptance</Button></Success>}
-    {step === 5 && <Success icon="shield" title="Kasun accepted your request" copy="The confirmed booking now blocks these dates. Contact details are visible to both of you."><div className="contact-card"><span><small>Owner contact</small><strong>077 ••• ••42</strong></span><span><small>Your contact shared</small><strong>071 ••• ••18</strong></span></div><Button onClick={() => setStep(6)}>Continue to return day</Button></Success>}
-    {step === 6 && <div className="flow-body"><Badge tone="warning">Return due today</Badge><h3>Ready to return the camera?</h3><p className="lead">Both people must confirm before the transaction is completed. If there’s no response within 48 hours, it is flagged for admin review.</p><SummaryRows rows={[["Return", "Today before 6:00 PM"], ["Handover", "CINEC Campus main entrance"], ["Status", "Owner confirmation pending"]]} /><Button className="full" onClick={() => setStep(7)}>Mark as returned</Button><Button variant="ghost" className="full">Report a problem</Button></div>}
-    {step === 7 && <Rating onDone={close} title="How was renting from Kasun?" />}
-  </Modal>;
-}
-
-function SaleFlow({ item, close }: { item: typeof listings[number]; close: () => void }) {
-  const [step, setStep] = useState(1);
-  return <Modal onClose={close}>
-    <div className="flow-head"><Badge tone="sell">Purchase demo flow</Badge><span>Step {step} of 5</span><h2>{["Request to buy", "Seller response", "Arrange collection", "Confirm purchase", "Rate the seller"][step - 1]}</h2><div className="progress"><span style={{ width: `${step / 5 * 100}%` }} /></div></div>
-    {step === 1 && <div className="flow-body"><div className="item-mini"><img src={item.image} alt="" /><div><strong>{item.title}</strong><span>{item.price}</span></div></div><label>Message to seller<textarea defaultValue="Hi, is this still available? I can collect from campus after lectures on Thursday." /></label><div className="no-payment"><strong>Pay directly to the seller</strong><p>Vikka.lk does not process payments or provide delivery.</p></div><Button className="full" onClick={() => setStep(2)}>Send purchase request</Button></div>}
-    {step === 2 && <Success icon="check" title="Seller accepted your request" copy="Contact details are now visible to both of you."><div className="contact-card"><span><small>Seller</small><strong>077 ••• ••42</strong></span><span><small>Status</small><strong>Reserved for you</strong></span></div><Button onClick={() => setStep(3)}>Arrange collection</Button></Success>}
-    {step === 3 && <div className="flow-body"><Badge tone="warning">Reserved</Badge><h3>Meet safely on campus</h3><p className="lead">Inspect the item before making payment directly to the seller.</p><SummaryRows rows={[["Collection", "CINEC Campus library entrance"], ["Seller", "Kasun Dissanayake"], ["Price", "Rs. 4,500"], ["Payment", "Arrange directly"]]} /><Button className="full" onClick={() => setStep(4)}>Seller marks item sold</Button></div>}
-    {step === 4 && <Success icon="check" title="Item marked as sold" copy="Confirm only after you’ve received and inspected the item."><Button onClick={() => setStep(5)}>I received the item</Button></Success>}
-    {step === 5 && <Rating onDone={close} title="How was buying from Kasun?" />}
-  </Modal>;
 }
 
 function SummaryRows({ rows }: { rows: string[][] }) {
@@ -487,12 +775,6 @@ function SummaryRows({ rows }: { rows: string[][] }) {
 
 function Success({ icon, title, copy, children }: { icon: string; title: string; copy: string; children?: ReactNode }) {
   return <div className="success-state"><span className="success-icon"><Icon name={icon} size={30} /></span><h3>{title}</h3><p>{copy}</p>{children}</div>;
-}
-
-function Rating({ title, onDone }: { title: string; onDone: () => void }) {
-  const [rating, setRating] = useState(0); const [done, setDone] = useState(false);
-  if (done) return <Success icon="check" title="Review submitted" copy="Thanks for helping students trade with confidence."><Button onClick={onDone}>Done</Button></Success>;
-  return <div className="flow-body rating-form"><h3>{title}</h3><p>Your review will be linked to this completed transaction.</p><div className="stars" aria-label="Rating">{[1, 2, 3, 4, 5].map(n => <button className={rating >= n ? "active" : ""} key={n} onClick={() => setRating(n)} aria-label={`${n} stars`}>★</button>)}</div><label>Short review (optional)<textarea placeholder="What went well?" /></label><Button className="full" disabled={!rating} onClick={() => setDone(true)}>Submit review</Button></div>;
 }
 
 function PasswordInput({
@@ -599,6 +881,8 @@ function AuthFlow({
   const [confirmNewPassword, setConfirmNewPassword] = useState("");
   const [resetBusy, setResetBusy] = useState(false);
 
+  if (!supabase) return <NotConfigured />;
+
   const handleLogin = async () => {
     if (loginBusy) return;
 
@@ -641,11 +925,16 @@ function AuthFlow({
       return;
     }
 
+    if (!STUDENT_EMAIL_PATTERN.test(email)) {
+      setError("Use your CINEC student email address (name@student.cinec.edu). Other addresses cannot join the marketplace.");
+      return;
+    }
+
     setError("");
     setSignupBusy(true);
 
     try {
-      const { error: signupError } = await supabase.auth.signUp({
+      const { data: signupData, error: signupError } = await supabase.auth.signUp({
         email,
         password,
         options: {
@@ -656,6 +945,13 @@ function AuthFlow({
 
       if (signupError) {
         setError(signupError.message);
+        return;
+      }
+
+      // When the project does not require email confirmation the account is
+      // already signed in; there is no email to wait for.
+      if (signupData.session) {
+        done();
         return;
       }
 
@@ -909,7 +1205,7 @@ function AuthFlow({
       <div className="auth-art">
         <Brand onClick={onHome} />
         <div>
-          <Badge tone="light">Verified campus community</Badge>
+          <Badge tone="light">CINEC student community</Badge>
           <h1>Start your next campus exchange.</h1>
           <p>Useful things, trusted people, and a little less waste.</p>
         </div>
@@ -957,14 +1253,15 @@ function AuthFlow({
                   </label>
 
                   <label>
-                    Email address
+                    Student email
                     <input
                       name="email"
                       type="email"
                       required
-                      placeholder="Your email address"
+                      placeholder="name@student.cinec.edu"
                       aria-invalid={!!error}
                     />
+                    <small>Only student.cinec.edu addresses can create an account.</small>
                     {error && (
                       <small className="error-text">{error}</small>
                     )}
@@ -1003,8 +1300,8 @@ function AuthFlow({
                     I agree to the Terms and Privacy Policy.
                   </label>
 
-                  <Button type="submit" className="full">
-                    Create account <Icon name="arrow" />
+                  <Button type="submit" className="full" disabled={signupBusy}>
+                    {signupBusy ? "Creating account..." : "Create account"} <Icon name="arrow" />
                   </Button>
                 </form>
               </>
@@ -1072,20 +1369,40 @@ function Dashboard({
   navigate,
   onSection,
   onPost,
+  onEditListing,
   accountEmail,
   accountName,
+  currentUserId,
   onLogout,
+  onNameSaved,
+  eligibility,
+  onEligibilityChanged,
 }: {
   section: string;
   navigate: (p: Page, state?: Partial<RouteState>) => void;
   onSection: (section: string) => void;
   onPost: () => void;
+  onEditListing: (listingId: string) => void;
   accountEmail: string;
   accountName: string;
+  currentUserId: string | null;
   onLogout: () => void;
+  onNameSaved: (name: string) => void;
+  eligibility: MarketplaceEligibility | null;
+  onEligibilityChanged: () => void;
 }) {
-  const [notice, setNotice] = useState("");
+  const services = useServices();
   const [menuOpen, setMenuOpen] = useState(false);
+  const [unread, setUnread] = useState(0);
+  const refreshUnread = useCallback(() => {
+    if (!services) return;
+    void services.notifications.fetchUnreadCount().then((result) => {
+      if (!result.error) setUnread(result.data);
+    });
+  }, [services]);
+  useEffect(() => {
+    refreshUnread();
+  }, [refreshUnread, section]);
   const initials =
     accountName.trim().split(/\s+/).filter(Boolean).slice(0, 2)
       .map((part) => part[0].toUpperCase()).join("") ||
@@ -1125,7 +1442,7 @@ function Dashboard({
             <span className="avatar">{initials}</span>
             <div>
               <strong>{accountName || "Your account"}</strong>
-              <small>Account</small>
+              <small>{eligibilityLabel(eligibility)}</small>
             </div>
           </div>
 
@@ -1149,9 +1466,8 @@ function Dashboard({
                       <Icon name={item.icon} size={18} />
                     </span>
                     <span>{item.label}</span>
-
-                    {item.label === "Notifications" && (
-                      <b className="portal-nav-count">3</b>
+                    {item.label === "Notifications" && unread > 0 && (
+                      <span className="nav-count" aria-label={`${unread} unread`}>{unread}</span>
                     )}
                   </button>
                 ))}
@@ -1181,61 +1497,115 @@ function Dashboard({
           </Button>
         </div>
 
-        {notice && (
-          <div className="toast-inline">
-            <Icon name="check" />
-            {notice}
-          </div>
-        )}
-
         {section === "Overview" ? (
-          <Overview setSection={onSection} />
-        ) : section === "Notifications" ? (
-          <Notifications />
+          <Overview setSection={onSection} eligibility={eligibility} onPost={onPost} onBrowse={() => navigate("browse")} />
         ) : section === "My Listings" ? (
-          <MyListings />
+          <MyListings onEdit={onEditListing} />
         ) : section === "Account Settings" ? (
-          <AccountSettings accountName={accountName} accountEmail={accountEmail} />
+          <AccountSettings accountName={accountName} accountEmail={accountEmail} onNameSaved={onNameSaved} eligibility={eligibility} onEligibilityChanged={onEligibilityChanged} />
+        ) : section === "Requests Sent" || section === "Requests Received" ? (
+          services ? <RequestsPanel key={section} direction={section === "Requests Sent" ? "sent" : "received"} service={services.requests} ratings={services.ratings} /> : <NotConfigured />
+        ) : section === "Reviews" ? (
+          services ? <ReviewsPanel service={services.ratings} /> : <NotConfigured />
+        ) : section === "Wishlist" ? (
+          services ? <WishlistPanel service={services.wishlist} onOpen={(listingId) => navigate("detail", { listingId })} /> : <NotConfigured />
+        ) : section === "Notifications" ? (
+          services ? <NotificationsPanel service={services.notifications} onChanged={refreshUnread} onOpenRequests={() => onSection("Requests Received")} /> : <NotConfigured />
+        ) : activitySections[section] ? (
+          services ? <RequestsPanel key={section} direction={activitySections[section].direction} onlyType={activitySections[section].type} title={activitySections[section].title} emptyText={activitySections[section].empty} currentUserId={currentUserId} service={services.requests} ratings={services.ratings} /> : <NotConfigured />
         ) : (
-          <RequestSection
-            key={section}
-            name={section}
-            onAction={(message) => setNotice(message)}
-          />
+          <LaterRelease section={section} />
         )}
       </section>
     </main>
   );
 }
 
-function Overview({ setSection }: { setSection: (v: string) => void }) {
-  const stats = [
-    ["Active listings", "3", "+1 this month"],
-    ["Pending requests", "2", "Needs attention"],
-    ["Upcoming returns", "1", "Due on Friday"],
-    ["Unread notifications", "3", "View updates"],
-  ];
+function LaterRelease({ section }: { section: string }) {
+  return (
+    <section className="panel">
+      <h2>{section}</h2>
+      <p className="helper">This section is part of a later release.</p>
+    </section>
+  );
+}
 
-  const activity = [
-    ["New rental request", "Canon EOS camera · 10–12 Oct", "12 min ago"],
-    ["Listing approved", "Aluminium laptop stand", "Yesterday"],
-    ["Return reminder", "Tripod is due this Friday", "2 days ago"],
+/**
+ * The activity sections are views of the same requests, filtered by listing
+ * type. No payment, shipment or delivery is implied by any of them.
+ */
+const activitySections: Record<
+  string,
+  { type: DbListingType; direction: "sent" | "all"; title: string; empty: string }
+> = {
+  "Rental Bookings": { type: "rent", direction: "all", title: "Rental bookings", empty: "You have no rental booking yet." },
+  "Purchases": { type: "sell", direction: "sent", title: "Purchases", empty: "You have not asked to buy anything yet." },
+  "Exchange Offers": { type: "exchange", direction: "all", title: "Exchange offers", empty: "You have no exchange offer yet." },
+  "Donation Requests": { type: "donate", direction: "all", title: "Donation requests", empty: "You have no donation request yet." },
+};
+
+function Overview({ setSection, eligibility, onPost, onBrowse }: { setSection: (v: string) => void; eligibility: MarketplaceEligibility | null; onPost: () => void; onBrowse: () => void }) {
+  const services = useServices();
+  const [data, setData] = useState<{ listings: ListingRecord[]; sent: RequestRecord[]; received: RequestRecord[] } | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [reloadKey, reload] = useReload();
+
+  useEffect(() => {
+    if (!services) return;
+    let active = true;
+    setLoading(true);
+    setError("");
+    void Promise.all([
+      services.listings.fetchOwnListings(),
+      services.requests.fetchSentRequests(),
+      services.requests.fetchReceivedRequests(),
+    ]).then(([own, sent, received]) => {
+      if (!active) return;
+      const firstError = own.error ?? sent.error ?? received.error;
+      if (firstError) {
+        setError(firstError.message);
+      } else if (own.data && sent.data && received.data) {
+        setData({ listings: own.data.listings, sent: sent.data, received: received.data });
+      }
+      setLoading(false);
+    });
+    return () => {
+      active = false;
+    };
+  }, [services, reloadKey]);
+
+  if (!services) return <NotConfigured />;
+  if (loading) return <LoadingBlock label="Loading your workspace…" />;
+  if (!data) return <ErrorBlock message={error || "Your workspace could not be loaded."} onRetry={reload} />;
+
+  const published = data.listings.filter((listing) => listing.status === "approved").length;
+  const waiting = data.listings.filter((listing) => listing.status === "pending").length;
+  const toAnswer = data.received.filter((request) => request.status === "pending");
+
+  const stats: Array<[string, string, string, string]> = [
+    ["Published listings", String(published), "Visible to everyone", "My Listings"],
+    ["Awaiting approval", String(waiting), "With the admin team", "My Listings"],
+    ["Requests to answer", String(toAnswer.length), "From other students", "Requests Received"],
+    ["Requests you sent", String(data.sent.length), "Waiting or decided", "Requests Sent"],
   ];
 
   return (
     <>
+      {eligibility && (
+        <OnboardingChecklist
+          eligibility={eligibility}
+          hasListings={data.listings.length > 0}
+          hasRequests={data.sent.length + data.received.length > 0}
+          onOpenSettings={() => setSection("Account Settings")}
+          onPost={onPost}
+          onBrowse={onBrowse}
+        />
+      )}
+
       <div className="stat-grid">
-        {stats.map(([title, value, note]) => (
-          <button
-            type="button"
-            key={title}
-            onClick={() => {
-              if (title === "Active listings") setSection("My Listings");
-              else if (title === "Pending requests") setSection("Requests Received");
-              else if (title === "Upcoming returns") setSection("Rental Bookings");
-              else if (title === "Unread notifications") setSection("Notifications");
-            }}
-          >
+        {stats.map(([title, value, note, target]) => (
+          <button type="button" key={title} onClick={() => setSection(target)}>
             <span>{title}</span>
             <strong>{value}</strong>
             <small>{note}</small>
@@ -1246,121 +1616,224 @@ function Overview({ setSection }: { setSection: (v: string) => void }) {
       <div className="dashboard-columns">
         <section className="panel">
           <div className="panel-title">
-            <h2>Recent activity</h2>
-            <button
-              type="button"
-              onClick={() => setSection("Notifications")}
-            >
-              View all
-            </button>
+            <h2>Your latest listings</h2>
+            <button type="button" onClick={() => setSection("My Listings")}>View all</button>
           </div>
 
-          {activity.map(([title, description, time]) => (
-            <div className="activity" key={title}>
-              <span><Icon name="bell" /></span>
-              <div>
-                <strong>{title}</strong>
-                <p>{description}</p>
+          {data.listings.length === 0 ? (
+            <p className="request-filter-empty">You have not posted a listing yet.</p>
+          ) : (
+            data.listings.slice(0, 5).map((listing) => (
+              <div className="activity" key={listing.id}>
+                <span><Icon name="listings" /></span>
+                <div>
+                  <strong>{listing.title}</strong>
+                  <p>{LISTING_STATUS_LABELS[listing.status]}</p>
+                </div>
+                <small>{listing.location}</small>
               </div>
-              <small>{time}</small>
-            </div>
-          ))}
+            ))
+          )}
         </section>
 
         <section className="panel">
           <div className="panel-title">
-            <h2>Upcoming</h2>
+            <h2>Requests to answer</h2>
           </div>
-          <div className="upcoming">
-            <Badge tone="warning">Return due</Badge>
-            <span>Friday, 16 October</span>
-            <h3>Manfrotto travel tripod</h3>
-            <p>Return to Amaya near CINEC Campus</p>
-            <Button
-              variant="secondary"
-              onClick={() => setSection("Rental Bookings")}
-            >
-              View booking
-            </Button>
-          </div>
+          {toAnswer.length === 0 ? (
+            <p className="request-filter-empty">No request is waiting for your answer.</p>
+          ) : (
+            toAnswer.slice(0, 3).map((request) => (
+              <div className="activity" key={request.id}>
+                <span><Icon name="received" /></span>
+                <div>
+                  <strong>{request.listingTitle}</strong>
+                  <p>{request.message || "No message"}</p>
+                </div>
+              </div>
+            ))
+          )}
+          <Button variant="secondary" onClick={() => setSection("Requests Received")}>Open requests</Button>
         </section>
       </div>
     </>
   );
 }
 
-function Notifications() {
-  return <section className="panel notification-list"><div className="panel-title"><h2>Recent updates</h2><button onClick={() => demoFeedback("All notifications marked as read.")}>Mark all as read</button></div>{[
-    ["Listing approved", "Your laptop stand is now visible in the marketplace.", "2 min ago", "success"],
-    ["Rental request accepted", "Kasun accepted your camera request. Contact details are now available.", "1 hour ago", "info"],
-    ["Return due tomorrow", "Remember to return the travel tripod by 6:00 PM.", "Yesterday", "warning"],
-    ["Report update", "Admin reviewed your report and marked it resolved.", "3 days ago", "neutral"],
-  ].map(([a, b, c, t]) => <div className="notification" key={a}><span className={`notice-dot ${t}`} /><div><strong>{a}</strong><p>{b}</p><small>{c} · Email notification also sent</small></div></div>)}</section>;
-}
-
-function MyListings() {
+function MyListings({ onEdit }: { onEdit: (listingId: string) => void }) {
+  const services = useServices();
+  const [rows, setRows] = useState<ListingRecord[]>([]);
+  const [photos, setPhotos] = useState<Record<string, ListingPhoto[]>>({});
+  const [photosFailed, setPhotosFailed] = useState<string[]>([]);
+  const [photoError, setPhotoError] = useState("");
   const [filter, setFilter] = useState("All");
-  const rows = listings.slice(0, 3).map((listing, index) => ({ listing, status: index === 0 ? "Pending" : index === 1 ? "Published" : "Draft" })).filter(row => filter === "All" || row.status === filter);
-  return <section className="panel"><div className="panel-title"><h2>Your listings</h2><div className="tabs compact">{["All", "Published", "Pending"].map(item => <button className={filter === item ? "active" : ""} onClick={() => setFilter(item)} key={item}>{item}</button>)}</div></div>{rows.map(({ listing: l, status }, i) => <div className="manage-row" key={l.id}><img src={l.image} alt="" /><div><strong>{l.title}</strong><span>{l.price} · {l.location}</span></div><Badge tone={status === "Pending" ? "warning" : status === "Published" ? "success" : "neutral"}>{status === "Pending" ? "Changes pending review" : status}</Badge><Button variant="ghost" onClick={() => demoFeedback(`${l.title} opened for editing.`)}>Manage</Button></div>)}</section>;
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [actionError, setActionError] = useState("");
+  const [actionNote, setActionNote] = useState("");
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [confirm, setConfirm] = useState<{ id: string; action: "delete" | "deactivate" } | null>(null);
+  const [reloadKey, reload] = useReload();
+
+  useEffect(() => {
+    if (!services) return;
+    let active = true;
+    setLoading(true);
+    setError("");
+    void services.listings.fetchOwnListings().then(async (result) => {
+      if (!active) return;
+      if (result.error) {
+        setError(result.error.message);
+        setLoading(false);
+        return;
+      }
+      setRows(result.data.listings);
+      const signed = await services.listings.fetchOwnListingPhotos(result.data.listings.map((listing) => listing.id));
+      if (!active) return;
+      setPhotos(signed.data.photos);
+      setPhotosFailed(signed.data.failedListingIds);
+      setPhotoError(signed.error?.message ?? "");
+      setLoading(false);
+    });
+    return () => {
+      active = false;
+    };
+  }, [services, reloadKey]);
+
+  /** Every action here is a database write; nothing is reported as done unless it was. */
+  const run = async (listing: ListingRecord, action: "submit" | "deactivate" | "reactivate" | "delete") => {
+    if (!services || busyId) return;
+    setBusyId(listing.id);
+    setActionError("");
+    setActionNote("");
+    setConfirm(null);
+
+    const result = action === "delete"
+      ? await services.listings.deleteListing(listing.id)
+      : await services.listings.setListingStatus(listing.id, action === "deactivate" ? "deactivated" : "pending");
+
+    setBusyId(null);
+
+    if (result.error) {
+      setActionError(result.error.message);
+      return;
+    }
+
+    if (action === "delete") {
+      setRows((current) => current.filter((row) => row.id !== listing.id));
+      setActionNote(`“${listing.title}” was deleted.`);
+      return;
+    }
+
+    const updated = result.data as ListingRecord;
+    setRows((current) => current.map((row) => (row.id === listing.id ? updated : row)));
+    setActionNote(
+      action === "deactivate"
+        ? `“${listing.title}” is deactivated. It is no longer visible in the marketplace; its requests keep their history.`
+        : `“${listing.title}” was sent for admin review. It is not public until an admin approves it.`,
+    );
+  };
+
+  if (!services) return <NotConfigured />;
+  if (loading) return <LoadingBlock label="Loading your listings…" />;
+  if (error) return <ErrorBlock message={error} onRetry={reload} />;
+
+  const filters = ["All", "Published", "Pending", "Draft", "Changes requested", "Deactivated", "Transferred"];
+  const statusFor = (status: ListingRecord["status"]) => status === "approved" ? "Published" : status === "pending" ? "Pending" : status === "draft" ? "Draft" : status === "deactivated" ? "Deactivated" : status === "transferred" ? "Transferred" : "Changes requested";
+  const visible = rows.filter((row) => filter === "All" || statusFor(row.status) === filter);
+  const toneFor = (status: ListingRecord["status"]) => status === "approved" ? "success" : status === "pending" ? "warning" : status === "rejected" ? "danger" : "neutral";
+
+  return <section className="panel"><div className="panel-title"><h2>Your listings</h2><div className="tabs compact">{filters.map(item => <button className={filter === item ? "active" : ""} onClick={() => setFilter(item)} key={item}>{item}</button>)}</div></div>
+    {photoError && <PhotoLoadNotice message={`${photoError} Listings whose photos are missing are marked “Photo unavailable”.`} onRetry={reload} />}
+    {actionError && <p className="error-text" role="alert">{actionError}</p>}
+    {actionNote && <p role="status">{actionNote}</p>}
+    {visible.length === 0 ? <p className="request-filter-empty">{rows.length === 0 ? "You have not posted a listing yet." : `No listing with the status “${filter}”.`}</p> : visible.map((listing) => {
+      const photo = photos[listing.id]?.[0]?.url;
+      const busy = busyId === listing.id;
+      const askingDelete = confirm?.id === listing.id && confirm.action === "delete";
+      const askingDeactivate = confirm?.id === listing.id && confirm.action === "deactivate";
+      return <div className="manage-row" key={listing.id}>
+        {photo ? <img src={photo} alt="" /> : <span className="manage-thumb-empty" aria-hidden="true">{photosFailed.includes(listing.id) ? "Photo unavailable" : "No photo"}</span>}
+        <div>
+          <strong>{listing.title}</strong>
+          <span>{formatPrice({ type: listing.listing_type, price: Number(listing.price ?? 0), pricePeriod: listing.price_period })} · {listing.location}</span>
+          {listing.status === "rejected" && listing.rejection_reason && <span className="error-text">Reason: {listing.rejection_reason}</span>}
+          {listing.status === "transferred" && <span className="helper">Completed through the marketplace. The item can no longer be offered, edited or deleted.</span>}
+        </div>
+        <Badge tone={toneFor(listing.status)}>{statusFor(listing.status)}</Badge>
+        <div className="manage-actions">
+          {listing.status !== "transferred" && <button type="button" className="btn btn-secondary" onClick={() => onEdit(listing.id)} disabled={busy}>Edit</button>}
+          {(listing.status === "draft" || listing.status === "rejected") && <button type="button" className="btn btn-primary" onClick={() => void run(listing, "submit")} disabled={busy}>Submit for review</button>}
+          {listing.status === "approved" && (askingDeactivate
+            ? <><button type="button" className="btn btn-danger" onClick={() => void run(listing, "deactivate")} disabled={busy}>Confirm deactivate</button><button type="button" className="btn btn-ghost" onClick={() => setConfirm(null)} disabled={busy}>Keep published</button></>
+            : <button type="button" className="btn btn-ghost" onClick={() => setConfirm({ id: listing.id, action: "deactivate" })} disabled={busy}>Deactivate</button>)}
+          {listing.status === "deactivated" && <button type="button" className="btn btn-primary" onClick={() => void run(listing, "reactivate")} disabled={busy}>Reactivate</button>}
+          {listing.status !== "approved" && listing.status !== "transferred" && (askingDelete
+            ? <><button type="button" className="btn btn-danger" onClick={() => void run(listing, "delete")} disabled={busy}>Confirm delete</button><button type="button" className="btn btn-ghost" onClick={() => setConfirm(null)} disabled={busy}>Keep listing</button></>
+            : <button type="button" className="btn btn-ghost" onClick={() => setConfirm({ id: listing.id, action: "delete" })} disabled={busy}>Delete</button>)}
+        </div>
+      </div>;
+    })}
+    <p className="helper">Editing a published listing sends it back for admin review. Deactivating hides a listing from the marketplace without removing its requests. An item completed through a sale, exchange or donation is marked Transferred and can no longer be changed; a returned rental stays published. A listing that has requests or moderation history cannot be deleted.</p>
+  </section>;
 }
 
-function AccountSettings({
-  accountName,
-  accountEmail,
-}: {
-  accountName: string;
-  accountEmail: string;
-}) {
+function AccountSettings({ accountName, accountEmail, onNameSaved, eligibility, onEligibilityChanged }: { accountName: string; accountEmail: string; onNameSaved: (name: string) => void; eligibility: MarketplaceEligibility | null; onEligibilityChanged: () => void }) {
+  const services = useServices();
   const [name, setName] = useState(accountName);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
+  const [registrationNo, setRegistrationNo] = useState<string | null>(null);
+  const [contactPhone, setContactPhone] = useState<string | null>(null);
+  const [profileLoaded, setProfileLoaded] = useState(false);
 
   useEffect(() => {
     setName(accountName);
   }, [accountName]);
 
+  useEffect(() => {
+    if (!services) return;
+    let active = true;
+    void services.profile.fetchMyProfile().then((result) => {
+      if (!active) return;
+      if (!result.error) {
+        setRegistrationNo(result.data.registrationNo);
+        setContactPhone(result.data.contactPhone);
+        if (result.data.fullName) setName(result.data.fullName);
+      }
+      setProfileLoaded(true);
+    });
+    return () => {
+      active = false;
+    };
+  }, [services]);
+
   const saveName = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    const nextName = name.trim();
-    if (!nextName || saving) return;
+    if (!services || !supabase || saving) return;
 
     setSaving(true);
     setMessage("");
+    setError("");
 
-    try {
-      const { data: { user }, error: userError } = await supabase.auth.getUser();
-      if (userError || !user) {
-        setMessage("Please log in again.");
-        return;
-      }
-
-      const { error: profileError } = await supabase
-        .from("profiles")
-        .update({ full_name: nextName })
-        .eq("id", user.id)
-        .select("id")
-        .single();
-
-      if (profileError) {
-        setMessage(profileError.message);
-        return;
-      }
-
-      const { error: authError } = await supabase.auth.updateUser({
-        data: { full_name: nextName },
-      });
-
-      if (authError) {
-        setMessage(`Profile saved, but display name could not update: ${authError.message}`);
-        return;
-      }
-
-      setMessage("Name saved.");
-    } catch {
-      setMessage("Could not save your name. Please try again.");
-    } finally {
+    const result = await services.profile.updateFullName(name);
+    if (result.error) {
+      setError(result.error.message);
       setSaving(false);
+      return;
     }
+
+    const { error: authError } = await supabase.auth.updateUser({ data: { full_name: result.data } });
+    setSaving(false);
+
+    if (authError) {
+      setError(`Name saved, but the header could not update: ${authError.message}`);
+      return;
+    }
+
+    setMessage("Name saved.");
+    onNameSaved(result.data);
   };
 
   return (
@@ -1376,299 +1849,296 @@ function AccountSettings({
             maxLength={100}
           />
         </label>
-        <p><strong>Email:</strong> {accountEmail}</p>
-        <p>Registration number and account role are managed separately.</p>
+        <p><strong>Email:</strong> {accountEmail} {eligibility && <Badge tone={eligibility.eligible ? "verified" : "warning"}>{eligibilityLabel(eligibility)}</Badge>}</p>
         {message && <p role="status">{message}</p>}
+        {error && <p className="error-text" role="alert">{error}</p>}
         <Button type="submit" disabled={saving}>
           {saving ? "Saving..." : "Save name"}
         </Button>
       </form>
+
+      <section className="panel">
+        {!services ? <NotConfigured /> : !profileLoaded ? <LoadingBlock label="Loading your profile…" /> :
+          eligibility && !eligibility.studentEmail ? (
+            <div className="form-stack">
+              <h2>Registration number</h2>
+              <p className="error-text" role="alert">This account must use a student.cinec.edu email address before a registration number can be saved.</p>
+            </div>
+          ) : eligibility && !eligibility.emailConfirmed ? (
+            <div className="form-stack">
+              <h2>Registration number</h2>
+              <p className="error-text" role="alert">Confirm your student.cinec.edu email address before a registration number can be saved.</p>
+            </div>
+          ) : (
+            <RegistrationNumberForm service={services.profile} initialValue={registrationNo} onSaved={() => onEligibilityChanged()} />
+          )}
+      </section>
+
+      <section className="panel">
+        {!services ? <NotConfigured /> : !profileLoaded ? <LoadingBlock label="Loading your profile…" /> : (
+          <ContactPhoneForm service={services.profile} initialValue={contactPhone} />
+        )}
+      </section>
     </div>
   );
 }
 
-function RequestSection({
-  name,
-  onAction,
-}: {
-  name: string;
-  onAction: (message: string) => void;
-}) {
-  const [filter, setFilter] = useState("All statuses");
-  const [detailsOpen, setDetailsOpen] = useState(false);
+const WIZARD_TITLES = ["What would you like to do?", "Tell us about the item", "Add clear photos", "Set listing details", "Review your listing"];
+const WIZARD_STEPS = ["Type", "Details", "Photos", "Options", "Review"];
+const WIZARD_STEP_FIELDS: Record<number, ListingField[]> = {
+  2: ["title", "description", "categoryId", "location", "condition"],
+  4: ["price", "guaranteeOptions", "pickupLocation"],
+};
+const TYPE_CARDS: Array<{ type: DbListingType; icon: string; copy: string }> = [
+  { type: "rent", icon: "calendar", copy: "Earn by lending it for a set time" },
+  { type: "sell", icon: "grid", copy: "Pass it on for a fair price" },
+  { type: "exchange", icon: "arrow", copy: "Trade it for something useful" },
+  { type: "donate", icon: "heart", copy: "Give it to someone who needs it" },
+];
 
-  const emptySections: Record<
-    string,
-    { icon: string; title: string; message: string }
-  > = {
-    "Exchange Offers": {
-      icon: "grid",
-      title: "No exchange offers yet",
-      message: "Offers you make or receive for an item will appear here.",
-    },
-    "Donation Requests": {
-      icon: "heart",
-      title: "No donation requests yet",
-      message: "Requests for items you donate will appear here.",
-    },
-    Wishlist: {
-      icon: "heart",
-      title: "Your wishlist is empty",
-      message: "Save items you like to find them here later.",
-    },
-    Reviews: {
-      icon: "star",
-      title: "No reviews yet",
-      message: "Reviews will appear here after completed exchanges.",
-    },
-  };
-
-  const sections: Record<
-    string,
-    {
-      title: string;
-      image: string;
-      imageAlt: string;
-      status: string;
-      summary: string;
-      note: string;
-      details: string;
-    }
-  > = {
-    "Requests Sent": {
-      title: "Canon EOS 80D camera kit",
-      image: photos.camera,
-      imageAlt: "Canon camera",
-      status: "Pending",
-      summary: "Rental request · 10–12 October · Rs. 1,500",
-      note: "Waiting for the owner to respond",
-      details:
-        "Your request has been sent. Contact details stay hidden until the owner accepts it.",
-    },
-    "Requests Received": {
-      title: "Aluminium laptop stand",
-      image: photos.laptop,
-      imageAlt: "Laptop stand",
-      status: "Pending",
-      summary: "Purchase request · Kasun Perera · Rs. 3,200",
-      note: "A student is waiting for your response",
-      details:
-        "Review this student's request before accepting or declining it.",
-    },
-    "Rental Bookings": {
-      title: "50mm portrait lens",
-      image: photos.lens,
-      imageAlt: "Portrait lens",
-      status: "Active",
-      summary: "14–16 October · Return due 16 October · Rs. 1,500",
-      note: "Rental in progress",
-      details:
-        "Agree on the handover and return arrangements with the owner.",
-    },
-    Purchases: {
-      title: "Casio scientific calculator",
-      image: photos.calculator,
-      imageAlt: "Scientific calculator",
-      status: "Completed",
-      summary: "Purchased on 8 October · Rs. 4,500",
-      note: "Purchase complete",
-      details:
-        "The purchase is complete. You can review the seller after handover.",
-    },
-  };
-
-  const item = sections[name];
-  const [status, setStatus] = useState(item?.status ?? "");
-
-  if (emptySections[name]) {
-    const content = emptySections[name];
-
-    return (
-      <div className="empty-state panel">
-        <span>
-          <Icon name={content.icon} size={30} />
-        </span>
-        <h2>{content.title}</h2>
-        <p>{content.message}</p>
-      </div>
-    );
-  }
-
-  if (!item) return null;
-
-  const changeStatus = (newStatus: string) => {
-    setStatus(newStatus);
-    onAction(`Demo: ${name.toLowerCase()} marked ${newStatus.toLowerCase()}.`);
-  };
-
-  const visible = filter === "All statuses" || filter === status;
-  const badgeTone =
-    status === "Pending"
-      ? "warning"
-      : ["Active", "Accepted", "Completed"].includes(status)
-        ? "success"
-        : "neutral";
-
-  const steps = [
-    "Pending",
-    "Accepted",
-    "Active",
-    "Return Due",
-    "Completed",
-  ];
-
-  return (
-    <section className="panel">
-      <div className="panel-title">
-        <h2>{name}</h2>
-
-        <select
-          aria-label={`Filter ${name} by status`}
-          value={filter}
-          onChange={(event) => setFilter(event.target.value)}
-        >
-          {[
-            "All statuses",
-            "Pending",
-            "Accepted",
-            "Active",
-            "Completed",
-            "Cancelled",
-            "Declined",
-          ].map((option) => (
-            <option key={option}>{option}</option>
-          ))}
-        </select>
-      </div>
-
-      {visible ? (
-        <>
-          <div className="request-card">
-            <img src={item.image} alt={item.imageAlt} />
-
-            <div>
-              <Badge tone={badgeTone}>{status}</Badge>
-              <h3>{item.title}</h3>
-              <p>{item.summary}</p>
-              <small>{item.note}</small>
-            </div>
-
-            <div className="request-actions">
-              {name === "Requests Received" && status === "Pending" ? (
-                <>
-                  <Button onClick={() => changeStatus("Accepted")}>
-                    Accept
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    onClick={() => changeStatus("Declined")}
-                  >
-                    Decline
-                  </Button>
-                </>
-              ) : (
-                <Button
-                  variant="secondary"
-                  onClick={() => setDetailsOpen(!detailsOpen)}
-                >
-                  {detailsOpen
-                    ? "Hide details"
-                    : name === "Rental Bookings"
-                      ? "View booking"
-                      : name === "Purchases"
-                        ? "View purchase"
-                        : "View request"}
-                </Button>
-              )}
-
-              {name === "Requests Sent" && status === "Pending" && (
-                <Button
-                  variant="ghost"
-                  onClick={() => changeStatus("Cancelled")}
-                >
-                  Cancel request
-                </Button>
-              )}
-            </div>
-          </div>
-
-          {detailsOpen && (
-            <p className="request-extra">{item.details}</p>
-          )}
-
-          {(name === "Requests Sent" ||
-            name === "Rental Bookings") &&
-            status !== "Cancelled" && (
-              <div className="status-strip">
-                {steps.map((step, index) => (
-                  <span
-                    className={
-                      index <= steps.indexOf(status) ? "active" : ""
-                    }
-                    key={step}
-                  >
-                    <i>{index + 1}</i>
-                    {step}
-                  </span>
-                ))}
-              </div>
-            )}
-        </>
-      ) : (
-        <div className="request-filter-empty">
-          No {name.toLowerCase()} with the status “{filter}”.
-        </div>
-      )}
-    </section>
-  );
-}
-
-function ListingWizard({ close }: { close: () => void }) {
-  const [step, setStep] = useState(1); const [type, setType] = useState<ListingType>("Rent"); const [title, setTitle] = useState("");
+function ListingWizard({ listingId, close, eligibility, eligibilityLoading, onOpenSettings, onEligibilityChanged }: { listingId?: string; close: () => void; eligibility: MarketplaceEligibility | null; eligibilityLoading: boolean; onOpenSettings: () => void; onEligibilityChanged: () => void }) {
+  const services = useServices();
+  const [step, setStep] = useState(1);
+  const [type, setType] = useState<DbListingType>("rent");
+  const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
-  const [guarantees, setGuarantees] = useState(["Show CINEC Student ID at handover", "Sign a physical handover acknowledgement"]);
-  const [condition, setCondition] = useState(""); const [submitted, setSubmitted] = useState(false);
-  const [location, setLocation] = useState("");
-  const [price, setPrice] = useState("");
-  const [categories, setCategories] = useState<
-    { id: number; name: string }[]
-  >([]);
   const [categoryId, setCategoryId] = useState("");
+  const [condition, setCondition] = useState("");
+  const [location, setLocation] = useState("");
+  const [priceText, setPriceText] = useState("");
+  const [pickupLocation, setPickupLocation] = useState("");
+  const [guarantees, setGuarantees] = useState(["Show CINEC Student ID at handover", "Sign a physical handover acknowledgement"]);
+  const [photos, setPhotos] = useState<File[]>([]);
+  const [uploadedCount, setUploadedCount] = useState(0);
+  const [categories, setCategories] = useState<CategoryRecord[]>([]);
   const [categoryError, setCategoryError] = useState("");
+  const [errors, setErrors] = useState<ListingValidationErrors>({});
+  const [formError, setFormError] = useState("");
+  const [busy, setBusy] = useState<"draft" | "submit" | null>(null);
+  const [draftId, setDraftId] = useState<string | null>(null);
+  const [confirmed, setConfirmed] = useState(false);
+  const [submittedTitle, setSubmittedTitle] = useState<string | null>(null);
+  // Edit mode: the listing being corrected and the photos already saved on it.
+  const [editLoading, setEditLoading] = useState(Boolean(listingId));
+  const [editError, setEditError] = useState("");
+  const [listingStatus, setListingStatus] = useState<ListingRecord["status"] | null>(null);
+  const [rejectionReason, setRejectionReason] = useState<string | null>(null);
+  const [existingPhotos, setExistingPhotos] = useState<Array<{ id: string; storagePath: string; url: string | null }>>([]);
+  const [photoBusy, setPhotoBusy] = useState<string | null>(null);
+  const [notice, setNotice] = useState("");
 
   useEffect(() => {
+    if (!services || !listingId) return;
     let active = true;
-
-    async function loadCategories() {
-      const { data, error } = await supabase
-        .from("categories")
-        .select("id, name")
-        .eq("is_active", true)
-        .order("name");
-
+    setEditLoading(true);
+    setEditError("");
+    void (async () => {
+      const loaded = await services.listings.fetchOwnListing(listingId);
       if (!active) return;
-
-      if (error) {
-        setCategoryError(error.message);
-      } else {
-        setCategories(data ?? []);
+      if (loaded.error) {
+        setEditError(loaded.error.message);
+        setEditLoading(false);
+        return;
       }
-    }
 
-    void loadCategories();
+      const listing = loaded.data.listing;
+      setDraftId(listing.id);
+      setType(listing.listing_type);
+      setTitle(listing.title);
+      setDescription(listing.description ?? "");
+      setCategoryId(listing.category_id ? String(listing.category_id) : "");
+      setCondition(listing.condition ?? "");
+      setLocation(listing.location);
+      setPriceText(listing.price === null || listing.listing_type === "donate" ? "" : String(listing.price));
+      setPickupLocation(listing.pickup_location ?? "");
+      setGuarantees(listing.guarantee_options ?? []);
+      setListingStatus(listing.status);
+      setRejectionReason(listing.rejection_reason);
 
+      const signed = await services.listings.fetchOwnListingPhotos([listing.id]);
+      if (!active) return;
+      const urls = signed.data.photos[listing.id] ?? [];
+      setExistingPhotos(
+        loaded.data.images.map((image) => ({
+          id: image.id,
+          storagePath: image.storage_path,
+          url: urls.find((photo) => photo.id === image.id)?.url ?? null,
+        })),
+      );
+      setUploadedCount(loaded.data.images.length);
+      if (signed.error) {
+        setFormError(`${signed.error.message} The saved photos are listed without a preview.`);
+      }
+      setEditLoading(false);
+    })();
     return () => {
       active = false;
     };
-  }, []);
-    if (submitted) {
+  }, [services, listingId]);
+
+  /** Removes one saved photo. The database returns a published listing to review. */
+  const removeExistingPhoto = async (photo: { id: string; storagePath: string }) => {
+    if (!services || !draftId || photoBusy) return;
+    setPhotoBusy(photo.id);
+    setFormError("");
+    setNotice("");
+
+    const result = await services.listings.removeListingPhoto(draftId, photo.id, photo.storagePath);
+    setPhotoBusy(null);
+
+    if (result.error) {
+      setFormError(result.error.message);
+      return;
+    }
+
+    setExistingPhotos((current) => current.filter((item) => item.id !== photo.id));
+    setUploadedCount((current) => Math.max(0, current - 1));
+    if (listingStatus === "approved") {
+      setListingStatus("pending");
+      setNotice("The photo was removed. Because this listing was published, it is back in admin review.");
+    }
+    if (!result.data.storageRemoved) {
+      setFormError("The photo was removed from the listing, but the stored file could not be deleted. It is not shown to anyone.");
+    }
+  };
+
+  useEffect(() => {
+    if (!services) return;
+    let active = true;
+    void services.marketplace.fetchCategories().then((result) => {
+      if (!active) return;
+      if (result.error) setCategoryError(result.error.message);
+      else setCategories(result.data);
+    });
+    return () => {
+      active = false;
+    };
+  }, [services]);
+
+  const parsedPrice = parsePrice(type, priceText);
+  const input: ListingDraftInput = {
+    listingType: type,
+    title,
+    description,
+    categoryId: categoryId ? Number(categoryId) : null,
+    location,
+    condition,
+    price: parsedPrice.price,
+    guaranteeOptions: guarantees,
+    pickupLocation,
+  };
+
+  const allErrors = (): ListingValidationErrors => {
+    const found = validateListingDraft(input);
+    if (parsedPrice.error) found.price = parsedPrice.error;
+    return found;
+  };
+
+  const goNext = () => {
+    if (step === 3 && photos.length + uploadedCount === 0) {
+      setFormError("Add at least one photo of the item.");
+      return;
+    }
+
+    const found = allErrors();
+    const stepErrors: ListingValidationErrors = {};
+    for (const field of WIZARD_STEP_FIELDS[step] ?? []) {
+      if (found[field]) stepErrors[field] = found[field];
+    }
+
+    if (hasValidationErrors(stepErrors)) {
+      setErrors(stepErrors);
+      setFormError("Please fix the highlighted fields before continuing.");
+      return;
+    }
+
+    setErrors({});
+    setFormError("");
+    setStep(step + 1);
+  };
+
+  /** Saves the listing (and its photos) in the database. Nothing is reported as saved unless it was. */
+  const persist = async (mode: "draft" | "submit") => {
+    if (!services || busy) return;
+
+    // The database enforces the same rule; this stops the write before it starts.
+    if (eligibility && !eligibility.eligible) {
+      setFormError("Your account cannot post listings yet. Finish your student verification in Account Settings.");
+      return;
+    }
+
+    // A transferred item is terminal; the database refuses every change to
+    // its listing, so the wizard never starts the write.
+    if (listingStatus === "transferred") {
+      setFormError("This item was completed through the marketplace and can no longer be edited.");
+      return;
+    }
+
+    const found = allErrors();
+    if (hasValidationErrors(found)) {
+      setErrors(found);
+      setFormError("The listing cannot be saved yet. Please fix the highlighted fields.");
+      return;
+    }
+
+    setErrors({});
+    setFormError("");
+    setBusy(mode);
+
+    const saved = draftId
+      ? await services.listings.updateOwnListing(draftId, input)
+      : await services.listings.createDraftListing(input);
+
+    if (saved.error) {
+      setBusy(null);
+      setFormError(saved.error.message);
+      if (saved.error.fields) setErrors(saved.error.fields as ListingValidationErrors);
+      if (saved.error.code === "student_eligibility") onEligibilityChanged();
+      return;
+    }
+
+    setDraftId(saved.data.id);
+    if (listingStatus === "approved" && saved.data.status === "pending") {
+      setNotice("Saved. Because this listing was published, the change is back in admin review before it is public again.");
+    }
+    setListingStatus(saved.data.status);
+
+    if (photos.length > 0) {
+      const uploaded = await services.listings.uploadListingPhotos(saved.data.id, photos);
+      if (uploaded.error) {
+        setBusy(null);
+        setFormError(`${uploaded.error.message} The listing itself is saved as a draft; fix the photos and try again.`);
+        return;
+      }
+      setUploadedCount((current) => current + uploaded.data.length);
+      setPhotos([]);
+    }
+
+    if (mode === "draft") {
+      setBusy(null);
+      close();
+      return;
+    }
+
+    const sent = await services.listings.submitListingForReview(saved.data.id);
+    setBusy(null);
+
+    if (sent.error) {
+      setFormError(`${sent.error.message} The listing is saved as a draft.`);
+      return;
+    }
+
+    setSubmittedTitle(saved.data.title);
+  };
+
+  if (submittedTitle) {
     return (
       <main className="wizard-page">
         <div className="wizard-shell">
           <Success
             icon="check"
             title="Your listing is awaiting admin approval"
-            copy="We’ll send an in-app and email notification after an admin reviews it. It is not public yet."
+            copy={`“${submittedTitle}” was saved and sent to the admin team. It is not public until an admin approves it.`}
           >
             <Badge tone="warning">Pending approval</Badge>
             <Button onClick={close}>Return to dashboard</Button>
@@ -1677,22 +2147,55 @@ function ListingWizard({ close }: { close: () => void }) {
       </main>
     );
   }
-  return <main className="wizard-page"><div className="wizard-top"><Brand onClick={close} /><button className="back-link" onClick={close}>← Back to dashboard</button><button onClick={close}>Save draft & exit</button></div><div className="wizard-shell"><div className="wizard-head"><span className="step-label">New listing · Step {step} of 5</span><h1>{["What would you like to do?", "Tell us about the item", "Add clear photos", "Set listing details", "Review your listing"][step - 1]}</h1><div className="wizard-progress">{[1, 2, 3, 4, 5].map(n => <span className={step >= n ? "active" : ""} key={n}><i>{step > n ? <Icon name="check" size={14} /> : n}</i><b>{["Type", "Details", "Photos", "Options", "Review"][n - 1]}</b></span>)}</div></div>
-    {step === 1 && <div className="type-grid">{(["Rent", "Sell", "Exchange", "Donate"] as ListingType[]).map((t, i) => <button className={type === t ? "active" : ""} onClick={() => setType(t)} key={t}><span><Icon name={["calendar", "grid", "arrow", "heart"][i]} /></span><strong>{t}</strong><small>{["Earn by lending it for a set time", "Pass it on for a fair price", "Trade it for something useful", "Give it to someone who needs it"][i]}</small></button>)}</div>}
+
+  if (!services) return <main className="wizard-page"><div className="wizard-shell"><NotConfigured /></div></main>;
+
+  if (editLoading) return <main className="wizard-page"><div className="wizard-shell"><LoadingBlock label="Loading this listing…" /></div></main>;
+
+  if (editError) return <main className="wizard-page"><div className="wizard-shell"><ErrorBlock message={editError} /><div className="wizard-actions"><Button variant="secondary" onClick={close}>Back to dashboard</Button></div></div></main>;
+
+  if (eligibilityLoading) return <main className="wizard-page"><div className="wizard-shell"><LoadingBlock label="Checking your student verification…" /></div></main>;
+
+  if (eligibility && !eligibility.eligible) {
+    return (
+      <main className="wizard-page">
+        <div className="wizard-shell">
+          <EligibilityNotice eligibility={eligibility} title="You cannot post a listing yet" onAction={onOpenSettings} />
+          <div className="wizard-actions"><Button variant="secondary" onClick={close}>Back to dashboard</Button></div>
+        </div>
+      </main>
+    );
+  }
+
+  const categoryName = categories.find((category) => String(category.id) === categoryId)?.name ?? "Not selected";
+  const priceLabel = type === "donate"
+    ? "Free"
+    : parsedPrice.price === null
+      ? (type === "exchange" ? "Open to offers" : "Not set")
+      : `Rs. ${parsedPrice.price.toLocaleString("en-LK", { maximumFractionDigits: 2 })}${type === "rent" ? " / day" : ""}`;
+
+  return <main className="wizard-page"><div className="wizard-top"><Brand onClick={close} /><button className="back-link" onClick={close}>← Back to dashboard</button><button onClick={() => void persist("draft")} disabled={busy !== null}>{busy === "draft" ? "Saving…" : listingId ? "Save changes & exit" : "Save draft & exit"}</button></div><div className="wizard-shell">
+    {listingStatus === "rejected" && rejectionReason && <p className="error-text" role="alert">The admin team asked for changes: {rejectionReason}</p>}
+    {listingStatus === "approved" && <p className="helper">This listing is published. Saving a change or changing a photo sends it back for admin review.</p>}
+    {listingStatus === "transferred" && <p className="error-text" role="alert">This item was transferred after a completed request. It is no longer offered and cannot be edited, resubmitted or deleted. Its requests and ratings keep their history.</p>}
+    {notice && <p role="status">{notice}</p>}
+    <div className="wizard-head"><span className="step-label">{listingId ? "Edit listing" : "New listing"} · Step {step} of 5</span><h1>{WIZARD_TITLES[step - 1]}</h1><div className="wizard-progress">{[1, 2, 3, 4, 5].map(n => <span className={step >= n ? "active" : ""} key={n}><i>{step > n ? <Icon name="check" size={14} /> : n}</i><b>{WIZARD_STEPS[n - 1]}</b></span>)}</div></div>
+    {step === 1 && <div className="type-grid">{TYPE_CARDS.map((card) => <button className={type === card.type ? "active" : ""} onClick={() => setType(card.type)} aria-pressed={type === card.type} key={card.type}><span><Icon name={card.icon} /></span><strong>{LISTING_TYPE_LABELS[card.type]}</strong><small>{card.copy}</small></button>)}</div>}
     {step === 2 && <div className="form-card form-stack"><label>
       Listing title
       <input
-        required
         value={title}
         onChange={(e) => setTitle(e.target.value)}
         placeholder="What are you listing?"
+        aria-invalid={Boolean(errors.title)}
       />
+      {errors.title && <small className="error-text" role="alert">{errors.title}</small>}
     </label><div className="split-fields"><label>
       Category
       <select
-        required
         value={categoryId}
         onChange={(e) => setCategoryId(e.target.value)}
+        aria-invalid={Boolean(errors.categoryId)}
       >
         <option value="">Select a category</option>
         {categories.map((category) => (
@@ -1704,30 +2207,30 @@ function ListingWizard({ close }: { close: () => void }) {
       {categoryError && (
         <small className="error-text" role="alert">{categoryError}</small>
       )}
+      {errors.categoryId && <small className="error-text" role="alert">{errors.categoryId}</small>}
     </label><label>
           Condition
           <select
-            required
             value={condition}
             onChange={(e) => setCondition(e.target.value)}
+            aria-invalid={Boolean(errors.condition)}
           >
             <option value="">Select condition</option>
-            <option value="Excellent">Excellent</option>
-            <option value="Good">Good</option>
-            <option value="Fair">Fair</option>
+            {LISTING_CONDITIONS.map((value) => <option key={value} value={value}>{value}</option>)}
           </select>
+          {errors.condition && <small className="error-text" role="alert">{errors.condition}</small>}
         </label></div><label>
         General location
         <select
-          required
           value={location}
           onChange={(e) => setLocation(e.target.value)}
+          aria-invalid={Boolean(errors.location)}
         >
           <option value="">Select a general area</option>
-          <option value="CINEC Campus">CINEC Campus</option>
-          <option value="Malabe">Malabe</option>
+          {LISTING_LOCATIONS.map((value) => <option key={value} value={value}>{value}</option>)}
         </select>
-                <small>Never enter a permanent address or live GPS location.</small>
+        <small>Never enter a permanent address or live GPS location.</small>
+        {errors.location && <small className="error-text" role="alert">{errors.location}</small>}
       </label>
       <label>
         Description
@@ -1735,85 +2238,98 @@ function ListingWizard({ close }: { close: () => void }) {
           value={description}
           onChange={(e) => setDescription(e.target.value)}
           placeholder="Describe the actual item and what is included"
+          aria-invalid={Boolean(errors.description)}
         />
+        {errors.description && <small className="error-text" role="alert">{errors.description}</small>}
       </label></div>}
-    {step === 3 && <div className="form-card"><div className="upload-zone large"><Icon name="upload" size={30} /><strong>Drag up to three images here</strong><span>JPG or PNG, up to 8 MB each</span><Button variant="secondary" onClick={() => demoFeedback("Image picker opened in the prototype.")}>Choose images</Button></div><div className="image-previews"><div className="cover"><img src={photos.camera} alt="Camera preview" /><Badge tone="verified">Cover</Badge><button onClick={() => demoFeedback("Choose a replacement image.")}>Replace</button></div><button className="placeholder" onClick={() => demoFeedback("Add a second image.")}>+ Add image</button><button className="placeholder" onClick={() => demoFeedback("Add a third image.")}>+ Add image</button></div><p className="helper">Tip: photograph the actual item in good light. Drag images to reorder.</p></div>}
+    {step === 3 && <div className="form-card">
+      {existingPhotos.length > 0 && <div className="image-previews">{existingPhotos.map((photo) => <div className="cover" key={photo.id}>{photo.url ? <img src={photo.url} alt="Saved photo of this listing" /> : <span className="card-image-empty">Preview unavailable</span>}<button type="button" onClick={() => void removeExistingPhoto(photo)} disabled={busy !== null || photoBusy !== null}>{photoBusy === photo.id ? "Removing…" : "Remove"}</button></div>)}</div>}
+      <PhotoPicker files={photos} onChange={setPhotos} disabled={busy !== null || photoBusy !== null} existingCount={existingPhotos.length} />
+      {uploadedCount > 0 && <p className="helper">{uploadedCount} photo{uploadedCount === 1 ? "" : "s"} already saved with this listing.</p>}
+      <p className="helper">Tip: photograph the actual item in good light. The first photo is the cover.</p>
+    </div>}
     {step === 4 && <div className="form-card form-stack"><div className="split-fields"><label>
-      {type === "Rent"
+      {type === "rent"
         ? "Daily price (Rs.)"
-        : type === "Sell"
+        : type === "sell"
           ? "Sale price (Rs.)"
-          : type === "Exchange"
+          : type === "exchange"
             ? "Optional cash amount (Rs.)"
             : "Price (Rs.)"}
       <input
-        type="number"
-        min={type === "Exchange" ? "0" : "0.01"}
-        step="0.01"
-        required={type === "Rent" || type === "Sell"}
-        disabled={type === "Donate"}
-        value={type === "Donate" ? "0" : price}
-        onChange={(e) => setPrice(e.target.value)}
-        placeholder="Enter amount"
+        type="text"
+        inputMode="decimal"
+        value={type === "donate" ? "0" : priceText}
+        disabled={type === "donate"}
+        onChange={(e) => setPriceText(e.target.value)}
+        placeholder={type === "exchange" ? "Leave empty if none" : "Enter amount"}
+        aria-invalid={Boolean(errors.price)}
       />
-    </label>{type === "Rent" && (
-      <p className="helper">Rental price is per day.</p>
-    )}</div><fieldset><legend>Guarantee options</legend><p className="helper">Renters must agree to at least one option.</p>{guarantees.map((g, i) => <div className="guarantee-row" key={i}><input value={g} onChange={(e) => setGuarantees(guarantees.map((x, j) => j === i ? e.target.value : x))} /><button onClick={() => setGuarantees(guarantees.filter((_, j) => j !== i))}>Remove</button></div>)}<Button variant="secondary" onClick={() => setGuarantees([...guarantees, ""])}><Icon name="plus" /> Add guarantee option</Button></fieldset><div className="safety-alert"><Icon name="shield" /><p>Options requiring identity uploads, copies, photos, or retention of original documents will be rejected.</p></div></div>}
+      {type === "rent" && <p className="helper">Rental price is per day.</p>}
+      {type === "donate" && <p className="helper">Donations are free.</p>}
+      {errors.price && <small className="error-text" role="alert">{errors.price}</small>}
+    </label></div><label>
+      Pickup location (optional)
+      <input
+        value={pickupLocation}
+        onChange={(e) => setPickupLocation(e.target.value)}
+        maxLength={200}
+        placeholder="e.g. Main library entrance"
+        aria-invalid={Boolean(errors.pickupLocation)}
+      />
+      <small>Where you will meet to hand over the item. Never enter a home address. Changing it does not affect requests that were already sent, and it does not send a published listing back for review.</small>
+      {errors.pickupLocation && <small className="error-text" role="alert">{errors.pickupLocation}</small>}
+    </label><fieldset><legend>Guarantee options</legend><p className="helper">The requester must agree to at least one option. Up to {MAX_GUARANTEES}.</p>{guarantees.map((g, i) => <div className="guarantee-row" key={i}><input value={g} aria-label={`Guarantee option ${i + 1}`} onChange={(e) => setGuarantees(guarantees.map((x, j) => j === i ? e.target.value : x))} /><button type="button" onClick={() => setGuarantees(guarantees.filter((_, j) => j !== i))}>Remove</button></div>)}<Button variant="secondary" onClick={() => setGuarantees([...guarantees, ""])} disabled={guarantees.length >= MAX_GUARANTEES}><Icon name="plus" /> Add guarantee option</Button>{errors.guaranteeOptions && <small className="error-text" role="alert">{errors.guaranteeOptions}</small>}</fieldset><div className="safety-alert"><Icon name="shield" /><p>Options requiring identity uploads, copies, photos, or retention of original documents will be rejected.</p></div></div>}
     {step === 5 && <div className="review-layout"><div className="form-card">
       <h2>{title.trim() || "Untitled listing"}</h2>
       <p>{description.trim() || "No description added"}</p>
-    </div><div className="form-card"><h2>Ready for review</h2><SummaryRows rows={[["Type", type], ["Category", "Cameras"], ["Location", "CINEC Campus"], ["Daily price", "Rs. 750"], ["Images", "1 of 3"], ["Guarantees", String(guarantees.length)]]} /><div className="no-payment"><strong>Admin approval required</strong><p>Your listing will not be public until it passes the prohibited-item and safety review.</p></div><label className="check-row"><input type="checkbox" defaultChecked />I confirm this item follows the Terms and Prohibited Items policy.</label></div></div>}
-    <div className="wizard-actions"><Button variant="secondary" onClick={() => step === 1 ? close() : setStep(step - 1)}>Back</Button><Button onClick={() => step === 5 ? setSubmitted(true) : setStep(step + 1)}>{step === 5 ? "Submit for approval" : "Continue"} <Icon name="arrow" /></Button></div></div></main>;
+    </div><div className="form-card"><h2>Ready for review</h2><SummaryRows rows={[["Type", LISTING_TYPE_LABELS[type]], ["Category", categoryName], ["Condition", condition || "Not selected"], ["Location", location || "Not selected"], [type === "rent" ? "Daily price" : "Price", priceLabel], ["Pickup", pickupLocation.trim() || "Not set"], ["Images", `${uploadedCount + photos.length} of ${MAX_PHOTOS}`], ["Guarantees", String(guarantees.filter((g) => g.trim()).length)]]} /><div className="no-payment"><strong>Admin approval required</strong><p>Your listing will not be public until it passes the prohibited-item and safety review.</p></div><label className="check-row"><input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} />I confirm this item follows the Terms and Prohibited Items policy.</label></div></div>}
+    {formError && <p className="error-text" role="alert">{formError}</p>}
+    <div className="wizard-actions"><Button variant="secondary" onClick={() => step === 1 ? close() : setStep(step - 1)} disabled={busy !== null}>{step === 1 ? "Cancel" : "Back"}</Button>{step === 5
+      ? <Button onClick={() => void persist("submit")} disabled={busy !== null || !confirmed}>{busy === "submit" ? "Submitting…" : "Submit for approval"} <Icon name="arrow" /></Button>
+      : <Button onClick={goNext} disabled={busy !== null}>Continue <Icon name="arrow" /></Button>}</div></div></main>;
 }
 
-const adminNav = ["Dashboard", "Listing Approval", "User Management", "Reports & Disputes", "Prohibited Items", "Audit Log"];
-function Admin({ navigate, section, onSection }: { navigate: (p: Page, state?: Partial<RouteState>) => void; section: string; onSection: (section: string) => void }) {
-  const [review, setReview] = useState(false); const [decision, setDecision] = useState(""); const [reason, setReason] = useState("");
-  if (review) return <main className="admin-review"><div className="admin-review-top"><button onClick={() => setReview(false)}>← Back to approval queue</button><div><Badge tone="warning">Pending approval</Badge><span>Submitted 18 minutes ago</span></div></div><div className="admin-review-grid"><section><h1>Canon EOS 80D camera kit</h1><div className="review-images"><img src={photos.camera} alt="Submitted camera" /><img src={photos.lens} alt="Submitted lens" /></div><div className="panel"><h2>Listing details</h2><SummaryRows rows={[["Listing type", "Rent"], ["Category", "Cameras"], ["Condition", "Excellent"], ["Location", "CINEC Campus"], ["Daily price", "Rs. 750"], ["Rental duration", "1–14 days"]]} /><h3>Description</h3><p>Reliable camera kit in excellent condition, ideal for student projects and campus events. Includes lens, battery, charger and padded carry bag.</p></div><div className="panel"><h2>Custom guarantee options</h2>{["Show CINEC Student ID at handover", "Sign a physical handover acknowledgement"].map(x => <div className="safe-option" key={x}><Icon name="check" /><span>{x}</span><Badge tone="success">Safety check passed</Badge></div>)}</div></section><aside><div className="panel sticky"><h2>Review checklist</h2>{["Images show the actual item", "Item is not prohibited", "Description matches images", "Price appears reasonable", "Guarantees are privacy-safe"].map(x => <label className="check-row" key={x}><input type="checkbox" defaultChecked />{x}</label>)}<hr /><h3>Owner</h3><div className="owner-card compact"><span className="avatar">KD</span><div><strong>Kasun Dissanayake</strong><Badge tone="verified">Verified</Badge><p>4.9 rating · 8 transactions</p><small>Registration: CINEC/••••/1842 · Admin only</small></div></div>{decision === "reject" && <label>Mandatory reason<textarea value={reason} onChange={e => setReason(e.target.value)} placeholder="Explain what must be changed" /></label>}<Button className="full" onClick={() => setDecision("approved")}><Icon name="check" /> Approve listing</Button><Button variant="secondary" className="full" onClick={() => setDecision("changes")}>Request changes</Button><Button variant="danger" className="full" onClick={() => decision === "reject" && reason ? setDecision("rejected") : setDecision("reject")}>Reject listing</Button>{decision && decision !== "reject" && <div className="toast-inline"><Icon name="check" />Listing {decision}. User notification and email queued.</div>}</div></aside></div></main>;
-  return <main className="portal admin"><aside className="portal-side"><Brand onClick={() => navigate("home")} /><Badge tone="neutral">Admin portal · Demo</Badge><nav>{adminNav.map(n => <button className={section === n ? "active" : ""} onClick={() => onSection(n)} key={n}><Icon name={n === "Dashboard" ? "grid" : n === "Audit Log" ? "calendar" : "shield"} />{n}</button>)}</nav><Button variant="ghost" onClick={() => navigate("home")}>← Public marketplace</Button></aside><section className="portal-main"><div className="portal-top"><div><span className="eyebrow">Vikka operations</span><h1>{section}</h1></div><span className="admin-user"><span className="avatar">AM</span> Admin M.</span></div>{section === "Dashboard" ? <AdminDashboard onReview={() => setReview(true)} onSection={onSection} /> : <AdminSection name={section} onReview={() => setReview(true)} />}</section></main>;
-}
+const adminNav = ["Listing Approval", "Reports", "Transaction Issues", "Audit Log"];
 
-function AdminDashboard({ onReview, onSection }: { onReview: () => void; onSection: (section: string) => void }) {
-  const cardTargets: Record<string, string> = {
-    "Awaiting approval": "Listing Approval",
-    "Active users": "User Management",
-    "Open reports": "Reports & Disputes",
-    "Open disputes": "Reports & Disputes",
-    "Overdue rentals": "Reports & Disputes",
-    "Cancellation flags": "User Management",
-  };
+function Admin({ navigate, section, onSection, currentUserId, onLogout }: { navigate: (p: Page, state?: Partial<RouteState>) => void; section: string; onSection: (section: string) => void; currentUserId: string | null; onLogout: () => void }) {
+  const services = useServices();
+  const [access, setAccess] = useState<"loading" | "admin" | "denied">("loading");
 
-  return <><div className="stat-grid admin-stats">{[["Awaiting approval", "12", "4 today"], ["Active users", "2,418", "+38 this month"], ["Open reports", "7", "2 high priority"], ["Open disputes", "3", "Oldest: 26h"], ["Overdue rentals", "5", "Needs review"], ["Cancellation flags", "2", "Admin warning only"]].map(([a, b, c]) => <button type="button" key={a} onClick={() => onSection(cardTargets[a])}><span>{a}</span><strong>{b}</strong><small>{c}</small></button>)}</div><div className="dashboard-columns wide-left"><section className="panel"><div className="panel-title"><h2>Listing approval queue</h2><button onClick={onReview}>View all</button></div>{listings.slice(0, 4).map((l, i) => <button className="approval-row" onClick={onReview} key={l.id}><img src={l.image} alt="" /><div><strong>{l.title}</strong><span>{l.type} · {i * 12 + 6} min ago</span></div><Badge tone={i === 0 ? "warning" : "neutral"}>{i === 0 ? "Safety check" : "Pending"}</Badge><Icon name="arrow" /></button>)}</section><section className="panel risk-panel"><div className="panel-title"><h2>Needs attention</h2></div>{[["Overdue rental", "Tripod · 3 days overdue", "warning"], ["Frequent cancellations", "User U-2048 · 6 in 90 days", "danger"], ["Recently suspended", "Listing L-819 · counterfeit concern", "neutral"]].map(([a, b, t]) => <div key={a}><Badge tone={t}>{a}</Badge><p>{b}</p><button onClick={() => demoFeedback(`${a} opened for admin review.`)}>Review case →</button></div>)}</section></div></>;
-}
+  useEffect(() => {
+    if (!services) return;
+    let active = true;
+    void services.profile.fetchMyRole().then((result) => {
+      if (!active) return;
+      setAccess(!result.error && result.data === "admin" ? "admin" : "denied");
+    });
+    return () => {
+      active = false;
+    };
+  }, [services]);
 
-function AdminSection({ name, onReview }: { name: string; onReview: () => void }) {
-  if (name === "Listing Approval") return <section className="panel"><div className="panel-title"><h2>12 pending listings</h2><div><select><option>All types</option></select></div></div>{listings.map(l => <button className="approval-row" onClick={onReview} key={l.id}><img src={l.image} alt="" /><div><strong>{l.title}</strong><span>{l.type} · by verified user U-1842</span></div><Badge tone="warning">Pending</Badge><Icon name="arrow" /></button>)}</section>;
-  const rows: Record<string, string[][]> = {
-    "User Management": [["U-1842 · Kasun D.", "Verified · 4.9 rating", "8 transactions"], ["U-2048 · User R.", "Frequent cancellation flag", "6 cancellations / 90 days"], ["U-2211 · Amaya P.", "Suspended", "2 open reports"]],
-    "Reports & Disputes": [["R-104 · Misleading listing", "Reported listing L-882", "Open · High"], ["D-041 · Return confirmation", "Rental B-220", "Admin review"], ["R-098 · Inappropriate review", "Review RV-510", "Investigating"]],
-    "Prohibited Items": [["Illegal drugs, weapons, stolen goods", "Core prohibited list", "Active"], ["Student IDs, bank cards, fake documents", "Identity & financial", "Active"], ["Alcohol, tobacco, dangerous chemicals", "Restricted goods", "Active"], ["Prescription medicine, counterfeit products", "Safety & authenticity", "Active"]],
-    "Audit Log": [["Admin M. · Suspended listing", "Target L-819", "Today, 10:42 · Counterfeit concern"], ["Admin S. · Approved listing", "Target L-804", "Yesterday, 16:20"], ["Admin M. · Warning issued", "Target U-2048", "Yesterday, 14:05 · Frequent cancellations"]]
-  };
-  return <section className="panel"><div className="panel-title"><h2>{name}</h2><div><input placeholder="Search records" /><Button variant="secondary">Filter</Button></div></div><div className="admin-table">{(rows[name] || []).map((r, i) => <div key={i}><strong>{r[0]}</strong><span>{r[1]}</span><Badge tone={r[2].includes("Active") ? "success" : r[2].includes("High") || r[2].includes("Suspended") ? "danger" : "neutral"}>{r[2]}</Badge><Button variant="ghost">Review</Button></div>)}</div>{name === "User Management" && <p className="helper">Registration numbers are admin-only. Passwords are never available to admins. Frequent-cancellation flags do not automatically ban users.</p>}</section>;
+  if (!services) return <main className="portal admin"><section className="portal-main"><NotConfigured /></section></main>;
+  if (access === "loading") return <main className="portal admin"><section className="portal-main"><LoadingBlock label="Checking admin access…" /></section></main>;
+  if (access === "denied") return <main className="portal admin"><section className="portal-main"><div className="panel"><h2>Admin access required</h2><p>Your account does not have the admin role, so the moderation queue is not available.</p><Button onClick={() => navigate("home")}>Back to the marketplace</Button></div></section></main>;
+
+  return <main className="portal admin"><aside className="portal-side"><Brand onClick={() => navigate("home")} /><Badge tone="neutral">Admin portal</Badge><nav>{adminNav.map(n => <button className={section === n ? "active" : ""} onClick={() => onSection(n)} key={n}><Icon name={n === "Audit Log" ? "calendar" : "shield"} />{n}</button>)}</nav><Button variant="ghost" onClick={() => navigate("home")}>← Public marketplace</Button><button type="button" className="portal-logout-button" onClick={onLogout}>Log out</button></aside><section className="portal-main"><div className="portal-top"><div><span className="eyebrow">Vikka operations</span><h1>{section}</h1></div><span className="admin-user"><span className="avatar"><Icon name="shield" size={16} /></span> Admin</span></div>{section === "Audit Log" ? <AdminAuditLog service={services.moderation} /> : section === "Reports" ? <AdminReportsQueue service={services.reports} /> : section === "Transaction Issues" ? <AdminRequestIssuesQueue service={services.requests} /> : <AdminPendingQueue service={services.moderation} currentUserId={currentUserId} />}</section></main>;
 }
 
 function InfoPage({ title, goBack, navigate }: { title: string; goBack: () => void; navigate: (p: Page, state?: Partial<RouteState>) => void }) {
   const content: Record<string, [string, string[]]> = {
-    "Safety on Vikka.lk": ["Meet safely, protect your information, and inspect every item before completing an exchange.", ["Meet in a busy campus location.", "Never hand over original identity documents.", "Contact details appear only after a request is accepted."]],
-    "Privacy": ["Your student registration number, phone number, recovery email, and sensitive details are never shown publicly.", ["We use general areas, not permanent addresses.", "Vikka.lk does not request live GPS locations.", "Identity-document images are not accepted."]],
+    "Safety on Vikka.lk": ["Meet safely, protect your information, and inspect every item before completing an exchange.", ["Meet in a busy campus location.", "Never hand over original identity documents.", "Contact details are shared only with the two participants of a request, from the moment it is sent."]],
+    "Privacy": ["Your student registration number, phone number, recovery email, and sensitive details are never shown publicly.", ["We use general areas, not permanent addresses.", "Vikka.lk does not request live GPS locations.", "Identity-document images are not accepted.", "A saved contact phone number is shared only with the two participants of a request; it is format-checked, never independently verified."]],
     "Terms": ["Use Vikka.lk respectfully and only for genuine campus transactions.", ["Listings require admin approval.", "Users arrange payment and collection directly.", "Prohibited or misleading listings may be removed."]],
     "Prohibited items": ["Some items cannot be listed in the campus marketplace.", ["Weapons, illegal drugs, and stolen goods", "Student IDs, bank cards, and fake documents", "Prescription medicine, alcohol, tobacco, and counterfeit products"]],
-    "Help centre": ["Find help with listings, requests, returns, and account access.", ["Requests and contact privacy", "Listing approval and edits", "Returns, reports, and reviews"]],
-    "Contact": ["Need help with this prototype?", ["Use the in-app report path for transaction issues.", "Account and listing notifications are sent in-app and by email.", "No SMS or push notifications are used."]],
-    "Report this listing": ["Tell the moderation team what is wrong with this listing.", ["Misleading description", "Prohibited or unsafe item", "Duplicate, unavailable, or suspicious listing"]],
-    "Kasun’s student profile": ["A privacy-safe summary of this verified marketplace member.", ["★ 4.9 from 12 reviews", "8 completed campus exchanges", "Member since September 2025"]],
+    "Help centre": ["Help with listings, requests, handovers and account access.", ["Sending a request and what contact details are shared", "Listing approval, edits and deactivation", "Handover and return confirmations"]],
+    "Contact": ["There is no support channel in the app yet.", ["Reports sent from a listing page go to the admin team.", "In-app notifications cover request changes; no email or push notifications are sent.", "No SMS or push notifications are used."]],
   };
-  const [intro, bullets] = content[title] ?? ["This Vikka.lk information page is connected and ready for production content.", ["Clear campus guidance", "Privacy-first behavior", "Support for verified students"]];
-  return <main className="info-page section"><button className="back-link" onClick={goBack}>← Back</button><Badge tone="verified">Vikka.lk guide</Badge><h1>{title}</h1><p className="info-lead">{intro}</p><section className="panel info-panel">{bullets.map((item) => <div key={item}><Icon name="check" /><span>{item}</span></div>)}</section>{title === "Report this listing" && <div className="form-card form-stack"><label>Reason<select><option>Select a reason</option>{bullets.map(x => <option key={x}>{x}</option>)}</select></label><label>Short description<textarea placeholder="Add helpful context for the admin team" /></label><Button onClick={() => demoFeedback("Report submitted. You can track it from your dashboard.")}>Submit report</Button></div>}<Button variant="secondary" onClick={() => navigate("home")}>Return home</Button></main>;
+  const [intro, bullets] = content[title] ?? ["This information page has not been written yet.", []];
+  return <main className="info-page section"><button className="back-link" onClick={goBack}>← Back</button><Badge tone="verified">Vikka.lk guide</Badge><h1>{title}</h1><p className="info-lead">{intro}</p>{bullets.length > 0 && <section className="panel info-panel">{bullets.map((item) => <div key={item}><Icon name="check" /><span>{item}</span></div>)}</section>}<Button variant="secondary" onClick={() => navigate("home")}>Return home</Button></main>;
 }
 
 function Footer({ navigate, openBrowse }: { navigate: (p: Page, state?: Partial<RouteState>) => void; openBrowse: (tab?: string) => void }) {
-  return <footer><div className="section footer-grid"><div><Brand onClick={() => navigate("home")} /><p>Rent. Sell. Exchange. Share.<br />A trusted marketplace for campus life.</p></div><div><strong>Marketplace</strong>{["Browse", "Rent", "Buy", "Exchange", "Donate"].map(x => <button onClick={() => openBrowse(x === "Browse" ? "All" : x)} key={x}>{x}</button>)}</div><div><strong>Support</strong>{["How it works", "Safety", "Help centre", "Contact"].map(x => <button onClick={() => x === "How it works" ? (navigate("home"), window.setTimeout(() => document.querySelector("#how")?.scrollIntoView(), 0)) : navigate("info", { infoTitle: x === "Safety" ? "Safety on Vikka.lk" : x })} key={x}>{x}</button>)}</div><div><strong>Legal</strong>{["Terms", "Privacy", "Prohibited items"].map(x => <button onClick={() => navigate("info", { infoTitle: x })} key={x}>{x}</button>)}</div></div><div className="footer-bottom section"><span>© 2026 Vikka.lk · Interactive prototype</span><button onClick={() => navigate("admin", { adminSection: "Dashboard" })}>Admin demo</button></div></footer>;
+  return <footer><div className="section footer-grid"><div><Brand onClick={() => navigate("home")} /><p>Rent. Sell. Exchange. Share.<br />A trusted marketplace for campus life.</p></div><div><strong>Marketplace</strong>{["Browse", "Rent", "Buy", "Exchange", "Donate"].map(x => <button onClick={() => openBrowse(x === "Browse" ? "All" : x)} key={x}>{x}</button>)}</div><div><strong>Support</strong>{["How it works", "Safety", "Help centre", "Contact"].map(x => <button onClick={() => x === "How it works" ? (navigate("home"), window.setTimeout(() => document.querySelector("#how")?.scrollIntoView(), 0)) : navigate("info", { infoTitle: x === "Safety" ? "Safety on Vikka.lk" : x })} key={x}>{x}</button>)}</div><div><strong>Legal</strong>{["Terms", "Privacy", "Prohibited items"].map(x => <button onClick={() => navigate("info", { infoTitle: x })} key={x}>{x}</button>)}</div></div><div className="footer-bottom section"><span>© 2026 Vikka.lk · Interactive prototype</span><button onClick={() => navigate("admin", { adminSection: "Listing Approval" })}>Admin portal</button></div></footer>;
 }
 
 
@@ -1868,13 +2384,29 @@ function VikkaLoadingScreen({ progress, message }: { progress: number; message: 
 }
 
 export default function App() {
-  const initialRoute: RouteState = window.history.state?.vikka ? window.history.state : { vikka: true, index: 0, page: "home", browse: defaultBrowse };
-  const [route, setRoute] = useState<RouteState>(initialRoute); const [browseState, setBrowseState] = useState<BrowseState>(initialRoute.browse ?? defaultBrowse); const [flow, setFlow] = useState<"rental" | "sale" | null>(null); const [loggedIn, setLoggedIn] = useState(false); const [signIn, setSignIn] = useState(false); const [feedback, setFeedback] = useState("");
+  const services = useMemo(() => {
+    const client = getSupabase();
+    return client ? createServices(client) : null;
+  }, []);
+  const initialRoute: RouteState = window.history.state?.vikka ? window.history.state : routeFromHash() ?? { vikka: true, index: 0, page: "home", browse: defaultBrowse };
+  const [route, setRoute] = useState<RouteState>(initialRoute); const [browseState, setBrowseState] = useState<BrowseState>(initialRoute.browse ?? defaultBrowse); const [feedback, setFeedback] = useState(""); const [requestTarget, setRequestTarget] = useState<ListingSummary | null>(null); const [loggedIn, setLoggedIn] = useState(false); const [signIn, setSignIn] = useState(false); 
+  const [categories, setCategories] = useState<CategoryRecord[]>([]);
+  const [accountId, setAccountId] = useState<string | null>(null);
   const [accountEmail, setAccountEmail] = useState("");
   const [accountName, setAccountName] = useState("");
   const [authReady, setAuthReady] = useState(false);
+  const [eligibility, setEligibility] = useState<MarketplaceEligibility | null>(null);
+  const [eligibilityLoading, setEligibilityLoading] = useState(false);
+  const [eligibilityKey, setEligibilityKey] = useState(0);
+  const [verificationPrompt, setVerificationPrompt] = useState(false);
+  const reloadEligibility = useCallback(() => setEligibilityKey((current) => current + 1), []);
 
   useEffect(() => {
+    if (!supabase) {
+      setAuthReady(true);
+      return;
+    }
+
     let active = true;
 
     const { data: { subscription } } = supabase.auth.onAuthStateChange(
@@ -1882,6 +2414,7 @@ export default function App() {
         if (!active) return;
 
         setLoggedIn(Boolean(session));
+        setAccountId(session?.user.id ?? null);
         setAccountEmail(session?.user.email ?? "");
         setAccountName(String(session?.user.user_metadata?.full_name ?? ""));
 
@@ -1903,6 +2436,7 @@ export default function App() {
         if (!active) return;
 
         setLoggedIn(Boolean(session));
+        setAccountId(session?.user.id ?? null);
         setAccountEmail(session?.user.email ?? "");
         setAccountName(String(session?.user.user_metadata?.full_name ?? ""));
 
@@ -1932,21 +2466,58 @@ export default function App() {
       subscription.unsubscribe();
     };
   }, []);
+  useEffect(() => {
+    if (!services) return;
+    let active = true;
+    void services.marketplace.fetchCategories().then((result) => {
+      if (active && !result.error) setCategories(result.data);
+    });
+    return () => {
+      active = false;
+    };
+  }, [services]);
+
+  // The database decides who may post and request; this only reads its verdict.
+  useEffect(() => {
+    if (!services || !accountId) {
+      setEligibility(null);
+      setEligibilityLoading(false);
+      return;
+    }
+
+    let active = true;
+    setEligibilityLoading(true);
+    void services.profile.fetchMarketplaceEligibility().then((result) => {
+      if (!active) return;
+      setEligibility(result.error ? null : result.data);
+      setEligibilityLoading(false);
+    });
+    return () => {
+      active = false;
+    };
+  }, [services, accountId, eligibilityKey]);
+
   const [loading, setLoading] = useState(true);
   const [loadingLeaving, setLoadingLeaving] = useState(false);
   const [loadingProgress, setLoadingProgress] = useState(8);
   const [loadingMessage, setLoadingMessage] = useState("Warming up your campus marketplace...");
 
-  const page = route.page; const selected = listings.find(item => item.id === route.listingId) ?? listings[0];
+  const page = route.page;
   const navigate = useCallback((nextPage: Page, state: Partial<RouteState> = {}) => {
     const next: RouteState = { ...route, ...state, vikka: true, index: route.index + 1, page: nextPage, browse: state.browse ?? browseState };
-    window.history.pushState(next, "", `#/${nextPage}`);
+    window.history.pushState(next, "", hashFor(next));
     setRoute(next);
     window.scrollTo(0, 0);
   }, [route, browseState]);
   const goBack = useCallback((fallback: Page = "home") => route.index > 0 ? window.history.back() : navigate(fallback), [route.index, navigate]);
   const handleLogout = async () => {
-    const { error } = await supabase.auth.signOut();
+    const client = getSupabase();
+    if (!client) {
+      navigate("home");
+      return;
+    }
+
+    const { error } = await client.auth.signOut();
 
     if (error) {
       window.alert(`Could not log out: ${error.message}`);
@@ -1958,17 +2529,12 @@ export default function App() {
   useEffect(() => {
     if (!authReady) return;
 
-    window.history.replaceState(
-      { ...route, browse: browseState },
-      "",
-      `#/${route.page}`
-    );
+    window.history.replaceState({ ...route, browse: browseState }, "", hashFor(route));
   }, [authReady, route, browseState]);
   useEffect(() => {
-    const onPop = (event: PopStateEvent) => { const next: RouteState = event.state?.vikka ? event.state : { vikka: true, index: 0, page: "home", browse: defaultBrowse }; setRoute(next); setBrowseState(next.browse ?? defaultBrowse); setFlow(null); setSignIn(false); };
-    const onFeedback = (event: Event) => { setFeedback((event as CustomEvent<string>).detail); window.setTimeout(() => setFeedback(""), 2600); };
-    window.addEventListener("popstate", onPop); window.addEventListener("vikka:feedback", onFeedback);
-    return () => { window.removeEventListener("popstate", onPop); window.removeEventListener("vikka:feedback", onFeedback); };
+    const onPop = (event: PopStateEvent) => { const next: RouteState = event.state?.vikka ? event.state : routeFromHash() ?? { vikka: true, index: 0, page: "home", browse: defaultBrowse }; setRoute(next); setBrowseState(next.browse ?? defaultBrowse); setRequestTarget(null); setSignIn(false); };
+    window.addEventListener("popstate", onPop);
+    return () => { window.removeEventListener("popstate", onPop); };
   }, []);
   useEffect(() => {
     let cancelled = false;
@@ -2040,37 +2606,53 @@ export default function App() {
     };
   }, []);
 
-  const openBrowse = (tab = "All", category?: string) => { const next = { ...browseState, tab: tab === "Buy" ? "Buy" : tab, category: category ?? browseState.category, empty: false }; setBrowseState(next); navigate("browse", { browse: next }); };
-  const openItem = (item: typeof listings[number]) => navigate("detail", { listingId: item.id });
-  const protectedAction = () => loggedIn ? setFlow(selected.type === "Rent" ? "rental" : "sale") : setSignIn(true);
+  const openBrowse = (tab = "All", categoryId?: number | null, query?: string) => { const next: BrowseState = { ...browseState, tab, categoryId: categoryId === undefined ? browseState.categoryId : categoryId, page: 1, query: query === undefined ? browseState.query : query }; setBrowseState(next); navigate("browse", { browse: next }); };
+  const openItem = (item: ListingSummary) => navigate("detail", { listingId: item.id });
+  const requestListing = (listing: ListingSummary) => {
+    if (!loggedIn) {
+      setSignIn(true);
+      return;
+    }
+    if (eligibility && !eligibility.eligible) {
+      setVerificationPrompt(true);
+      return;
+    }
+    setRequestTarget(listing);
+  };
   let pageContent: ReactNode;
   if (page === "home") pageContent = <Home navigate={navigate} openBrowse={openBrowse} openItem={openItem} />;
-  else if (page === "browse") pageContent = <Browse openItem={openItem} state={browseState} setState={setBrowseState} />;
-  else if (page === "detail") pageContent = <Detail item={selected} onRequest={protectedAction} guestAction={() => loggedIn ? demoFeedback("Item saved to your wishlist.") : setSignIn(true)} goBack={() => goBack("browse")} navigate={navigate} />;
+  else if (page === "browse") pageContent = <Browse openItem={openItem} state={browseState} setState={setBrowseState} categories={categories} />;
+  else if (page === "detail") pageContent = <Detail listingId={route.listingId} onRequest={requestListing} goBack={() => goBack("browse")} navigate={navigate} loggedIn={loggedIn} />;
   else if (page === "auth") pageContent = <AuthFlow mode={route.authMode ?? "register"} setMode={(authMode) => setRoute(current => ({ ...current, authMode }))} goBack={() => goBack("home")} onHome={() => navigate("home")} done={() => { setLoggedIn(true); navigate("dashboard", { dashboardSection: "Overview" }) }} />;
+  else if ((page === "dashboard" || page === "post" || page === "admin") && authReady && !loggedIn) pageContent = <AuthFlow mode={route.authMode ?? "login"} setMode={(authMode) => setRoute(current => ({ ...current, authMode }))} goBack={() => goBack("home")} onHome={() => navigate("home")} done={() => setLoggedIn(true)} />;
   else if (page === "dashboard") pageContent = (
     <Dashboard
       section={route.dashboardSection ?? "Overview"}
       navigate={navigate}
       onSection={(dashboardSection) => navigate("dashboard", { dashboardSection })}
       onPost={() => navigate("post")}
+      onEditListing={(listingId) => navigate("post", { listingId })}
       accountEmail={accountEmail}
       accountName={accountName}
+      currentUserId={accountId}
       onLogout={() => void handleLogout()}
+      onNameSaved={(name) => setAccountName(name)}
+      eligibility={eligibility}
+      onEligibilityChanged={reloadEligibility}
     />
   );
-  else if (page === "post") pageContent = <ListingWizard close={() => goBack("dashboard")} />;
-  else if (page === "admin") pageContent = <Admin navigate={navigate} section={route.adminSection ?? "Dashboard"} onSection={(adminSection) => navigate("admin", { adminSection })} />;
+  else if (page === "post") pageContent = <ListingWizard key={route.listingId ?? "new"} listingId={route.listingId} close={() => navigate("dashboard", { dashboardSection: "My Listings" })} eligibility={eligibility} eligibilityLoading={eligibilityLoading} onOpenSettings={() => navigate("dashboard", { dashboardSection: "Account Settings" })} onEligibilityChanged={reloadEligibility} />;
+  else if (page === "admin") pageContent = <Admin navigate={navigate} section={route.adminSection ?? "Listing Approval"} onSection={(adminSection) => navigate("admin", { adminSection })} currentUserId={accountId} onLogout={() => void handleLogout()} />;
   else pageContent = <InfoPage title={route.infoTitle ?? "About Vikka.lk"} goBack={() => goBack("home")} navigate={navigate} />;
   const standalone = page === "auth" || page === "dashboard" || page === "post" || page === "admin";
-  return <div className="app">
+  return <ServicesProvider services={services}><div className="app">
     {loading && <div className={loadingLeaving ? "vikka-loader is-leaving" : "vikka-loader"}><VikkaLoadingScreen progress={loadingProgress} message={loadingMessage} /></div>}
-    {!standalone && <Header navigate={navigate} openBrowse={openBrowse} loggedIn={loggedIn} accountName={accountName} />}
+    {!standalone && <Header navigate={navigate} openBrowse={openBrowse} loggedIn={loggedIn} accountName={accountName} categories={categories} />}
     {pageContent}
     {!standalone && <Footer navigate={navigate} openBrowse={openBrowse} />}
     {feedback && <div className="global-toast" role="status"><Icon name="check" />{feedback}</div>}
-    {signIn && <Modal onClose={() => setSignIn(false)}><div className="signin-dialog"><span><Icon name="shield" size={30} /></span><h2>Sign in to continue</h2><p>Log in with your verified CINEC student account to continue.</p><Button className="full" onClick={() => { setSignIn(false); navigate("auth", { authMode: "register" }) }}>Create student account</Button><Button variant="secondary" className="full" onClick={() => { setSignIn(false); navigate("auth", { authMode: "login" }) }}>Log in</Button><small>Guests can browse listings, prices and general locations, but cannot send requests, save items or post listings.</small></div></Modal>}
-    {flow === "rental" && <RentalFlow item={selected} close={() => setFlow(null)} />}
-    {flow === "sale" && <SaleFlow item={selected} close={() => setFlow(null)} />}
-  </div>;
+    {signIn && <Modal onClose={() => setSignIn(false)}><div className="signin-dialog"><span><Icon name="shield" size={30} /></span><h2>Sign in to continue</h2><p>Log in with your CINEC student account to continue.</p><Button className="full" onClick={() => { setSignIn(false); navigate("auth", { authMode: "register" }) }}>Create student account</Button><Button variant="secondary" className="full" onClick={() => { setSignIn(false); navigate("auth", { authMode: "login" }) }}>Log in</Button><small>Guests can browse listings, prices and general locations, but cannot send requests, save items or post listings.</small></div></Modal>}
+    {verificationPrompt && eligibility && <Modal onClose={() => setVerificationPrompt(false)}><div className="signin-dialog"><span><Icon name="shield" size={30} /></span><h2>Student verification needed</h2><p>Your account cannot send requests yet.</p><EligibilityNotice eligibility={eligibility} title="What is missing" onAction={() => { setVerificationPrompt(false); navigate("dashboard", { dashboardSection: "Account Settings" }); }} /><Button variant="secondary" className="full" onClick={() => setVerificationPrompt(false)}>Not now</Button></div></Modal>}
+    {requestTarget && services && <RequestDialog listing={requestTarget} service={services.requests} onClose={() => setRequestTarget(null)} />}
+  </div></ServicesProvider>;
 }

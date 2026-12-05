@@ -1,0 +1,241 @@
+/**
+ * Send a request for a listing.
+ *
+ * The owner and the request type are not sent: the database derives them from
+ * the listing. Rental dates are picked on a calendar that disables past days
+ * and days that are already booked (the return day of a booking is part of
+ * the booking, like the overlap check on the server), shows the live total
+ * while the range is chosen, and is validated again on the server, which
+ * also refuses dates that were booked in the meantime. The day count is the
+ * return date minus the pickup date, exactly like the server computes it.
+ */
+
+import { useEffect, useState, type FormEvent } from "react";
+import { formatPrice, type ListingSummary } from "../services/marketplace";
+import {
+  MAX_RENTAL_DAYS,
+  MAX_REQUEST_MESSAGE,
+  overlapsBookedRange,
+  rentalDayCount,
+  validateRentalDates,
+  type BookedRange,
+  type RequestActionResult,
+  type RequestsService,
+} from "../services/requests";
+import { RentalCalendar } from "./RentalCalendar";
+
+const today = (): string => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Colombo" }).format(new Date());
+
+function shortDate(value: string): string {
+  return new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric" }).format(
+    new Date(`${value}T00:00:00`),
+  );
+}
+
+const rupees = (value: number): string => `Rs. ${value.toLocaleString("en-LK", { maximumFractionDigits: 2 })}`;
+
+export function RequestDialog({
+  listing,
+  service,
+  onClose,
+  onSubmitted,
+}: {
+  listing: ListingSummary;
+  service: RequestsService;
+  onClose: () => void;
+  onSubmitted?: (result: RequestActionResult) => void;
+}) {
+  const [message, setMessage] = useState("");
+  const [startDate, setStartDate] = useState("");
+  const [endDate, setEndDate] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [result, setResult] = useState<RequestActionResult | null>(null);
+  const [booked, setBooked] = useState<BookedRange[]>([]);
+  const [bookedNote, setBookedNote] = useState("");
+
+  const isRent = listing.type === "rent";
+
+  useEffect(() => {
+    if (!isRent) return;
+    let active = true;
+    void service.fetchBookedRanges(listing.id).then((response) => {
+      if (!active) return;
+      if (response.error) {
+        setBookedNote("The booked dates could not be loaded. The server still checks your dates.");
+      } else {
+        setBooked(response.data);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [isRent, listing.id, service]);
+
+  /**
+   * First click chooses the pickup day; the second chooses the return day.
+   * Clicking an earlier day restarts the selection. A return day that would
+   * run past the rental limit or cross a booking is refused with the reason,
+   * and the selection stays on the pickup day.
+   */
+  const pickDay = (day: string) => {
+    setError("");
+    if (!startDate || (startDate && endDate)) {
+      setStartDate(day);
+      setEndDate("");
+      return;
+    }
+    if (day <= startDate) {
+      setStartDate(day);
+      return;
+    }
+    const days = rentalDayCount(startDate, day);
+    if (days > MAX_RENTAL_DAYS) {
+      setError(`Rentals are limited to ${MAX_RENTAL_DAYS} days. Choose a return date within ${MAX_RENTAL_DAYS} days of the pickup.`);
+      return;
+    }
+    const clash = overlapsBookedRange(startDate, day, booked);
+    if (clash) {
+      setError(
+        `Those dates cross an already booked range (${shortDate(clash.startDate)} – ${shortDate(clash.endDate)}). Choose other dates.`,
+      );
+      return;
+    }
+    setEndDate(day);
+  };
+
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (busy) return;
+
+    if (isRent) {
+      const dateProblem = validateRentalDates(startDate, endDate);
+      if (dateProblem) {
+        setError(dateProblem);
+        return;
+      }
+      const clash = overlapsBookedRange(startDate, endDate, booked);
+      if (clash) {
+        setError(
+          `Those dates are already booked (${shortDate(clash.startDate)} – ${shortDate(clash.endDate)}). Choose other dates.`,
+        );
+        return;
+      }
+    }
+
+    setBusy(true);
+    setError("");
+
+    const response = await service.submitRequest(listing.id, {
+      startDate: isRent ? startDate : null,
+      endDate: isRent ? endDate : null,
+      message,
+    });
+
+    setBusy(false);
+
+    if (response.error) {
+      setError(response.error.message);
+      return;
+    }
+
+    setResult(response.data);
+    onSubmitted?.(response.data);
+  };
+
+  const days = startDate && endDate ? rentalDayCount(startDate, endDate) : null;
+  const total = days !== null && listing.price > 0 ? days * listing.price : null;
+
+  return (
+    <div className="modal-backdrop" role="presentation" onMouseDown={onClose}>
+      <div className="modal" role="dialog" aria-modal="true" aria-label="Send a request" onMouseDown={(event) => event.stopPropagation()}>
+        <button type="button" className="modal-close" onClick={onClose} aria-label="Close">
+          ×
+        </button>
+
+        {result ? (
+          <div className="success-state">
+            <span className="success-icon" aria-hidden="true">
+              ✓
+            </span>
+            <h3>Request sent</h3>
+            <p>
+              The owner has to accept or decline it. Contact details are shared from now on, so you can agree
+              the handover.
+            </p>
+            {isRent && (
+              <p className="helper">
+                These dates are requested, not reserved. They are reserved for you when the owner accepts.
+              </p>
+            )}
+            <button type="button" className="btn btn-primary" onClick={onClose}>
+              Done
+            </button>
+          </div>
+        ) : (
+          <form className="flow-body form-stack" onSubmit={submit} noValidate>
+            <span className="step-label">Send a request</span>
+            <h2>{listing.title}</h2>
+            <p className="helper">
+              {listing.typeLabel} · {formatPrice(listing)} · {listing.location}
+            </p>
+
+            {isRent && (
+              <div className="rental-picker">
+                <RentalCalendar today={today()} booked={booked} startDate={startDate} endDate={endDate} onPick={pickDay} />
+
+                <p className="rental-summary helper" aria-live="polite">
+                  {startDate && endDate
+                    ? `Pickup ${shortDate(startDate)} · Return ${shortDate(endDate)} · ${days} ${days === 1 ? "day" : "days"}`
+                    : startDate
+                      ? `Pickup ${shortDate(startDate)} · now choose a return date`
+                      : "Choose a pickup date, then a return date."}
+                </p>
+
+                {total !== null && days !== null && (
+                  <p className="rental-total">
+                    <strong>{rupees(total)}</strong> total · {days} {days === 1 ? "day" : "days"} at {rupees(listing.price)}
+                    {listing.pricePeriod && listing.pricePeriod !== "day" ? ` / ${listing.pricePeriod}` : " / day"}
+                  </p>
+                )}
+              </div>
+            )}
+
+            {isRent && booked.length > 0 && (
+              <p className="helper">
+                Already booked:{" "}
+                {booked.map((range) => `${shortDate(range.startDate)} – ${shortDate(range.endDate)}`).join(", ")}
+              </p>
+            )}
+            {isRent && bookedNote && <p className="helper">{bookedNote}</p>}
+
+            <label>
+              Message to the owner (optional)
+              <textarea
+                value={message}
+                onChange={(event) => setMessage(event.target.value)}
+                maxLength={MAX_REQUEST_MESSAGE}
+                placeholder="When and where could you collect it?"
+              />
+            </label>
+
+            <div className="no-payment">
+              <strong>No payment is collected here.</strong>
+              <p>Vikka.lk does not process payments. Arrange payment and collection directly.</p>
+            </div>
+
+            {error && (
+              <p className="error-text" role="alert">
+                {error}
+              </p>
+            )}
+
+            <button type="submit" className="btn btn-primary full" disabled={busy}>
+              {busy ? "Sending…" : "Send request"}
+            </button>
+          </form>
+        )}
+      </div>
+    </div>
+  );
+}

@@ -605,12 +605,24 @@ legend { margin-bottom: 10px; font-weight: 700; }
 .manage-row img,.request-card img { width: 80px; height: 64px; object-fit: cover; border-radius: 10px; }
 .manage-row>div { flex: 1; display: grid; }
 .manage-row span { color: var(--muted); font-size: .82rem; }
+.manage-row .manage-actions { flex: none; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; max-width: 340px; }
+.manage-row .manage-actions .btn { padding: 7px 12px; font-size: .82rem; }
+.manage-row .error-text { color: var(--danger, #b42318); }
+@media (max-width: 720px) { .manage-row { flex-wrap: wrap; } .manage-row .manage-actions { max-width: none; width: 100%; justify-content: flex-start; } }
 .profile-preview { display: grid; justify-items: center; gap: 7px; padding: 20px; text-align: center; }
 .profile-preview h3,.profile-preview p { margin: 0; }
+.request-card { flex-wrap: wrap; }
 .request-card>div { flex: 1; }
 .request-card h3 { margin: 8px 0 3px; }
 .request-card p { margin: 0; color: var(--muted); }
+.request-card p.request-detail { margin-top: 6px; font-size: .9rem; }
+.request-card p.request-detail strong { color: var(--ink); }
+.request-card>.request-cancel { flex: 1 0 100%; display: grid; gap: 8px; padding-top: 10px; }
+.request-card>.request-cancel textarea { min-height: 70px; }
+.request-card>.request-cancel .request-actions { justify-content: flex-start; }
 .request-actions { flex: none!important; display: flex; gap: 5px; }
+.link-button { padding: 0; border: 0; background: none; color: var(--blue); font: inherit; text-decoration: underline; cursor: pointer; }
+.link-button:disabled { color: var(--muted); cursor: default; text-decoration: none; }
 .status-strip { display: flex; justify-content: space-between; margin-top: 35px; }
 .status-strip span { position: relative; flex: 1; display: grid; justify-items: center; gap: 5px; color: var(--muted); font-size: .72rem; }
 .status-strip span:before { content:""; position: absolute; top: 13px; right: 50%; left: -50%; height: 2px; background: var(--line); }
@@ -1656,3 +1668,157 @@ section.handoff {
 .portal-logout-button:hover {
   background: #912018;
 }
+
+/* ===== Day 1: loading, error and empty states for data-driven screens ===== */
+/* A portal screen without its sidebar (loading, denied, not configured) spans both columns. */
+.portal > .portal-main:only-child { grid-column: 1 / -1; }
+.state-block { min-height: 180px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 32px; text-align: center; color: var(--muted); }
+.state-block p { margin: 0; max-width: 460px; }
+.state-error { color: var(--danger); }
+.state-icon { width: 44px; height: 44px; display: grid; place-items: center; border-radius: 50%; font-weight: 700; color: var(--danger); background: #fbe8ea; }
+.spinner { width: 34px; height: 34px; border: 3px solid var(--line); border-top-color: var(--primary); border-radius: 50%; animation: vikka-spin .8s linear infinite; }
+@keyframes vikka-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }
+.card-image-empty { display: grid; place-items: center; width: 100%; height: 100%; min-height: 120px; padding: 16px; color: var(--muted); background: var(--paper); font-size: .85rem; text-align: center; }
+.manage-thumb-empty, .approval-thumb-empty { display: grid; place-items: center; flex: none; width: 80px; height: 64px; border-radius: 10px; color: var(--muted); background: var(--paper); font-size: .72rem; text-align: center; }
+.approval-thumb-empty { width: 62px; height: 52px; border-radius: 8px; }
+.upload-zone.is-dragging { border-color: var(--primary); background: var(--mint-soft); }
+
+/* ===== Day 1: photos could not be loaded (the listing itself is still shown) ===== */
+.photo-load-notice { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 16px; padding: 12px 16px; border: 1px solid #f1c9cd; border-radius: 12px; color: var(--danger); background: #fdf3f4; }
+.photo-load-notice .state-icon { flex: none; width: 28px; height: 28px; font-size: .85rem; }
+.photo-load-notice p { flex: 1 1 220px; margin: 0; }
+.main-photo > .state-block { min-height: 0; width: 100%; }
+
+/* ===== Day 1: account is not verified for marketplace access yet ===== */
+.eligibility-notice { display: grid; gap: 10px; margin-bottom: 18px; padding: 18px 20px; border: 1px solid #f0d9a8; border-radius: 14px; background: #fff9ec; text-align: left; }
+.eligibility-notice h2 { margin: 0; font-size: 1.05rem; }
+.eligibility-notice p { margin: 0; }
+.eligibility-notice ul { margin: 0; padding-left: 20px; }
+.signin-dialog .eligibility-notice { width: 100%; margin-bottom: 0; }
+
+.pagination { display: flex; align-items: center; justify-content: center; gap: 16px; margin-top: 28px; }
+.pagination span { color: var(--muted); font-size: .9rem; }
+.filters .helper { display: block; margin-top: 6px; }
+
+.rating-field {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+
+.rating-field legend {
+  font-weight: 600;
+  margin-bottom: 0.35rem;
+}
+
+.rating-field label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.nav-count {
+  margin-left: auto;
+  min-width: 1.5rem;
+  padding: 0 0.4rem;
+  border-radius: 999px;
+  background: var(--danger, #b42318);
+  color: #fff;
+  font-size: 0.75rem;
+  line-height: 1.5rem;
+  text-align: center;
+}
+
+.request-card.is-unread {
+  border-left: 3px solid var(--warning, #b54708);
+}
+
+.onboarding ol {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.75rem;
+}
+
+.onboarding li {
+  display: flex;
+  gap: 0.75rem;
+  align-items: flex-start;
+}
+
+.onboarding li.is-done strong {
+  color: var(--text-muted, #667085);
+}
+
+.onboarding-state {
+  flex: 0 0 1.5rem;
+  height: 1.5rem;
+  border-radius: 999px;
+  border: 1px solid var(--border, #d0d5dd);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.85rem;
+}
+
+.onboarding li.is-done .onboarding-state {
+  background: var(--success, #067647);
+  border-color: var(--success, #067647);
+  color: #fff;
+}
+
+.onboarding li p {
+  margin: 0.25rem 0;
+}
+
+.filter-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 0 18px;
+}
+
+.filter-tabs button {
+  min-height: 40px;
+  padding: 0 16px;
+  border: 1px solid var(--line);
+  border-radius: 99px;
+  background: var(--white);
+  font-weight: 700;
+}
+
+.filter-tabs button.active {
+  color: var(--white);
+  background: var(--ink);
+  border-color: var(--ink);
+}
+
+.filter-tabs button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+/* Rental date picker (RequestDialog): month grid, booked/past days disabled,
+   live selection highlight. The dialog owns the selection state. */
+.rental-picker { display: grid; gap: 10px; }
+.rental-calendar { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--line); border-radius: 13px; background: var(--white); }
+.rental-calendar-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.rental-calendar-head strong { font-family: "Outfit", sans-serif; font-size: 1rem; }
+.rental-calendar-head button { width: 32px; height: 32px; border: 1px solid var(--line); border-radius: 9px; background: var(--white); font-size: 1rem; line-height: 1; }
+.rental-calendar-head button:disabled { opacity: .4; cursor: default; }
+.rental-calendar-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; text-align: center; }
+.rental-calendar-grid .weekday { padding: 4px 0; color: var(--muted); font-size: .68rem; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; }
+.rental-calendar-grid .rental-day { min-height: 34px; border: 1px solid transparent; border-radius: 9px; background: transparent; font-size: .85rem; }
+.rental-calendar-grid .rental-day:hover:not(:disabled) { border-color: var(--primary); background: var(--mint-soft); }
+.rental-calendar-grid .rental-day:disabled { color: #b8c4c0; cursor: default; }
+.rental-calendar-grid .rental-day.booked:disabled { text-decoration: line-through; }
+.rental-calendar-grid .rental-day.in-range { background: var(--mint); }
+.rental-calendar-grid .rental-day.selected { color: var(--white); background: var(--primary); font-weight: 700; }
+.rental-summary { margin: 0; }
+.rental-total { margin: 0; padding: 10px 12px; border-radius: 11px; background: var(--mint-soft); }
+.rental-total strong { font-family: "Outfit", sans-serif; font-size: 1.05rem; }
