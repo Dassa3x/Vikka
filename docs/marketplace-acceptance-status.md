@@ -1,5 +1,7 @@
 # Marketplace acceptance status
 
+> Current cross-feature status and final walkthrough: [Demo readiness report](demo-readiness-report.md) and [acceptance checklist](demo-acceptance-checklist.md). Counts below describe the original task snapshot.
+
 ## Scope and result
 
 Automated regression review of Rental, Sell, Exchange and Donate flows completed on the current working branch. This is NOT a claim of completed real-browser end-to-end acceptance or public-launch readiness.

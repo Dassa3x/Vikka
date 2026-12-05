@@ -1,5 +1,7 @@
 # Task 4 — error handling and validation
 
+> Current cross-feature status and final walkthrough: [Demo readiness report](demo-readiness-report.md) and [acceptance checklist](demo-acceptance-checklist.md). Counts below describe the original task snapshot.
+
 ## Completed changes
 
 - Added `safeServiceCall`, a last-resort UI boundary for unexpected throws/rejected promises and missing result envelopes. Expected structured service/permission errors are preserved; raw thrown exception details are not rendered. Valid null data remains supported for operations that intentionally return no data.

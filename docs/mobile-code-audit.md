@@ -1,5 +1,7 @@
 # Task 3 — mobile code-level audit
 
+> Current cross-feature status and final walkthrough: [Demo readiness report](demo-readiness-report.md) and [acceptance checklist](demo-acceptance-checklist.md). Counts below describe the original task snapshot.
+
 ## Scope
 
 Source/CSS review and component behavior tests only. No real browser rendering, phone screenshots, iOS Safari testing or cross-browser acceptance was performed. This report must not be used as proof that every viewport fits.
