@@ -4,7 +4,7 @@ const mocks = vi.hoisted(() => ({ create: vi.fn(), update: vi.fn(), upload: vi.f
 vi.mock("../lib/supabase", () => ({ supabase: {} }));
 vi.mock("../services/listings", async importOriginal => ({ ...await importOriginal<object>(), createListingsService: () => ({ createDraftListing: mocks.create, updateOwnListing: mocks.update, uploadListingPhotos: mocks.upload, submitListingForReview: mocks.submit, fetchOwnListings: mocks.own }) }));
 vi.mock("../services/marketplace", async importOriginal => ({ ...await importOriginal<object>(), createMarketplaceService: () => ({ fetchCategories: mocks.categories, fetchApprovedListings: mocks.browse, fetchListingById: mocks.detail }) }));
-import { ListingThumbnail, LiveListingForm, LiveDetail, LiveOwnListings } from "./LiveListings";
+import { MarketplaceCard, ListingThumbnail, LiveListingForm, LiveDetail, LiveOwnListings } from "./LiveListings";
 const row = { id: "test-listing", title: "Camera", status: "pending", description: "Working camera with battery", location: "Malabe", listing_type: "sell" };
 beforeEach(() => {
   vi.clearAllMocks();
@@ -105,4 +105,16 @@ it("replaces broken listing images and recovers when the URL changes", () => {
   expect(screen.getByText("Photo unavailable")).toBeInTheDocument();
   rerender(<ListingThumbnail title="Camera" url="/new.jpg" />);
   expect(screen.getByRole("img", { name: "Camera" })).toHaveAttribute("src", "/new.jpg");
+});
+
+it("shows real item context and opens the correct listing", () => {
+  const openItem = vi.fn();
+  const item = { id: "camera-1", title: "Canon camera", description: "Includes lens and charged battery for weekend photography.", type: "rent", typeLabel: "Rent", price: 500, pricePeriod: "day", categoryName: "Cameras", location: "Malabe", condition: "Good", photos: [] } as unknown as import("../services/marketplace").ListingSummary;
+  render(<MarketplaceCard item={item} openItem={openItem} />);
+  expect(screen.getByText(item.description)).toBeInTheDocument();
+  expect(screen.getByText("Rent")).toBeInTheDocument();
+  expect(screen.getByText("Good")).toBeInTheDocument();
+  expect(screen.getByText("View details")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "View Canon camera" }));
+  expect(openItem).toHaveBeenCalledWith("camera-1");
 });
