@@ -1,5 +1,7 @@
 # Guarantees, notifications, ratings and reports — staging
 
+Policy/consent follow-up: see `rental-agreement-staging.md` for the subsequently requested conditional custody options and mandatory, versioned two-party consent. Earlier visual-only defaults below are historical, not the current defaults.
+
 ## Status and scope
 
 Implementation, component/service tests and rollback-only database checks pass. **Real-browser acceptance (including phone layout) remains pending**, as do the previously outstanding listing-photo and two-account request walkthroughs. No claim of total project completion or public-launch readiness.

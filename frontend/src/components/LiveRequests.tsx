@@ -1,3 +1,4 @@
+import { RentalAgreementPanel } from "./RentalAgreementPanel";
 import { RequestAftercare } from "./CommunityFeatures";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { supabase } from "../lib/supabase";
@@ -31,6 +32,7 @@ export function LiveRequests({ section, service = requestsService }: { section: 
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [contacts, setContacts] = useState<Record<string, RequestContact>>({});
+  const [agreements, setAgreements] = useState<Record<string, boolean>>({});
   const [notes, setNotes] = useState<Record<string, string>>({});
   const lock = useRef(false);
   const generation = useRef(0);
@@ -86,8 +88,10 @@ export function LiveRequests({ section, service = requestsService }: { section: 
         {row.status === "accepted" && deadline && <p className="helper">Cancellation deadline: {formatColomboDateTime(deadline)}. The first handover confirmation closes cancellation immediately.</p>}
         {participant && <>
           {(row.status === "pending" || canCancelRequest(row, requester)) && <label>Note / cancellation reason (optional)<textarea maxLength={1000} value={notes[row.id] ?? ""} onChange={e => setNotes(current => ({ ...current, [row.id]: e.target.value }))} /></label>}
+          {row.requestType === "rent" && row.rentalAgreement && <RentalAgreementPanel agreement={row.rentalAgreement} owner checked={agreements[row.id] ?? false} onChange={owner && row.status === "pending" ? (checked) => setAgreements(current => ({ ...current, [row.id]: checked })) : undefined} disabled={Boolean(busy)} />}
+          {owner && row.status === "pending" && row.requestType === "rent" && !row.rentalAgreement && <p role="alert">This older request has no recorded rental agreement. Ask the customer to cancel it and send a new request.</p>}
           <div className="request-live-actions">
-            {owner && row.status === "pending" && <><button className="btn btn-primary" disabled={Boolean(busy)} onClick={() => void act(row.id, () => service.respondToRequest(row.id, "accepted", notes[row.id]))}>Accept request</button><button className="btn btn-secondary" disabled={Boolean(busy)} onClick={() => void act(row.id, () => service.respondToRequest(row.id, "rejected", notes[row.id]))}>Decline request</button></>}
+            {owner && row.status === "pending" && <><button className="btn btn-primary" disabled={Boolean(busy) || (row.requestType === "rent" && (!row.rentalAgreement || !agreements[row.id]))} onClick={() => void act(row.id, () => service.respondToRequest(row.id, "accepted", notes[row.id], agreements[row.id] === true))}>Accept request</button><button className="btn btn-secondary" disabled={Boolean(busy)} onClick={() => void act(row.id, () => service.respondToRequest(row.id, "rejected", notes[row.id]))}>Decline request</button></>}
             {canCancelRequest(row, requester) && <button className="btn btn-secondary" disabled={Boolean(busy)} onClick={() => { if (window.confirm("Cancel this request?")) void act(row.id, () => service.cancelRequest(row.id, notes[row.id])); }}>Cancel request</button>}
             {row.status === "accepted" && !handoverDone && <button className="btn btn-primary" disabled={Boolean(busy)} onClick={() => { if (window.confirm("Confirm only after the item has physically changed hands. This ends cancellation. Continue?")) void act(row.id, () => service.confirmHandover(row.id)); }}>Confirm physical handover</button>}
             {row.status === "handed_over" && row.requestType === "rent" && !returnDone && <button className="btn btn-primary" disabled={Boolean(busy) || (owner && !row.requesterReturnConfirmedAt)} onClick={() => { if (window.confirm(owner ? "Have you received and checked the returned item?" : "Have you physically returned the item?")) void act(row.id, () => service.confirmReturn(row.id)); }}>{owner ? "Confirm returned item received" : "I returned the item"}</button>}

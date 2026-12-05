@@ -65,8 +65,8 @@ describe("Live listing submission", () => {
 
 it("offers CINEC/NIC visual checks and saves a custom guarantee", async () => {
   await fill();
-  expect(screen.getByLabelText("Guarantee option 1")).toHaveValue("Show CINEC Student ID at handover (visual check only)");
-  expect(screen.getByLabelText("Guarantee option 2")).toHaveValue("Show NIC at handover (visual check only)");
+  expect(screen.getByLabelText("Guarantee option 1")).toHaveValue("Temporary custody of CINEC Student ID until item return (where permitted)");
+  expect(screen.getByLabelText("Guarantee option 2")).toHaveValue("Temporary custody of NIC until item return (where permitted)");
   fireEvent.click(screen.getByRole("button", { name: "Add custom guarantee" }));
   fireEvent.change(screen.getByLabelText("Guarantee option 3"), { target: { value: "Sign a handover acknowledgement" } });
   fireEvent.click(screen.getByRole("button", { name: "Submit for approval" }));

@@ -157,7 +157,7 @@ describe("createRequestsService", () => {
     expect(fake.calls).toEqual([
       {
         name: "submit_request",
-        args: { p_listing_id: "listing-1", p_start_date: null, p_end_date: null, p_message: "Hello", p_selected_guarantee: null },
+        args: { p_listing_id: "listing-1", p_start_date: null, p_end_date: null, p_message: "Hello", p_selected_guarantee: null, p_agreement_accepted: false, p_agreement_version: null, p_agreement_details: null },
       },
     ]);
   });
@@ -183,6 +183,7 @@ describe("createRequestsService", () => {
         id: "request-1",
         listingId: "listing-1",
         selectedGuarantee: null,
+        rentalAgreement: null,
         requesterId: "user-b",
         ownerId: "user-a",
         requestType: "rent",

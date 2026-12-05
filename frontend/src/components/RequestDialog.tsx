@@ -1,3 +1,5 @@
+import { RentalAgreementPanel } from "./RentalAgreementPanel";
+import { RENTAL_AGREEMENT_VERSION, RENTAL_AGREEMENT_CLAUSES } from "../lib/rental-agreement";
 /**
  * Send a request for a listing.
  *
@@ -47,6 +49,7 @@ export function RequestDialog({
 }) {
   const [message, setMessage] = useState("");
   const [guarantee, setGuarantee] = useState("");
+  const [agreementAccepted, setAgreementAccepted] = useState(false);
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
   const [busy, setBusy] = useState(false);
@@ -56,6 +59,7 @@ export function RequestDialog({
   const [bookedNote, setBookedNote] = useState("");
 
   const isRent = listing.type === "rent";
+  useEffect(() => { setAgreementAccepted(false); }, [startDate, endDate, guarantee, listing.id, listing.price, listing.title]);
 
   useEffect(() => {
     if (!isRent) return;
@@ -125,6 +129,7 @@ export function RequestDialog({
     }
 
     if (isRent && listing.guaranteeOptions.length > 0 && !listing.guaranteeOptions.includes(guarantee)) { setError("Choose a guarantee option offered by the owner."); return; }
+    if (isRent && !agreementAccepted) { setError("Please read and accept the rental agreement."); return; }
     setBusy(true);
     setError("");
 
@@ -133,6 +138,9 @@ export function RequestDialog({
       endDate: isRent ? endDate : null,
       message,
       selectedGuarantee: isRent ? guarantee || null : null,
+      agreementAccepted: isRent && agreementAccepted,
+      agreementVersion: isRent ? RENTAL_AGREEMENT_VERSION : null,
+      agreementDetails: isRent ? { item: listing.title, pickup_date: startDate, return_date: endDate, guarantee: guarantee || null, daily_price: listing.price, total: Math.round(listing.price * rentalDayCount(startDate, endDate) * 100) / 100 } : null,
     });
 
     setBusy(false);
@@ -213,7 +221,7 @@ export function RequestDialog({
             )}
             {isRent && bookedNote && <p className="helper">{bookedNote}</p>}
 
-            {isRent && <fieldset><legend>Choose a guarantee</legend>{listing.guaranteeOptions.length ? listing.guaranteeOptions.map(option => <label className="check-row" key={option}><input type="radio" name="guarantee" value={option} checked={guarantee === option} onChange={() => setGuarantee(option)} /><span>{option}</span></label>) : <p>The owner has not required a guarantee for this listing.</p>}<p className="helper">Visual ID checks at handover only. Do not hand over your original ID for retention or upload ID photos.</p></fieldset>}
+            {isRent && <fieldset><legend>Choose a guarantee</legend>{listing.guaranteeOptions.length ? listing.guaranteeOptions.map(option => <label className="check-row" key={option}><input type="radio" name="guarantee" value={option} checked={guarantee === option} onChange={() => setGuarantee(option)} /><span>{option}</span></label>) : <p>The owner has not required a guarantee for this listing.</p>}<p className="helper">Your choice is recorded with the request. Visual-only checks and temporary custody are different options. Never upload ID photos.</p></fieldset>}
             <label>
               Message to the owner (optional)
               <textarea
@@ -224,6 +232,7 @@ export function RequestDialog({
               />
             </label>
 
+            {isRent && <RentalAgreementPanel agreement={{ version: RENTAL_AGREEMENT_VERSION, clauses: RENTAL_AGREEMENT_CLAUSES, item: listing.title, pickup_date: startDate, return_date: endDate, guarantee: guarantee || null, daily_price: listing.price, total: total ?? 0 }} checked={agreementAccepted} onChange={setAgreementAccepted} disabled={busy} />}
             <div className="no-payment">
               <strong>No payment is collected here.</strong>
               <p>Vikka.lk does not process payments. Arrange payment and collection directly.</p>
@@ -235,7 +244,7 @@ export function RequestDialog({
               </p>
             )}
 
-            <button type="submit" className="btn btn-primary full" disabled={busy}>
+            <button type="submit" className="btn btn-primary full" disabled={busy || (isRent && !agreementAccepted)}>
               {busy ? "Sending…" : "Send request"}
             </button>
           </form>

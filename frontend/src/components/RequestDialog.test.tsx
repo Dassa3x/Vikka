@@ -91,6 +91,8 @@ describe("RequestDialog", () => {
     render(<RequestDialog listing={rentListing} service={service} onClose={() => {}} />);
 
     expect(screen.getByText(/Choose a pickup date, then a return date/)).toBeInTheDocument();
+    var consent = screen.queryByRole("checkbox", { name: /I have read and agree/ });
+    if (consent && !(consent as HTMLInputElement).checked) await user.click(consent);
     await user.click(screen.getByRole("button", { name: "Send request" }));
 
     expect(screen.getByRole("alert")).toHaveTextContent(/pickup date and a return date/i);
@@ -108,6 +110,8 @@ describe("RequestDialog", () => {
     expect(screen.getByText(new RegExp(`Pickup .*${new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short" }).format(new Date(`${day(2)}T00:00:00`))}`))).toBeInTheDocument();
     expect(screen.getByText(/now choose a return date/)).toBeInTheDocument();
 
+    var consent = screen.queryByRole("checkbox", { name: /I have read and agree/ });
+    if (consent && !(consent as HTMLInputElement).checked) await user.click(consent);
     await user.click(screen.getByRole("button", { name: "Send request" }));
     expect(screen.getByRole("alert")).toHaveTextContent(/pickup date and a return date/i);
     expect(service.submitRequest).not.toHaveBeenCalled();
@@ -142,6 +146,8 @@ describe("RequestDialog", () => {
     expect(screen.getByRole("alert")).toHaveTextContent(/already booked/i);
     expect(screen.getByText(/now choose a return date/)).toBeInTheDocument();
 
+    var consent = screen.queryByRole("checkbox", { name: /I have read and agree/ });
+    if (consent && !(consent as HTMLInputElement).checked) await user.click(consent);
     await user.click(screen.getByRole("button", { name: "Send request" }));
     expect(service.submitRequest).not.toHaveBeenCalled();
   });
@@ -155,15 +161,18 @@ describe("RequestDialog", () => {
 
     await clickDay(user, day(7));
     await clickDay(user, day(9));
+    var consent = screen.queryByRole("checkbox", { name: /I have read and agree/ });
+    if (consent && !(consent as HTMLInputElement).checked) await user.click(consent);
     await user.click(screen.getByRole("button", { name: "Send request" }));
 
     await waitFor(() =>
-      expect(service.submitRequest).toHaveBeenCalledWith("listing-1", {
+      expect(service.submitRequest).toHaveBeenCalledWith("listing-1", expect.objectContaining({
         startDate: day(7),
         endDate: day(9),
         message: "",
         selectedGuarantee: null,
-      }),
+        agreementAccepted: true, agreementVersion: "rental-v1",
+      })),
     );
   });
 
@@ -176,6 +185,8 @@ describe("RequestDialog", () => {
     await clickDay(user, day(20));
 
     expect(screen.getByRole("alert")).toHaveTextContent(/limited to 14 days/i);
+    var consent = screen.queryByRole("checkbox", { name: /I have read and agree/ });
+    if (consent && !(consent as HTMLInputElement).checked) await user.click(consent);
     await user.click(screen.getByRole("button", { name: "Send request" }));
     expect(service.submitRequest).not.toHaveBeenCalled();
   });
@@ -186,7 +197,7 @@ describe("RequestDialog", () => {
     render(<RequestDialog listing={rentListing} service={service} onClose={() => {}} />);
 
     await clickDay(user, day(2));
-    expect(screen.queryByText(/total/)).not.toBeInTheDocument();
+    expect(document.querySelector(".rental-total")).not.toBeInTheDocument();
 
     await clickDay(user, day(4));
     const totalLine = screen.getByText((_content, element) => element?.classList.contains("rental-total") ?? false);
@@ -210,15 +221,18 @@ describe("RequestDialog", () => {
     await clickDay(user, day(2));
     await clickDay(user, day(4));
     await user.type(screen.getByLabelText(/Message to the owner/), "Can I collect after lectures?");
+    var consent = screen.queryByRole("checkbox", { name: /I have read and agree/ });
+    if (consent && !(consent as HTMLInputElement).checked) await user.click(consent);
     await user.click(screen.getByRole("button", { name: "Send request" }));
 
     await waitFor(() =>
-      expect(service.submitRequest).toHaveBeenCalledWith("listing-1", {
+      expect(service.submitRequest).toHaveBeenCalledWith("listing-1", expect.objectContaining({
         startDate: day(2),
         endDate: day(4),
         message: "Can I collect after lectures?",
         selectedGuarantee: null,
-      }),
+        agreementAccepted: true, agreementVersion: "rental-v1",
+      })),
     );
     expect(await screen.findByRole("heading", { name: "Request sent" })).toBeInTheDocument();
     expect(screen.getByText(/requested, not reserved/i)).toBeInTheDocument();
@@ -236,6 +250,8 @@ describe("RequestDialog", () => {
 
     expect(screen.queryByText(/Choose a pickup date/)).not.toBeInTheDocument();
     expect(service.fetchBookedRanges).not.toHaveBeenCalled();
+    var consent = screen.queryByRole("checkbox", { name: /I have read and agree/ });
+    if (consent && !(consent as HTMLInputElement).checked) await user.click(consent);
     await user.click(screen.getByRole("button", { name: "Send request" }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent("You cannot request your own listing");
@@ -247,10 +263,38 @@ it("requires an offered guarantee and submits the selected option", async () => 
   const user = userEvent.setup(); const service = makeService();
   render(<RequestDialog listing={{ ...rentListing, guaranteeOptions: ["Show NIC at handover", "Sign handover acknowledgement"] }} service={service} onClose={() => {}} />);
   await clickDay(user, day(2)); await clickDay(user, day(4));
-  await user.click(screen.getByRole("button", { name: "Send request" }));
+  var consent = screen.queryByRole("checkbox", { name: /I have read and agree/ });
+    if (consent && !(consent as HTMLInputElement).checked) await user.click(consent);
+    await user.click(screen.getByRole("button", { name: "Send request" }));
   expect(service.submitRequest).not.toHaveBeenCalled();
   expect(screen.getByRole("alert")).toHaveTextContent("Choose a guarantee");
   await user.click(screen.getByRole("radio", { name: "Sign handover acknowledgement" }));
-  await user.click(screen.getByRole("button", { name: "Send request" }));
+  var consent = screen.queryByRole("checkbox", { name: /I have read and agree/ });
+    if (consent && !(consent as HTMLInputElement).checked) await user.click(consent);
+    await user.click(screen.getByRole("button", { name: "Send request" }));
   await waitFor(() => expect(service.submitRequest).toHaveBeenCalledWith("listing-1", expect.objectContaining({ selectedGuarantee: "Sign handover acknowledgement" })));
+});
+
+
+it("requires fresh agreement after changing the rental dates", async () => {
+  const user = userEvent.setup(); const service = makeService();
+  render(<RequestDialog listing={rentListing} service={service} onClose={() => {}} />);
+  const send = screen.getByRole("button", { name: "Send request" });
+  const consent = screen.getByRole("checkbox", { name: /I have read and agree/ });
+  expect(consent).not.toBeChecked(); expect(send).toBeDisabled();
+  await clickDay(user, day(2)); await clickDay(user, day(4));
+  await user.click(consent); expect(send).toBeEnabled();
+  await clickDay(user, day(6));
+  expect(consent).not.toBeChecked(); expect(send).toBeDisabled();
+  expect(service.submitRequest).not.toHaveBeenCalled();
+});
+
+it("resets agreement when the selected guarantee changes", async () => {
+  const user = userEvent.setup(); const service = makeService();
+  render(<RequestDialog listing={{ ...rentListing, guaranteeOptions: ["Visual check only", "Temporary custody of NIC"] }} service={service} onClose={() => {}} />);
+  await user.click(screen.getByRole("radio", { name: "Visual check only" }));
+  const consent = screen.getByRole("checkbox", { name: /I have read and agree/ });
+  await user.click(consent);
+  await user.click(screen.getByRole("radio", { name: "Temporary custody of NIC" }));
+  expect(consent).not.toBeChecked();
 });

@@ -1,3 +1,4 @@
+import type { RentalAgreement } from "../lib/rental-agreement";
 /**
  * Request service.
  *
@@ -91,6 +92,7 @@ export type RequestRecord = {
   decisionNote: string | null;
   createdAt: string;
   decidedAt: string | null;
+  rentalAgreement?: RentalAgreement | null;
   selectedGuarantee?: string | null;
   listingTitle: string;
   listingStatus: string;
@@ -184,6 +186,9 @@ export type SubmitRequestInput = {
   startDate?: string | null;
   endDate?: string | null;
   message?: string;
+  agreementAccepted?: boolean;
+  agreementVersion?: string | null;
+  agreementDetails?: Pick<RentalAgreement, "item" | "pickup_date" | "return_date" | "guarantee" | "daily_price" | "total"> | null;
   selectedGuarantee?: string | null;
 };
 
@@ -316,7 +321,7 @@ function requestError(error: unknown, fallback: string): ServiceResult<never> {
 }
 
 type RequestRow = {
-  listing_snapshot?: { selected_guarantee?: string | null };
+  listing_snapshot?: { selected_guarantee?: string | null; rental_agreement?: RentalAgreement };
   id: string;
   listing_id: string;
   requester_id: string;
@@ -405,6 +410,7 @@ const toRecord = (row: RequestRow): RequestRecord => ({
   decisionNote: row.decision_note,
   createdAt: row.created_at,
   decidedAt: row.decided_at,
+  rentalAgreement: (row.agreed_terms?.rental_agreement as RentalAgreement | undefined) ?? row.listing_snapshot?.rental_agreement ?? null,
   selectedGuarantee: row.listing_snapshot?.selected_guarantee ?? null,
   listingTitle: row.listing_title ?? "Listing",
   listingStatus: row.listing_status ?? "",
@@ -468,6 +474,9 @@ export function createRequestsService(client: SupabaseClient) {
         p_end_date: input.endDate || null,
         p_message: message || null,
         p_selected_guarantee: input.selectedGuarantee?.trim() || null,
+        p_agreement_accepted: input.agreementAccepted === true,
+        p_agreement_version: input.agreementVersion ?? null,
+        p_agreement_details: input.agreementDetails ?? null,
       });
       if (error) return requestError(error, "The request could not be sent.");
       return ok(toActionResult(data));
@@ -481,12 +490,14 @@ export function createRequestsService(client: SupabaseClient) {
     requestId: string,
     decision: "accepted" | "rejected",
     note?: string,
+    acceptAgreement = false,
   ): Promise<ServiceResult<RequestActionResult>> {
     try {
       const { data, error } = await client.rpc("respond_to_request", {
         p_request_id: requestId,
         p_decision: decision,
         p_note: (note ?? "").trim() || null,
+        p_accept_agreement: acceptAgreement,
       });
       if (error) return requestError(error, "The request could not be updated.");
       return ok(toActionResult(data));
