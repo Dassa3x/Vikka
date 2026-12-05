@@ -1,5 +1,5 @@
 import { WishlistPage } from "./components/Wishlist";
-import { LiveNotifications, LiveReviews, LiveListingReports, LiveDisputes, UnreadBadge } from "./components/CommunityFeatures";
+import { LiveNotifications, LiveNotificationsBell, LiveReviews, LiveListingReports, LiveDisputes, UnreadBadge } from "./components/CommunityFeatures";
 import { LiveRequests, LiveOverview } from "./components/LiveRequests";
 import { LiveListingForm, LiveOwnListings, LiveBrowse, LiveDetail, LiveAdminListings } from "./components/LiveListings";
 import type { Session } from "@supabase/supabase-js";
@@ -1783,6 +1783,14 @@ export default function App() {
     {loading && <div className={loadingLeaving ? "vikka-loader is-leaving" : "vikka-loader"}><VikkaLoadingScreen progress={loadingProgress} message={loadingMessage} /></div>}
     {!standalone && <Header navigate={navigate} openBrowse={openBrowse} loggedIn={loggedIn} accountName={accountName} isAdmin={isAdmin} />}
     {pageContent}
+    {page === "home" && loggedIn && <LiveNotificationsBell
+      onReviewListing={() => isAdmin
+        ? navigate("admin", { adminSection: "Listing Approval" })
+        : navigate("dashboard", { dashboardSection: "Notifications" })}
+      onViewAll={() => isAdmin
+        ? navigate("admin", { adminSection: "Notifications" })
+        : navigate("dashboard", { dashboardSection: "Notifications" })}
+    />}
     {!standalone && <Footer navigate={navigate} openBrowse={openBrowse} />}
     {feedback && <div className="global-toast" role="status"><Icon name="check" />{feedback}</div>}
   </div>;

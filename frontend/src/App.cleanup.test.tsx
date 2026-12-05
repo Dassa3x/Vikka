@@ -2,7 +2,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 vi.mock("./lib/supabase", () => ({ supabase: { auth: {} } }));
 vi.mock("./components/LiveListings", () => ({ LiveBrowse: () => <div>Live catalogue</div>, LiveListingForm: () => null, LiveOwnListings: () => null, LiveDetail: () => null, LiveAdminListings: () => null }));
-vi.mock("./components/CommunityFeatures", () => ({ LiveNotifications: () => null, LiveReviews: () => null, LiveListingReports: () => null, LiveDisputes: () => null, UnreadBadge: () => null }));
+vi.mock("./components/CommunityFeatures", () => ({ LiveNotificationsBell: () => null, LiveNotifications: () => null, LiveReviews: () => null, LiveListingReports: () => null, LiveDisputes: () => null, UnreadBadge: () => null }));
 import { Home, Header, Dashboard, InfoPage, Footer } from "./App";
 beforeEach(() => {
   vi.stubGlobal("IntersectionObserver", class { observe() {} disconnect() {} });

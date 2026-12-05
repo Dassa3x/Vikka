@@ -6,6 +6,7 @@ import { createRatingsService, type ListingRating } from "../services/ratings";
 import { createReportsService } from "../services/reports";
 import { createRequestsService, type RequestRecord, type RequestIssue } from "../services/requests";
 import { NotificationsPanel } from "./NotificationsPanel";
+import { NotificationsBell } from "./NotificationsBell";
 import { ReviewsPanel } from "./ReviewsPanel";
 import { RatingDialog } from "./RatingDialog";
 import { ReportDialog } from "./ReportDialog";
@@ -22,6 +23,15 @@ export const LiveListingReports = () => <AdminReportsQueue service={reports} />;
 export const LiveDisputes = () => <AdminRequestIssuesQueue service={requests} />;
 export function LiveNotifications({ onRequests, onListings, onReviewListing }: { onRequests: () => void; onListings: () => void; onReviewListing?: () => void }) {
   return <NotificationsPanel service={notifications} onOpenRequests={onRequests} onOpenListings={onListings} onReviewListing={onReviewListing} onChanged={() => window.dispatchEvent(new Event("vikka:notifications-changed"))} />;
+}
+export function LiveNotificationsBell({ onReviewListing, onViewAll }: { onReviewListing: () => void; onViewAll: () => void }) {
+  return <NotificationsBell
+    service={notifications}
+    onReviewListing={onReviewListing}
+    onViewAll={onViewAll}
+    onChanged={() => window.dispatchEvent(new Event("vikka:notifications-changed"))}
+    floating
+  />;
 }
 export function UnreadBadge() {
   const [count, setCount] = useState<number | null>(null);

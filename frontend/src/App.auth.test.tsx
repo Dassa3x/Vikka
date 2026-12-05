@@ -607,6 +607,7 @@ describe("Admin navigation visibility", () => {
   it.each([[false, false], [false, true], [true, false]])("hides admin for loggedIn=%s isAdmin=%s", (loggedIn, isAdmin) => {
     render(<Header navigate={vi.fn()} openBrowse={vi.fn()} loggedIn={loggedIn} isAdmin={isAdmin} accountName="Test" />);
     expect(screen.queryByText("Admin dashboard")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Notifications/ })).not.toBeInTheDocument();
   });
   it("offers admin navigation only to a signed-in admin", async () => {
     const navigate = vi.fn();
