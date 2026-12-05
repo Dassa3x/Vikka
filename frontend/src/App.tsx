@@ -1,3 +1,4 @@
+import { LiveListingForm, LiveOwnListings, LiveBrowse, LiveDetail, LiveAdminListings } from "./components/LiveListings";
 import type { Session } from "@supabase/supabase-js";
 import { CSSProperties, FormEvent, KeyboardEvent as ReactKeyboardEvent, ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import handoffPusher from "./assets/handoff-pusher.png";
@@ -34,7 +35,7 @@ type RouteState = {
   vikka: true;
   index: number;
   page: Page;
-  listingId?: number;
+  listingId?: number | string;
   authMode?: AuthMode;
   dashboardSection?: string;
   adminSection?: string;
@@ -43,6 +44,15 @@ type RouteState = {
 };
 
 const defaultBrowse: BrowseState = { tab: "All", query: "", empty: false, category: "All categories" };
+
+export function routeFromHash(hash: string): RouteState {
+  const match = /^#\/(home|browse|detail|auth|dashboard|post|admin|info)(?:\/([a-zA-Z0-9-]+))?$/.exec(hash);
+  return { vikka: true, index: 0, page: (match?.[1] as Page) ?? "home", ...(match?.[1] === "detail" && match[2] ? { listingId: match[2] } : {}), browse: defaultBrowse };
+}
+function routeUrl(route: RouteState): string {
+  return `#/${route.page}${route.page === "detail" && route.listingId ? `/${encodeURIComponent(route.listingId)}` : ""}`;
+}
+
 
 function demoFeedback(message: string) {
   window.dispatchEvent(new CustomEvent("vikka:feedback", { detail: message }));
@@ -352,7 +362,7 @@ function Home({ navigate, openBrowse, openItem }: { navigate: (p: Page, state?: 
 
     <section className="section">
       <div className="section-heading"><div><span className="eyebrow">Fresh on campus</span><h2>Worth a closer look</h2></div><Button variant="ghost" onClick={() => openBrowse()}>See all listings <Icon name="arrow" /></Button></div>
-      <div className="listing-grid">{listings.slice(0, 4).map((item) => <ListingCard item={item} key={item.id} onOpen={openItem} />)}</div>
+      <LiveBrowse compact openItem={(id) => navigate("detail", { listingId: id })} />
     </section>
 
     <section className="trust-band">
@@ -413,56 +423,6 @@ function Home({ navigate, openBrowse, openItem }: { navigate: (p: Page, state?: 
     <section className="section how-section" id="how"><div className="section-heading"><div><span className="eyebrow">Simple from start to finish</span><h2>How Vikka works</h2></div></div>
       <div className="steps">{["Find or post an item", "Send or review a request", "Connect after acceptance", "Complete and leave a rating"].map((s, i) => <div key={s}><span>{i + 1}</span><strong>{s}</strong><p>{["Browse approved listings or create one of your own.", "Choose dates, guarantees, or send a short message.", "Contact details stay hidden until both sides agree.", "Confirm the handover and help the community build trust."][i]}</p></div>)}</div>
     </section>
-  </main>;
-}
-
-function Browse({ openItem, state, setState }: { openItem: (i: typeof listings[number]) => void; state: BrowseState; setState: (state: BrowseState) => void }) {
-  const { tab, query, empty, category } = state;
-  const [filtersOpen, setFiltersOpen] = useState(false);
-  const update = (next: Partial<BrowseState>) => setState({ ...state, ...next });
-  const shown = listings.filter((l) => (tab === "All" || l.type === tab || (tab === "Buy" && l.type === "Sell")) && (category === "All categories" || l.category === category) && l.title.toLowerCase().includes(query.toLowerCase()));
-  return <main className="browse-page">
-    <div className="browse-head section">
-      <Badge tone="neutral">CINEC marketplace</Badge><h1>Find something useful</h1><p>Browse verified listings from students around campus.</p>
-      <div className="wide-search"><Icon name="search" /><input value={query} onChange={(e) => update({ query: e.target.value })} placeholder="Search by item, category or keyword" /><Button onClick={() => update({ empty: query.toLowerCase() === "drone" })}>Search</Button></div>
-      <div className="tabs" role="tablist">{["All", "Rent", "Buy", "Exchange", "Donate"].map((t) => <button role="tab" aria-selected={tab === t} className={tab === t ? "active" : ""} onClick={() => update({ tab: t, empty: false })} key={t}>{t}</button>)}</div>
-      {category !== "All categories" && <div className="active-category" role="status"><span>Category</span><strong>{category}</strong><button onClick={() => update({ category: "All categories" })} aria-label={`Clear ${category} category filter`}><Icon name="close" size={15} /></button></div>}
-    </div>
-    <div className="browse-layout section">
-      <aside className={`filters ${filtersOpen ? "open" : ""}`}><div className="filter-title"><strong>Filters</strong><button onClick={() => setFiltersOpen(false)}><Icon name="close" /></button></div>
-        <label>Category<select value={category} onChange={(e) => update({ category: e.target.value })}><option>All categories</option><option>Electronics</option><option>Books & Notes</option><option>Cameras</option><option>Sports Equipment</option><option>Art & Design</option><option>Furniture</option><option>Other</option></select></label>
-        <fieldset><legend>Price range</legend><div className="price-fields"><input placeholder="Min" aria-label="Minimum price" /><span>—</span><input placeholder="Max" aria-label="Maximum price" /></div></fieldset>
-        <fieldset><legend>Condition</legend>{["New", "Like new", "Good", "Fair"].map((x) => <label className="check-row" key={x}><input type="checkbox" />{x}</label>)}</fieldset>
-        <fieldset><legend>Rental availability</legend><label>From<input type="date" /></label><label>Until<input type="date" /></label></fieldset>
-        <Button className="full" onClick={() => setFiltersOpen(false)}>Apply filters</Button><Button variant="ghost" className="full" onClick={() => setState(defaultBrowse)}>Clear all</Button>
-      </aside>
-      <section className="results"><div className="results-bar"><div><strong>{empty ? 0 : shown.length} listings</strong><span> near CINEC Campus</span></div><div><Button variant="secondary" className="mobile-filter" onClick={() => setFiltersOpen(true)}>Filters</Button><select aria-label="Sort listings"><option>Newest first</option><option>Price: low to high</option><option>Price: high to low</option></select><button className="view-btn" onClick={() => demoFeedback("Grid view is active.")}><Icon name="grid" /><span className="sr-only">Grid view</span></button></div></div>
-        {empty || shown.length === 0 ? <div className="empty-state"><span><Icon name="search" size={30} /></span><h2>No listings found</h2><p>Try a broader search or clear a few filters. New items are added every day.</p><Button onClick={() => update({ empty: false, query: "" })}>Clear search</Button></div> :
-          <><div className="listing-grid three">{shown.map((item) => <ListingCard item={item} key={item.id} onOpen={openItem} />)}</div><Button variant="secondary" className="load-more" onClick={() => demoFeedback("All available prototype listings are already shown.")}>Load more listings</Button></>}
-      </section>
-    </div>
-  </main>;
-}
-
-function Detail({ item, onRequest, guestAction, goBack, navigate }: { item: typeof listings[number]; onRequest: () => void; guestAction: () => void; goBack: () => void; navigate: (p: Page, state?: Partial<RouteState>) => void }) {
-  const [photo, setPhoto] = useState(0);
-  const gallery = [item.image, item.type === "Rent" ? photos.lens : photos.desk, photos.tech];
-  return <main className="detail-page section">
-    <button className="back-link" onClick={goBack}><span>←</span> Back</button>
-    <div className="detail-layout">
-      <section className="gallery"><div className="main-photo"><img src={gallery[photo]} alt={`${item.title}, view ${photo + 1}`} /><button className="expand-btn" onClick={() => window.open(gallery[photo], "_blank")}>View full size</button></div><div className="thumbs">{gallery.map((p, i) => <button className={photo === i ? "active" : ""} onClick={() => setPhoto(i)} key={p}><img src={p} alt={`Select view ${i + 1}`} /></button>)}</div></section>
-      <section className="detail-copy">
-        <div className="detail-badges"><Badge tone={item.type.toLowerCase()}>{item.type}</Badge><Badge tone="verified"><Icon name="check" size={12} /> Admin approved</Badge></div>
-        <h1>{item.title}</h1><p className="detail-price">{item.price}</p>
-        <div className="detail-meta"><span><small>Condition</small><strong>{item.condition}</strong></span><span><small>Category</small><strong>{item.type === "Rent" ? "Cameras" : "Electronics"}</strong></span><span><small>Location</small><strong>{item.location}</strong></span></div>
-        <div className="description"><h2>About this item</h2><p>{item.type === "Rent" ? "Reliable camera kit in excellent condition, ideal for student projects and campus events. Includes an 18–135mm lens, battery, charger and padded carry bag." : "Carefully used and fully working. Available for collection near campus. You are welcome to inspect it before confirming the exchange."}</p></div>
-        {item.type === "Rent" && <div className="availability"><Icon name="calendar" /><div><strong>Available this week</strong><p>Minimum 1 day · Maximum 14 days</p></div></div>}
-        <div className="owner-card"><span className="avatar avatar-lg">KD</span><div><strong>Kasun Dissanayake</strong><span><Badge tone="verified"><Icon name="check" size={12} /> Campus community member</Badge></span><p>★ 4.9 · 12 reviews · 8 completed exchanges</p></div><Button variant="ghost" onClick={() => navigate("info", { infoTitle: "Kasun’s student profile" })}>View profile</Button></div>
-        <div className="privacy-note"><Icon name="shield" /><p><strong>Contact details stay private.</strong> Phone numbers are shown to both people only after the owner accepts a request.</p></div>
-        <div className="detail-actions"><Button onClick={onRequest}>{item.type === "Rent" ? "Request to rent" : item.type === "Sell" ? "Request to buy" : item.type === "Exchange" ? "Make exchange offer" : "Request donation"} <Icon name="arrow" /></Button><Button variant="secondary" onClick={guestAction}><Icon name="heart" /> Save</Button></div>
-        <button className="report-link" onClick={() => navigate("info", { infoTitle: "Report this listing" })}>Report this listing</button>
-      </section>
-    </div>
   </main>;
 }
 
@@ -1380,7 +1340,7 @@ function Dashboard({
         ) : section === "Notifications" ? (
           <Notifications />
         ) : section === "My Listings" ? (
-          <MyListings />
+          <LiveOwnListings />
         ) : section === "Account Settings" ? (
           <AccountSettings accountName={accountName} accountEmail={accountEmail} />
         ) : (
@@ -1483,12 +1443,6 @@ function Notifications() {
     ["Return due tomorrow", "Remember to return the travel tripod by 6:00 PM.", "Yesterday", "warning"],
     ["Report update", "Admin reviewed your report and marked it resolved.", "3 days ago", "neutral"],
   ].map(([a, b, c, t]) => <div className="notification" key={a}><span className={`notice-dot ${t}`} /><div><strong>{a}</strong><p>{b}</p><small>{c} · Email notification also sent</small></div></div>)}</section>;
-}
-
-function MyListings() {
-  const [filter, setFilter] = useState("All");
-  const rows = listings.slice(0, 3).map((listing, index) => ({ listing, status: index === 0 ? "Pending" : index === 1 ? "Published" : "Draft" })).filter(row => filter === "All" || row.status === filter);
-  return <section className="panel"><div className="panel-title"><h2>Your listings</h2><div className="tabs compact">{["All", "Published", "Pending"].map(item => <button className={filter === item ? "active" : ""} onClick={() => setFilter(item)} key={item}>{item}</button>)}</div></div>{rows.map(({ listing: l, status }, i) => <div className="manage-row" key={l.id}><img src={l.image} alt="" /><div><strong>{l.title}</strong><span>{l.price} · {l.location}</span></div><Badge tone={status === "Pending" ? "warning" : status === "Published" ? "success" : "neutral"}>{status === "Pending" ? "Changes pending review" : status}</Badge><Button variant="ghost" onClick={() => demoFeedback(`${l.title} opened for editing.`)}>Manage</Button></div>)}</section>;
 }
 
 function AccountSettings({
@@ -1810,178 +1764,8 @@ function RequestSection({
   );
 }
 
-function ListingWizard({ close }: { close: () => void }) {
-  const [step, setStep] = useState(1); const [type, setType] = useState<ListingType>("Rent"); const [title, setTitle] = useState("");
-  const [description, setDescription] = useState("");
-  const [guarantees, setGuarantees] = useState(["Show CINEC Student ID at handover", "Sign a physical handover acknowledgement"]);
-  const [condition, setCondition] = useState(""); const [submitted, setSubmitted] = useState(false);
-  const [location, setLocation] = useState("");
-  const [price, setPrice] = useState("");
-  const [categories, setCategories] = useState<
-    { id: number; name: string }[]
-  >([]);
-  const [categoryId, setCategoryId] = useState("");
-  const [categoryError, setCategoryError] = useState("");
-
-  useEffect(() => {
-    let active = true;
-
-    async function loadCategories() {
-      const { data, error } = await supabase
-        .from("categories")
-        .select("id, name")
-        .eq("is_active", true)
-        .order("name");
-
-      if (!active) return;
-
-      if (error) {
-        setCategoryError(error.message);
-      } else {
-        setCategories(data ?? []);
-      }
-    }
-
-    void loadCategories();
-
-    return () => {
-      active = false;
-    };
-  }, []);
-    if (submitted) {
-    return (
-      <main className="wizard-page">
-        <div className="wizard-shell">
-          <Success
-            icon="check"
-            title="Your listing is awaiting admin approval"
-            copy="We’ll send an in-app and email notification after an admin reviews it. It is not public yet."
-          >
-            <Badge tone="warning">Pending approval</Badge>
-            <Button onClick={close}>Return to dashboard</Button>
-          </Success>
-        </div>
-      </main>
-    );
-  }
-  return <main className="wizard-page"><div className="wizard-top"><Brand onClick={close} /><button className="back-link" onClick={close}>← Back to dashboard</button><button onClick={close}>Save draft & exit</button></div><div className="wizard-shell"><div className="wizard-head"><span className="step-label">New listing · Step {step} of 5</span><h1>{["What would you like to do?", "Tell us about the item", "Add clear photos", "Set listing details", "Review your listing"][step - 1]}</h1><div className="wizard-progress">{[1, 2, 3, 4, 5].map(n => <span className={step >= n ? "active" : ""} key={n}><i>{step > n ? <Icon name="check" size={14} /> : n}</i><b>{["Type", "Details", "Photos", "Options", "Review"][n - 1]}</b></span>)}</div></div>
-    {step === 1 && <div className="type-grid">{(["Rent", "Sell", "Exchange", "Donate"] as ListingType[]).map((t, i) => <button className={type === t ? "active" : ""} onClick={() => setType(t)} key={t}><span><Icon name={["calendar", "grid", "arrow", "heart"][i]} /></span><strong>{t}</strong><small>{["Earn by lending it for a set time", "Pass it on for a fair price", "Trade it for something useful", "Give it to someone who needs it"][i]}</small></button>)}</div>}
-    {step === 2 && <div className="form-card form-stack"><label>
-      Listing title
-      <input
-        required
-        value={title}
-        onChange={(e) => setTitle(e.target.value)}
-        placeholder="What are you listing?"
-      />
-    </label><div className="split-fields"><label>
-      Category
-      <select
-        required
-        value={categoryId}
-        onChange={(e) => setCategoryId(e.target.value)}
-      >
-        <option value="">Select a category</option>
-        {categories.map((category) => (
-          <option key={category.id} value={category.id}>
-            {category.name}
-          </option>
-        ))}
-      </select>
-      {categoryError && (
-        <small className="error-text" role="alert">{categoryError}</small>
-      )}
-    </label><label>
-          Condition
-          <select
-            required
-            value={condition}
-            onChange={(e) => setCondition(e.target.value)}
-          >
-            <option value="">Select condition</option>
-            <option value="Excellent">Excellent</option>
-            <option value="Good">Good</option>
-            <option value="Fair">Fair</option>
-          </select>
-        </label></div><label>
-        General location
-        <select
-          required
-          value={location}
-          onChange={(e) => setLocation(e.target.value)}
-        >
-          <option value="">Select a general area</option>
-          <option value="CINEC Campus">CINEC Campus</option>
-          <option value="Malabe">Malabe</option>
-        </select>
-                <small>Never enter a permanent address or live GPS location.</small>
-      </label>
-      <label>
-        Description
-        <textarea
-          value={description}
-          onChange={(e) => setDescription(e.target.value)}
-          placeholder="Describe the actual item and what is included"
-        />
-      </label></div>}
-    {step === 3 && <div className="form-card"><div className="upload-zone large"><Icon name="upload" size={30} /><strong>Drag up to three images here</strong><span>JPG or PNG, up to 8 MB each</span><Button variant="secondary" onClick={() => demoFeedback("Image picker opened in the prototype.")}>Choose images</Button></div><div className="image-previews"><div className="cover"><img src={photos.camera} alt="Camera preview" /><Badge tone="verified">Cover</Badge><button onClick={() => demoFeedback("Choose a replacement image.")}>Replace</button></div><button className="placeholder" onClick={() => demoFeedback("Add a second image.")}>+ Add image</button><button className="placeholder" onClick={() => demoFeedback("Add a third image.")}>+ Add image</button></div><p className="helper">Tip: photograph the actual item in good light. Drag images to reorder.</p></div>}
-    {step === 4 && <div className="form-card form-stack"><div className="split-fields"><label>
-      {type === "Rent"
-        ? "Daily price (Rs.)"
-        : type === "Sell"
-          ? "Sale price (Rs.)"
-          : type === "Exchange"
-            ? "Optional cash amount (Rs.)"
-            : "Price (Rs.)"}
-      <input
-        type="number"
-        min={type === "Exchange" ? "0" : "0.01"}
-        step="0.01"
-        required={type === "Rent" || type === "Sell"}
-        disabled={type === "Donate"}
-        value={type === "Donate" ? "0" : price}
-        onChange={(e) => setPrice(e.target.value)}
-        placeholder="Enter amount"
-      />
-    </label>{type === "Rent" && (
-      <p className="helper">Rental price is per day.</p>
-    )}</div><fieldset><legend>Guarantee options</legend><p className="helper">Renters must agree to at least one option.</p>{guarantees.map((g, i) => <div className="guarantee-row" key={i}><input value={g} onChange={(e) => setGuarantees(guarantees.map((x, j) => j === i ? e.target.value : x))} /><button onClick={() => setGuarantees(guarantees.filter((_, j) => j !== i))}>Remove</button></div>)}<Button variant="secondary" onClick={() => setGuarantees([...guarantees, ""])}><Icon name="plus" /> Add guarantee option</Button></fieldset><div className="safety-alert"><Icon name="shield" /><p>Options requiring identity uploads, copies, photos, or retention of original documents will be rejected.</p></div></div>}
-    {step === 5 && <div className="review-layout"><div className="form-card">
-      <h2>{title.trim() || "Untitled listing"}</h2>
-      <p>{description.trim() || "No description added"}</p>
-    </div><div className="form-card"><h2>Ready for review</h2><SummaryRows rows={[["Type", type], ["Category", "Cameras"], ["Location", "CINEC Campus"], ["Daily price", "Rs. 750"], ["Images", "1 of 3"], ["Guarantees", String(guarantees.length)]]} /><div className="no-payment"><strong>Admin approval required</strong><p>Your listing will not be public until it passes the prohibited-item and safety review.</p></div><label className="check-row"><input type="checkbox" defaultChecked />I confirm this item follows the Terms and Prohibited Items policy.</label></div></div>}
-    <div className="wizard-actions"><Button variant="secondary" onClick={() => step === 1 ? close() : setStep(step - 1)}>Back</Button><Button onClick={() => step === 5 ? setSubmitted(true) : setStep(step + 1)}>{step === 5 ? "Submit for approval" : "Continue"} <Icon name="arrow" /></Button></div></div></main>;
-}
-
-const adminNav = ["Dashboard", "Listing Approval", "User Management", "Reports & Disputes", "Prohibited Items", "Audit Log"];
 function Admin({ navigate, section, onSection }: { navigate: (p: Page, state?: Partial<RouteState>) => void; section: string; onSection: (section: string) => void }) {
-  const [review, setReview] = useState(false); const [decision, setDecision] = useState(""); const [reason, setReason] = useState("");
-  if (review) return <main className="admin-review"><div className="admin-review-top"><button onClick={() => setReview(false)}>← Back to approval queue</button><div><Badge tone="warning">Pending approval</Badge><span>Submitted 18 minutes ago</span></div></div><div className="admin-review-grid"><section><h1>Canon EOS 80D camera kit</h1><div className="review-images"><img src={photos.camera} alt="Submitted camera" /><img src={photos.lens} alt="Submitted lens" /></div><div className="panel"><h2>Listing details</h2><SummaryRows rows={[["Listing type", "Rent"], ["Category", "Cameras"], ["Condition", "Excellent"], ["Location", "CINEC Campus"], ["Daily price", "Rs. 750"], ["Rental duration", "1–14 days"]]} /><h3>Description</h3><p>Reliable camera kit in excellent condition, ideal for student projects and campus events. Includes lens, battery, charger and padded carry bag.</p></div><div className="panel"><h2>Custom guarantee options</h2>{["Show CINEC Student ID at handover", "Sign a physical handover acknowledgement"].map(x => <div className="safe-option" key={x}><Icon name="check" /><span>{x}</span><Badge tone="success">Safety check passed</Badge></div>)}</div></section><aside><div className="panel sticky"><h2>Review checklist</h2>{["Images show the actual item", "Item is not prohibited", "Description matches images", "Price appears reasonable", "Guarantees are privacy-safe"].map(x => <label className="check-row" key={x}><input type="checkbox" defaultChecked />{x}</label>)}<hr /><h3>Owner</h3><div className="owner-card compact"><span className="avatar">KD</span><div><strong>Kasun Dissanayake</strong><Badge tone="verified">Verified</Badge><p>4.9 rating · 8 transactions</p><small>Registration: CINEC/••••/1842 · Admin only</small></div></div>{decision === "reject" && <label>Mandatory reason<textarea value={reason} onChange={e => setReason(e.target.value)} placeholder="Explain what must be changed" /></label>}<Button className="full" onClick={() => setDecision("approved")}><Icon name="check" /> Approve listing</Button><Button variant="secondary" className="full" onClick={() => setDecision("changes")}>Request changes</Button><Button variant="danger" className="full" onClick={() => decision === "reject" && reason ? setDecision("rejected") : setDecision("reject")}>Reject listing</Button>{decision && decision !== "reject" && <div className="toast-inline"><Icon name="check" />Listing {decision}. User notification and email queued.</div>}</div></aside></div></main>;
-  return <main className="portal admin"><aside className="portal-side"><Brand onClick={() => navigate("home")} /><Badge tone="neutral">Admin portal · Demo</Badge><nav>{adminNav.map(n => <button className={section === n ? "active" : ""} onClick={() => onSection(n)} key={n}><Icon name={n === "Dashboard" ? "grid" : n === "Audit Log" ? "calendar" : "shield"} />{n}</button>)}</nav><Button variant="ghost" onClick={() => navigate("home")}>← Public marketplace</Button></aside><section className="portal-main"><div className="portal-top"><div><span className="eyebrow">Vikka operations</span><h1>{section}</h1></div><span className="admin-user"><span className="avatar">AM</span> Admin M.</span></div>{section === "Dashboard" ? <AdminDashboard onReview={() => setReview(true)} onSection={onSection} /> : <AdminSection name={section} onReview={() => setReview(true)} />}</section></main>;
-}
-
-function AdminDashboard({ onReview, onSection }: { onReview: () => void; onSection: (section: string) => void }) {
-  const cardTargets: Record<string, string> = {
-    "Awaiting approval": "Listing Approval",
-    "Active users": "User Management",
-    "Open reports": "Reports & Disputes",
-    "Open disputes": "Reports & Disputes",
-    "Overdue rentals": "Reports & Disputes",
-    "Cancellation flags": "User Management",
-  };
-
-  return <><div className="stat-grid admin-stats">{[["Awaiting approval", "12", "4 today"], ["Active users", "2,418", "+38 this month"], ["Open reports", "7", "2 high priority"], ["Open disputes", "3", "Oldest: 26h"], ["Overdue rentals", "5", "Needs review"], ["Cancellation flags", "2", "Admin warning only"]].map(([a, b, c]) => <button type="button" key={a} onClick={() => onSection(cardTargets[a])}><span>{a}</span><strong>{b}</strong><small>{c}</small></button>)}</div><div className="dashboard-columns wide-left"><section className="panel"><div className="panel-title"><h2>Listing approval queue</h2><button onClick={onReview}>View all</button></div>{listings.slice(0, 4).map((l, i) => <button className="approval-row" onClick={onReview} key={l.id}><img src={l.image} alt="" /><div><strong>{l.title}</strong><span>{l.type} · {i * 12 + 6} min ago</span></div><Badge tone={i === 0 ? "warning" : "neutral"}>{i === 0 ? "Safety check" : "Pending"}</Badge><Icon name="arrow" /></button>)}</section><section className="panel risk-panel"><div className="panel-title"><h2>Needs attention</h2></div>{[["Overdue rental", "Tripod · 3 days overdue", "warning"], ["Frequent cancellations", "User U-2048 · 6 in 90 days", "danger"], ["Recently suspended", "Listing L-819 · counterfeit concern", "neutral"]].map(([a, b, t]) => <div key={a}><Badge tone={t}>{a}</Badge><p>{b}</p><button onClick={() => demoFeedback(`${a} opened for admin review.`)}>Review case →</button></div>)}</section></div></>;
-}
-
-function AdminSection({ name, onReview }: { name: string; onReview: () => void }) {
-  if (name === "Listing Approval") return <section className="panel"><div className="panel-title"><h2>12 pending listings</h2><div><select><option>All types</option></select></div></div>{listings.map(l => <button className="approval-row" onClick={onReview} key={l.id}><img src={l.image} alt="" /><div><strong>{l.title}</strong><span>{l.type} · by verified user U-1842</span></div><Badge tone="warning">Pending</Badge><Icon name="arrow" /></button>)}</section>;
-  const rows: Record<string, string[][]> = {
-    "User Management": [["U-1842 · Kasun D.", "Verified · 4.9 rating", "8 transactions"], ["U-2048 · User R.", "Frequent cancellation flag", "6 cancellations / 90 days"], ["U-2211 · Amaya P.", "Suspended", "2 open reports"]],
-    "Reports & Disputes": [["R-104 · Misleading listing", "Reported listing L-882", "Open · High"], ["D-041 · Return confirmation", "Rental B-220", "Admin review"], ["R-098 · Inappropriate review", "Review RV-510", "Investigating"]],
-    "Prohibited Items": [["Illegal drugs, weapons, stolen goods", "Core prohibited list", "Active"], ["Student IDs, bank cards, fake documents", "Identity & financial", "Active"], ["Alcohol, tobacco, dangerous chemicals", "Restricted goods", "Active"], ["Prescription medicine, counterfeit products", "Safety & authenticity", "Active"]],
-    "Audit Log": [["Admin M. · Suspended listing", "Target L-819", "Today, 10:42 · Counterfeit concern"], ["Admin S. · Approved listing", "Target L-804", "Yesterday, 16:20"], ["Admin M. · Warning issued", "Target U-2048", "Yesterday, 14:05 · Frequent cancellations"]]
-  };
-  return <section className="panel"><div className="panel-title"><h2>{name}</h2><div><input placeholder="Search records" /><Button variant="secondary">Filter</Button></div></div><div className="admin-table">{(rows[name] || []).map((r, i) => <div key={i}><strong>{r[0]}</strong><span>{r[1]}</span><Badge tone={r[2].includes("Active") ? "success" : r[2].includes("High") || r[2].includes("Suspended") ? "danger" : "neutral"}>{r[2]}</Badge><Button variant="ghost">Review</Button></div>)}</div>{name === "User Management" && <p className="helper">Registration numbers are admin-only. Passwords are never available to admins. Frequent-cancellation flags do not automatically ban users.</p>}</section>;
+  return <main className="portal admin"><aside className="portal-side"><Brand onClick={() => navigate("home")} /><Badge tone="neutral">Admin portal</Badge><nav><button onClick={() => onSection("Listing Approval")}>Listing approval</button></nav><Button variant="ghost" onClick={() => navigate("home")}>← Public marketplace</Button></aside><section className="portal-main"><h1>Listing approval</h1><LiveAdminListings /></section></main>;
 }
 
 function AdminAccessDenied({ goHome }: { goHome: () => void }) {
@@ -2081,7 +1865,7 @@ function VikkaLoadingScreen({ progress, message }: { progress: number; message: 
 }
 
 export default function App() {
-  const initialRoute: RouteState = window.history.state?.vikka ? window.history.state : { vikka: true, index: 0, page: "home", browse: defaultBrowse };
+  const initialRoute: RouteState = window.history.state?.vikka ? window.history.state : routeFromHash(window.location.hash);
   const [route, setRoute] = useState<RouteState>(initialRoute); const [browseState, setBrowseState] = useState<BrowseState>(initialRoute.browse ?? defaultBrowse); const [flow, setFlow] = useState<"rental" | "sale" | null>(null); const [loggedIn, setLoggedIn] = useState(false); const [signIn, setSignIn] = useState(false); const [feedback, setFeedback] = useState("");
   const [accountEmail, setAccountEmail] = useState("");
   const [accountName, setAccountName] = useState("");
@@ -2204,7 +1988,7 @@ export default function App() {
   const page = route.page; const selected = listings.find(item => item.id === route.listingId) ?? listings[0];
   const navigate = useCallback((nextPage: Page, state: Partial<RouteState> = {}) => {
     const next: RouteState = { ...route, ...state, vikka: true, index: route.index + 1, page: nextPage, browse: state.browse ?? browseState };
-    window.history.pushState(next, "", `#/${nextPage}`);
+    window.history.pushState(next, "", routeUrl(next));
     setRoute(next);
     window.scrollTo(0, 0);
   }, [route, browseState]);
@@ -2225,7 +2009,7 @@ export default function App() {
     window.history.replaceState(
       { ...route, browse: browseState },
       "",
-      `#/${route.page}`
+      routeUrl(route)
     );
   }, [authReady, route, browseState]);
   // Route guards (UI layer only — Supabase session + RLS remain the real
@@ -2250,7 +2034,7 @@ export default function App() {
     }
   }, [authReady, loggedIn, page, route]);
   useEffect(() => {
-    const onPop = (event: PopStateEvent) => { const next: RouteState = event.state?.vikka ? event.state : { vikka: true, index: 0, page: "home", browse: defaultBrowse }; setRoute(next); setBrowseState(next.browse ?? defaultBrowse); setFlow(null); setSignIn(false); };
+    const onPop = (event: PopStateEvent) => { const next: RouteState = event.state?.vikka ? event.state : routeFromHash(window.location.hash); setRoute(next); setBrowseState(next.browse ?? defaultBrowse); setFlow(null); setSignIn(false); };
     const onFeedback = (event: Event) => { setFeedback((event as CustomEvent<string>).detail); window.setTimeout(() => setFeedback(""), 2600); };
     window.addEventListener("popstate", onPop); window.addEventListener("vikka:feedback", onFeedback);
     return () => { window.removeEventListener("popstate", onPop); window.removeEventListener("vikka:feedback", onFeedback); };
@@ -2330,8 +2114,8 @@ export default function App() {
   const protectedAction = () => loggedIn ? setFlow(selected.type === "Rent" ? "rental" : "sale") : setSignIn(true);
   let pageContent: ReactNode;
   if (page === "home") pageContent = <Home navigate={navigate} openBrowse={openBrowse} openItem={openItem} />;
-  else if (page === "browse") pageContent = <Browse openItem={openItem} state={browseState} setState={setBrowseState} />;
-  else if (page === "detail") pageContent = <Detail item={selected} onRequest={protectedAction} guestAction={() => loggedIn ? demoFeedback("Item saved to your wishlist.") : setSignIn(true)} goBack={() => goBack("browse")} navigate={navigate} />;
+  else if (page === "browse") pageContent = <LiveBrowse key={`${browseState.tab}:${browseState.category}`} openItem={(id) => navigate("detail", { listingId: id })} initialType={browseState.tab} initialCategory={browseState.category} />;
+  else if (page === "detail") pageContent = <LiveDetail id={String(route.listingId ?? "")} back={() => goBack("browse")} />;
   else if (page === "auth") pageContent = <AuthFlow mode={route.authMode ?? "register"} setMode={(authMode) => setRoute(current => ({ ...current, authMode }))} goBack={() => goBack("home")} onHome={() => navigate("home")} done={() => { setLoggedIn(true); navigate("dashboard", { dashboardSection: "Overview" }) }} />;
   else if (page === "dashboard") pageContent = (
     <Dashboard
@@ -2345,7 +2129,7 @@ export default function App() {
       onLogout={() => void handleLogout()}
     />
   );
-  else if (page === "post") pageContent = <ListingWizard close={() => goBack("dashboard")} />;
+  else if (page === "post") pageContent = <LiveListingForm close={() => navigate("dashboard", { dashboardSection: "My Listings" })} />;
   else if (page === "admin") pageContent = !loggedIn ? null : isAdmin ? (
     <Admin navigate={navigate} section={route.adminSection ?? "Dashboard"} onSection={(adminSection) => navigate("admin", { adminSection })} />
   ) : (

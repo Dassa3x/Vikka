@@ -22,7 +22,7 @@ vi.mock("./lib/supabase", () => ({
   supabase: { auth: mockAuth },
 }));
 
-import { AuthFlow, Header, Footer } from "./App";
+import { AuthFlow, Header, Footer, routeFromHash } from "./App";
 
 type AuthMode = "register" | "login" | "forgot" | "sent" | "reset" | "exists";
 
@@ -623,5 +623,17 @@ describe("Admin navigation visibility", () => {
     await user.click(screen.getByText("Test"));
     await user.keyboard("{Escape}");
     expect(screen.getByText("Test").closest("details")).not.toHaveAttribute("open");
+  });
+});
+
+describe("Direct listing and protected links", () => {
+  it("preserves the real listing identifier in a fresh-tab detail route", () => {
+    expect(routeFromHash("#/detail/12345678-abcd-4321-abcd-123456789012")).toMatchObject({ page: "detail", listingId: "12345678-abcd-4321-abcd-123456789012" });
+  });
+  it("routes direct admin links to the protected admin page, not home", () => {
+    expect(routeFromHash("#/admin").page).toBe("admin");
+  });
+  it("does not interpret auth tokens as routes", () => {
+    expect(routeFromHash("#access_token=secret&type=recovery").page).toBe("home");
   });
 });

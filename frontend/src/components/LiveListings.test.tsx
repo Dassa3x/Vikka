@@ -1,0 +1,64 @@
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+const mocks = vi.hoisted(() => ({ create: vi.fn(), update: vi.fn(), upload: vi.fn(), submit: vi.fn(), categories: vi.fn(), browse: vi.fn(), detail: vi.fn(), own: vi.fn() }));
+vi.mock("../lib/supabase", () => ({ supabase: {} }));
+vi.mock("../services/listings", async importOriginal => ({ ...await importOriginal<object>(), createListingsService: () => ({ createDraftListing: mocks.create, updateOwnListing: mocks.update, uploadListingPhotos: mocks.upload, submitListingForReview: mocks.submit, fetchOwnListings: mocks.own }) }));
+vi.mock("../services/marketplace", async importOriginal => ({ ...await importOriginal<object>(), createMarketplaceService: () => ({ fetchCategories: mocks.categories, fetchApprovedListings: mocks.browse, fetchListingById: mocks.detail }) }));
+import { LiveListingForm, LiveDetail, LiveOwnListings } from "./LiveListings";
+const row = { id: "test-listing", title: "Camera", status: "pending", description: "Working camera with battery", location: "Malabe", listing_type: "sell" };
+beforeEach(() => {
+  vi.clearAllMocks();
+  mocks.categories.mockResolvedValue({ data: [{ id: 6, name: "Cameras" }], error: null });
+  mocks.create.mockResolvedValue({ data: row, error: null });
+  mocks.update.mockResolvedValue({ data: row, error: null });
+  mocks.upload.mockResolvedValue({ data: [], error: null });
+  mocks.submit.mockResolvedValue({ data: row, error: null });
+});
+async function fill() {
+  render(<LiveListingForm close={vi.fn()} />);
+  await screen.findByRole("option", { name: "Cameras" });
+  fireEvent.change(screen.getByLabelText("Listing title"), { target: { value: "Camera" } });
+  fireEvent.change(screen.getByLabelText("Description"), { target: { value: "Working camera with battery" } });
+  fireEvent.change(screen.getByLabelText("Category"), { target: { value: "6" } });
+  fireEvent.change(screen.getByLabelText("Condition"), { target: { value: "Good" } });
+  fireEvent.change(screen.getByLabelText("General area"), { target: { value: "Malabe" } });
+  fireEvent.change(screen.getByLabelText("Daily price (Rs.)"), { target: { value: "100" } });
+  fireEvent.click(screen.getByRole("checkbox"));
+}
+describe("Live listing submission", () => {
+  it("confirms success only after save, upload and submission", async () => {
+    await fill(); fireEvent.click(screen.getByRole("button", { name: "Submit for approval" }));
+    await screen.findByRole("heading", { name: "Your listing is awaiting admin approval" });
+    expect(mocks.create).toHaveBeenCalledTimes(1);
+    expect(mocks.upload).toHaveBeenCalledWith("test-listing", []);
+    expect(mocks.submit).toHaveBeenCalledWith("test-listing");
+  });
+  it("does not submit or pretend success after photo failure; retry uses the existing draft", async () => {
+    mocks.upload.mockResolvedValueOnce({ data: null, error: { message: "Upload failed" } });
+    await fill(); fireEvent.click(screen.getByRole("button", { name: "Submit for approval" }));
+    await screen.findByRole("alert"); expect(mocks.submit).not.toHaveBeenCalled();
+    expect(screen.queryByText("Your listing is awaiting admin approval")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Submit for approval" }));
+    await screen.findByText("Your listing is awaiting admin approval");
+    expect(mocks.create).toHaveBeenCalledTimes(1); expect(mocks.update).toHaveBeenCalledTimes(1);
+  });
+  it("does not duplicate uploaded photos when submit fails", async () => {
+    mocks.submit.mockResolvedValueOnce({ data: null, error: { message: "Try later" } });
+    await fill(); fireEvent.click(screen.getByRole("button", { name: "Submit for approval" }));
+    await screen.findByText("Try later");
+    fireEvent.click(screen.getByRole("button", { name: "Submit for approval" }));
+    await screen.findByText("Your listing is awaiting admin approval");
+    expect(mocks.upload).toHaveBeenCalledTimes(1);
+  });
+  it("shows unavailable detail instead of a sample listing", async () => {
+    mocks.detail.mockResolvedValue({ data: null, error: { message: "This listing is not available." } });
+    render(<LiveDetail id="missing" back={vi.fn()} />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("not available");
+    expect(screen.queryByText("Canon EOS 80D camera kit")).not.toBeInTheDocument();
+  });
+  it("shows the real rejection reason to the owner", async () => {
+    mocks.own.mockResolvedValue({ data: { listings: [{ ...row, status: "rejected", rejection_reason: "Add a clearer description" }] }, error: null });
+    render(<LiveOwnListings />);
+    await waitFor(() => expect(screen.getByText("Review feedback: Add a clearer description")).toBeInTheDocument());
+  });
+});

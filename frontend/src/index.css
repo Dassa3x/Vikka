@@ -1666,3 +1666,16 @@ section.handoff {
 .account-navigation-links { position: absolute; right: 0; top: 100%; z-index: 65; width: 190px; padding: 8px; border: 1px solid var(--line); border-radius: 12px; background: white; box-shadow: var(--shadow); }
 .account-navigation-links button { display: block; width: 100%; padding: 12px; text-align: left; border-radius: 8px; }
 .account-navigation-links button:hover, .account-navigation-links button:focus-visible { background: var(--mint-soft); color: var(--primary); }
+
+/* Live listing lifecycle */
+.live-listing-form { max-width: 860px; padding-top: 32px; padding-bottom: 48px; }
+.live-listing-form fieldset { border: 0; padding: 0; min-width: 0; }
+.live-card-link { display: block; width: 100%; text-align: left; }
+.live-card-link>img { width: 100%; height: 220px; object-fit: cover; }
+.live-card-link .card-content { padding: 18px; }
+.state-block, .photo-load-notice { padding: 24px; text-align: center; }
+.state-error, .photo-load-notice { color: #9c342b; background: #fff4f0; border-radius: 12px; }
+.review-images { display: flex; flex-wrap: wrap; gap: 12px; }
+.review-images img { width: min(100%, 320px); max-height: 300px; object-fit: contain; }
+.image-previews img { object-fit: cover; max-height: 180px; }
+@media (max-width: 600px) { .live-listing-form { padding-inline: 16px; } .wizard-actions { flex-wrap: wrap; } }
