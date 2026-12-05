@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { describe, expect, it } from "vitest";
 import {
+  LISTING_LOCATIONS,
   MAX_PICKUP_LOCATION,
   MAX_PHOTO_BYTES,
   buildPhotoPath,
@@ -29,6 +30,21 @@ const validDraft = {
   price: 4500,
   guaranteeOptions: ["Return in same condition"],
 };
+
+describe("listing general-area options", () => {
+  it("removes Kaduwela and Battaramulla and renames Millennium Junction", () => {
+    expect(LISTING_LOCATIONS).toEqual([
+      "CINEC Campus",
+      "Malabe",
+      "CINEC Hostel",
+      "Millennium Junction",
+      "Other",
+    ]);
+    expect(LISTING_LOCATIONS).not.toContain("Kaduwela");
+    expect(LISTING_LOCATIONS).not.toContain("Battaramulla");
+    expect(LISTING_LOCATIONS).not.toContain("Millennium City");
+  });
+});
 
 describe("parsePrice", () => {
   it("accepts a positive price for rent and sell", () => {

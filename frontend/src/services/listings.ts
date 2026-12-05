@@ -75,9 +75,7 @@ export const LISTING_LOCATIONS = [
   "CINEC Campus",
   "Malabe",
   "CINEC Hostel",
-  "Kaduwela",
-  "Millennium City",
-  "Battaramulla",
+  "Millennium Junction",
   "Other",
 ] as const;
 
