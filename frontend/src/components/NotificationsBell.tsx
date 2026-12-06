@@ -42,6 +42,7 @@ export function NotificationsBell({
   const [loadError, setLoadError] = useState("");
   const [actionError, setActionError] = useState("");
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [clearBusy, setClearBusy] = useState(false);
 
   const loadUnreadCount = useCallback(async () => {
     const version = ++countRequestVersion.current;
@@ -54,7 +55,7 @@ export function NotificationsBell({
     const version = ++previewRequestVersion.current;
     setLoading(true);
     setLoadError("");
-    const result = await safeServiceCall(() => service.fetchNotifications(false));
+    const result = await safeServiceCall(() => service.fetchNotifications(true));
     if (version !== previewRequestVersion.current) return;
     if (result.error) {
       setLoadError(result.error.message);
@@ -128,7 +129,27 @@ export function NotificationsBell({
     }
   };
 
+  const clearUnread = async () => {
+    if (actionLock.current) return;
+    actionLock.current = true;
+    setClearBusy(true);
+    setActionError("");
+    const result = await safeServiceCall(() => service.markAllRead());
+    actionLock.current = false;
+    setClearBusy(false);
+    if (result.error) {
+      setActionError(result.error.message);
+      return;
+    }
+    if (onChanged) onChanged();
+    else {
+      void loadUnreadCount();
+      void loadPreview();
+    }
+  };
+
   const countLabel = unreadCount === null ? "Notifications" : `Notifications, ${unreadCount} unread`;
+  const hasUnreadNotifications = (unreadCount ?? 0) > 0 || items.some((item) => !item.readAt);
   const preview = items.slice(0, PREVIEW_LIMIT);
 
   return (
@@ -162,7 +183,19 @@ export function NotificationsBell({
         >
           <div className="notification-bell-heading">
             <h2>Notifications</h2>
-            {unreadCount !== null && <span>{unreadCount} unread</span>}
+            <div className="notification-bell-heading-actions">
+              {unreadCount !== null && <span>{unreadCount} unread</span>}
+              {hasUnreadNotifications && <button
+                type="button"
+                className="notification-bell-clear"
+                aria-label="Clear all unread notifications from this preview"
+                title="Marks them as read. They remain on your Notifications page."
+                onClick={() => void clearUnread()}
+                disabled={loading || clearBusy || busyId !== null}
+              >
+                {clearBusy ? "Clearing…" : "Clear all"}
+              </button>}
+            </div>
           </div>
 
           {actionError && <p className="notification-bell-error" role="alert">{actionError}</p>}
@@ -174,7 +207,7 @@ export function NotificationsBell({
               <button type="button" onClick={() => { void loadUnreadCount(); void loadPreview(); }}>Try again</button>
             </div>
           ) : preview.length === 0 && previewLoaded ? (
-            <p className="notification-bell-message">You have no notifications yet.</p>
+            <p className="notification-bell-message">You’re all caught up.</p>
           ) : (
             <ul className="notification-bell-list" aria-live="polite">
               {preview.map((notification) => (
@@ -192,7 +225,7 @@ export function NotificationsBell({
                       </button>
                     )}
                     {!notification.readAt && (
-                      <button type="button" onClick={() => void markRead(notification)} disabled={busyId === notification.id}>
+                      <button type="button" onClick={() => void markRead(notification)} disabled={busyId !== null || clearBusy}>
                         {busyId === notification.id ? "Saving…" : "Mark as read"}
                       </button>
                     )}

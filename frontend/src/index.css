@@ -1759,6 +1759,10 @@ section.handoff {
 .notification-bell-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 16px 18px; border-bottom: 1px solid var(--line); }
 .notification-bell-heading h2 { margin: 0; font-size: 1.08rem; }
 .notification-bell-heading span { color: var(--muted); font-size: .77rem; font-weight: 700; }
+.notification-bell-heading-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 4px 10px; }
+.notification-bell-clear { min-height: 34px; padding: 4px 9px; border: 0; border-radius: 8px; color: var(--primary); background: var(--mint-soft); font-size: .73rem; font-weight: 700; white-space: nowrap; }
+.notification-bell-clear:hover { background: var(--mint); }
+.notification-bell-clear:disabled { opacity: .55; cursor: wait; }
 .notification-bell-list { min-height: 0; display: grid; gap: 8px; overflow-y: auto; margin: 0; padding: 12px; list-style: none; }
 .notification-bell-item { padding: 12px; border: 1px solid var(--line); border-radius: 11px; background: white; overflow-wrap: anywhere; }
 .notification-bell-item.is-unread { border-left: 4px solid var(--primary); background: #fbfdfc; }
@@ -1786,6 +1790,8 @@ section.handoff {
 }
 @media (max-width: 380px) {
   .notification-bell-floating { right: 12px; bottom: calc(12px + env(safe-area-inset-bottom)); }
+  .notification-bell-heading { flex-wrap: wrap; }
+  .notification-bell-heading-actions { margin-left: auto; }
 }
 @media (prefers-reduced-motion: reduce) {
   .notification-bell-floating { animation: none; }
