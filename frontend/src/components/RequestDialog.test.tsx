@@ -44,6 +44,7 @@ function makeService(overrides: Partial<RequestsService> = {}): RequestsService 
     submitRequest: vi.fn(async () => sent),
     respondToRequest: vi.fn(),
     cancelRequest: vi.fn(),
+    retryRequestEmail: vi.fn(async () => ok({ status: "sent" as const })),
     confirmHandover: vi.fn(),
     confirmReturn: vi.fn(),
     fetchContactDetails: vi.fn(),
@@ -250,6 +251,31 @@ describe("RequestDialog", () => {
     expect(await screen.findByRole("heading", { name: "Request sent" })).toBeInTheDocument();
     expect(screen.getByText(/requested, not reserved/i)).toBeInTheDocument();
     expect(screen.getByText(/reserved for you when the owner accepts/i)).toBeInTheDocument();
+  });
+
+  it("offers an email retry after a saved request confirmation could not be sent", async () => {
+    const user = userEvent.setup();
+    const service = makeService({
+      submitRequest: vi.fn(async () => ok({
+        id: "request-1",
+        status: "pending" as const,
+        overlapProtected: true,
+        agreedPrice: null,
+        rentalDays: null,
+        cancellationPolicy: "24h_from_acceptance_before_handover",
+        emailDelivery: { status: "failed" as const },
+      })),
+      retryRequestEmail: vi.fn(async () => ok({ status: "sent" as const })),
+    });
+    render(<RequestDialog listing={sellListing} service={service} onClose={() => {}} />);
+
+    await user.click(screen.getByRole("button", { name: "Send request" }));
+    expect(await screen.findByRole("heading", { name: "Request sent" })).toBeInTheDocument();
+    expect(screen.getByText(/couldn’t send the confirmation email/i)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Retry confirmation email" }));
+
+    await waitFor(() => expect(service.retryRequestEmail).toHaveBeenCalledWith("request-1", "request_submitted"));
+    expect(await screen.findByText(/confirmation email was sent to the requester’s account email/i)).toBeInTheDocument();
   });
 
   it("does not ask for dates on a sale and shows the server error", async () => {

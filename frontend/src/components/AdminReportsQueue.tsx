@@ -309,18 +309,30 @@ export function AdminReportsQueue({ service }: { service: ReportsService }) {
                   {evidenceError && <p className="error-text" role="alert">{evidenceError}</p>}
                   {evidence && (
                     <>
-                      <p><strong>Status:</strong> {evidence.status}</p>
                       {evidence.deleted ? (
-                        <p>This listing was permanently deleted. The report and moderation history are retained.</p>
+                        <>
+                          <dl className="admin-report-evidence-grid">
+                            <div><dt>Status</dt><dd>{evidence.status}</dd></div>
+                          </dl>
+                          <p className="admin-report-evidence-deleted">This listing was permanently deleted. The report and moderation history are retained.</p>
+                        </>
                       ) : (
                         <>
-                          <p><strong>Seller:</strong> {evidence.sellerName}</p>
-                          {evidence.categoryName && <p><strong>Category:</strong> {evidence.categoryName}</p>}
-                          {evidence.listingType && <p><strong>Type:</strong> {evidence.listingType}</p>}
-                          {formatPrice(evidence) && <p><strong>Price:</strong> Rs. {formatPrice(evidence)}</p>}
-                          {evidence.location && <p><strong>Area:</strong> {evidence.location}</p>}
-                          {evidence.condition && <p><strong>Condition:</strong> {evidence.condition}</p>}
-                          {evidence.description && <p className="request-detail" style={{ whiteSpace: "pre-wrap" }}>{evidence.description}</p>}
+                          <dl className="admin-report-evidence-grid">
+                            <div><dt>Status</dt><dd>{evidence.status}</dd></div>
+                            <div><dt>Seller</dt><dd>{evidence.sellerName}</dd></div>
+                            {evidence.categoryName && <div><dt>Category</dt><dd>{evidence.categoryName}</dd></div>}
+                            {evidence.listingType && <div><dt>Type</dt><dd>{evidence.listingType}</dd></div>}
+                            {formatPrice(evidence) && <div><dt>Price</dt><dd>Rs. {formatPrice(evidence)}</dd></div>}
+                            {evidence.location && <div><dt>Area</dt><dd>{evidence.location}</dd></div>}
+                            {evidence.condition && <div><dt>Condition</dt><dd>{evidence.condition}</dd></div>}
+                          </dl>
+                          {evidence.description && (
+                            <div className="admin-report-evidence-description">
+                              <strong>Description</strong>
+                              <p>{evidence.description}</p>
+                            </div>
+                          )}
                           {evidence.photos.length > 0 && (
                             <div className="review-images" aria-label="Listing photos">
                               {evidence.photos.map((photo) => <img key={photo.id} src={photo.url} alt={evidence.title} />)}

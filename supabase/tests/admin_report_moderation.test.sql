@@ -1,8 +1,9 @@
 begin;
 
 -- Corrective moderation, evidence review, permanent deletion and history
--- retention (migration 20261205080000_admin_report_moderation.sql).
-select plan(33);
+-- retention (migrations 20261205080000_admin_report_moderation.sql and
+-- 20261206110000_close_listing_reports_on_resubmission.sql).
+select plan(35);
 
 -- ===== Fixture =====
 insert into auth.users (id, email, email_confirmed_at, raw_user_meta_data)
@@ -167,6 +168,21 @@ select is(
   'Resubmission returns the listing to review and clears the old correction reason'
 );
 
+select set_config('request.jwt.claims', '{"sub":"af000000-0000-4000-8000-00000000000c","role":"authenticated"}', true);
+set local role authenticated;
+select is(
+  (select count(*)::int from public.admin_list_listing_reports('open') where id = 'cf000000-0000-4000-8000-000000000001'),
+  0,
+  'Seller resubmission removes the report from the active Reports queue'
+);
+select is(
+  (select status || '|' || reason || '|' || coalesce(details, '') || '|' || resolved_by::text || '|' || (resolved_at is not null)::text || '|' || resolution_note
+   from public.admin_list_listing_reports('resolved') where id = 'cf000000-0000-4000-8000-000000000001'),
+  'resolved|misleading|No clear photo of the item.|af000000-0000-4000-8000-00000000000a|true|Seller corrected and resubmitted this listing for admin approval.',
+  'The original report and a resubmission audit note remain available in resolved history'
+);
+reset role;
+
 -- ===== Permanent delete safeguards =====
 select set_config('request.jwt.claims', '{"sub":"af000000-0000-4000-8000-00000000000c","role":"authenticated"}', true);
 set local role authenticated;
@@ -272,9 +288,9 @@ select is(
 
 select is(
   (select listing_title || '|' || listing_status || '|' || reporter_name || '|' || listing_deleted::text || '|' || storage_cleanup_complete::text
-   from public.admin_list_listing_reports('open') where id = 'cf000000-0000-4000-8000-000000000001'),
+   from public.admin_list_listing_reports('resolved') where id = 'cf000000-0000-4000-8000-000000000001'),
   'Digital Multimeter|deleted|Moderation Reporter|true|true',
-  'The queue keeps deleted report context and restores reporter identity from Auth metadata'
+  'Resolved history keeps deleted report context and restores reporter identity from Auth metadata'
 );
 select is(
   (select listing_status || '|' || photo_count::text || '|' || listing_deleted::text

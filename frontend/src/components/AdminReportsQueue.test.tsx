@@ -68,6 +68,8 @@ describe("AdminReportsQueue", () => {
 
     await userEvent.click(await screen.findByRole("button", { name: "Review listing & evidence" }));
     expect(await screen.findByText("No photos were uploaded for this listing.")).toBeInTheDocument();
+    const evidenceRegion = screen.getByRole("region", { name: "Listing details and evidence" });
+    expect(evidenceRegion.querySelector(".admin-report-evidence-grid")).not.toBeNull();
     expect(screen.getByText("Working digital multimeter.")).toBeInTheDocument();
     expect(service.fetchReportEvidence).toHaveBeenCalledWith("report-1");
     expect(screen.getByText(/Reported by:/).parentElement).toHaveTextContent("Reporter One");

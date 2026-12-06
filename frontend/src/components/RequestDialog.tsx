@@ -17,6 +17,7 @@ import { RENTAL_AGREEMENT_VERSION, RENTAL_AGREEMENT_CLAUSES } from "../lib/renta
 
 import { useRef, useEffect, useState, type FormEvent } from "react";
 import { formatPrice, type ListingSummary } from "../services/marketplace";
+import { marketplaceEmailDeliveryMessage } from "../services/marketplace-emails";
 import {
   MAX_RENTAL_DAYS,
   MAX_REQUEST_MESSAGE,
@@ -163,6 +164,21 @@ export function RequestDialog({
     onSubmitted?.(response.data);
   };
 
+  const retryEmail = async () => {
+    if (!result || result.emailDelivery?.status !== "failed" || actionLock.current) return;
+    actionLock.current = true;
+    setBusy(true);
+    setError("");
+    const response = await safeServiceCall(() => service.retryRequestEmail(result.id, "request_submitted"));
+    actionLock.current = false;
+    setBusy(false);
+    if (response.error) {
+      setError(response.error.message);
+      return;
+    }
+    setResult(current => current ? { ...current, emailDelivery: response.data } : current);
+  };
+
   const days = startDate && endDate ? rentalDayCount(startDate, endDate) : null;
   const total = days !== null && listing.price > 0 ? days * listing.price : null;
 
@@ -183,6 +199,11 @@ export function RequestDialog({
               The owner has to accept or decline it. Contact details are shared only after acceptance.
               Track the result in Requests Sent.
             </p>
+            {result.emailDelivery && <p className={result.emailDelivery.status === "failed" ? "error-text" : "helper"} role={result.emailDelivery.status === "failed" ? "alert" : "status"}>
+              {marketplaceEmailDeliveryMessage(result.emailDelivery)}
+            </p>}
+            {error && <p className="error-text" role="alert">{error}</p>}
+            {result.emailDelivery?.status === "failed" && <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => void retryEmail()}>{busy ? "Retrying email…" : "Retry confirmation email"}</button>}
             {isRent && (
               <p className="helper">
                 These dates are requested, not reserved. They are reserved for you when the owner accepts.

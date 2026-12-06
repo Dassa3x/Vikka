@@ -3,6 +3,7 @@ import { RequestAftercare } from "./CommunityFeatures";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { supabase } from "../lib/supabase";
 import { createRequestsService, canCancelRequest, REQUEST_STATUS_LABELS, cancellationDeadlineIso, formatColomboDateTime, type RequestRecord, type RequestContact, type RequestsService, type RequestActionResult } from "../services/requests";
+import { marketplaceEmailDeliveryMessage } from "../services/marketplace-emails";
 import type { ServiceResult } from "../services/types";
 import type { ListingSummary } from "../services/marketplace";
 import { createListingsService } from "../services/listings";
@@ -30,6 +31,7 @@ export function LiveRequests({ section, service = requestsService }: { section: 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [emailRetry, setEmailRetry] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [contacts, setContacts] = useState<Record<string, RequestContact>>({});
   const [agreements, setAgreements] = useState<Record<string, boolean>>({});
@@ -53,14 +55,39 @@ export function LiveRequests({ section, service = requestsService }: { section: 
   useEffect(() => { mounted.current = true; void load(true); const interval = window.setInterval(() => { if (!lock.current) void load(); }, 30000); return () => { mounted.current = false; generation.current++; window.clearInterval(interval); }; }, [load]);
   async function act(id: string, operation: () => Promise<ServiceResult<RequestActionResult>>) {
     if (lock.current) return;
-    lock.current = true; setBusy(id); setError(""); setNotice("");
+    lock.current = true; setBusy(id); setError(""); setNotice(""); setEmailRetry(null);
     try {
       const result = await operation();
       if (!mounted.current) return;
       if (result.error) setError(result.error.message);
-      else { await load(); setNotice("Saved. " + REQUEST_STATUS_LABELS[result.data.status] + "."); }
+      else {
+        await load();
+        const emailDelivery = result.data.emailDelivery;
+        const emailMessage = emailDelivery ? ` ${marketplaceEmailDeliveryMessage(emailDelivery)}` : "";
+        setEmailRetry(emailDelivery?.status === "failed" && result.data.status === "cancelled" ? id : null);
+        setNotice("Saved. " + REQUEST_STATUS_LABELS[result.data.status] + "." + emailMessage);
+      }
     } catch { if (mounted.current) setError("The update could not be confirmed. Refresh before trying again."); }
     finally { lock.current = false; if (mounted.current) setBusy(null); }
+  }
+  async function retryCancellationEmail() {
+    const id = emailRetry;
+    if (!id || lock.current) return;
+    lock.current = true; setBusy(id); setError(""); setNotice("");
+    try {
+      const result = await service.retryRequestEmail(id, "request_cancelled");
+      if (!mounted.current) return;
+      if (result.error) setError(result.error.message);
+      else {
+        setEmailRetry(result.data.status === "failed" ? id : null);
+        setNotice(marketplaceEmailDeliveryMessage(result.data));
+      }
+    } catch {
+      if (mounted.current) setError("The confirmation email could not be retried. The request remains in your dashboard.");
+    } finally {
+      lock.current = false;
+      if (mounted.current) setBusy(null);
+    }
   }
   async function contact(id: string) {
     if (lock.current) return;
@@ -72,6 +99,7 @@ export function LiveRequests({ section, service = requestsService }: { section: 
   const shown = rows.filter(row => !TYPES[section] || row.requestType === TYPES[section]);
   return <section className="panel"><div className="panel-title"><h2>{section}</h2><button className="btn btn-secondary" disabled={Boolean(busy)} onClick={() => void load(true)}>Refresh</button></div><p className="helper">Updates refresh every 30 seconds. Pending requests do not reserve dates. No online payment is taken.</p>
     {error && <ErrorBlock message={error} onRetry={() => void load(true)} />}{notice && <p role="status">{notice}</p>}
+    {emailRetry && <div className="request-live-actions"><button className="btn btn-secondary" disabled={Boolean(busy)} onClick={() => void retryCancellationEmail()}>{busy === emailRetry ? "Retrying email…" : "Retry cancellation email"}</button></div>}
     {loading ? <LoadingBlock /> : !shown.length ? <p>No requests here yet.</p> : shown.map(row => {
       const requester = row.requesterId === userId;
       const owner = row.ownerId === userId;

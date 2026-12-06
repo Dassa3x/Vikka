@@ -6,7 +6,7 @@ import { AdminDashboard } from "./components/AdminDashboard";
 import { AccountModerationNotice } from "./components/AccountModerationNotice";
 import { MarketplaceRulesPanel } from "./components/MarketplaceRulesPanel";
 import type { Session } from "@supabase/supabase-js";
-import { CSSProperties, FormEvent, KeyboardEvent as ReactKeyboardEvent, ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { ChangeEvent, CSSProperties, FormEvent, KeyboardEvent as ReactKeyboardEvent, ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import handoffPusher from "./assets/handoff-pusher.png";
 import handoffReceiver from "./assets/handoff-receiver.png";
 import handoffCarton from "./assets/handoff-carton-illustrated.png";
@@ -23,7 +23,15 @@ import {
   confirmationSuccessMessage,
 } from "./lib/auth-callback";
 import { supabase } from "./lib/supabase";
-import { PROFILE_DETAILS_ENABLED } from "./lib/feature-flags";
+import { PROFILE_DETAILS_ENABLED, PROFILE_EDITOR_ENABLED } from "./lib/feature-flags";
+import {
+  fetchEditableProfile,
+  saveEditableProfile,
+  validateEditableProfile,
+  type EditableProfile,
+  type EditableProfileErrors,
+} from "./services/profile";
+import { PROFILE_PHOTO_BUCKET, PROFILE_PHOTO_URL_TTL_SECONDS } from "./services/profile";
 import {
   friendlyAuthErrorMessage,
   isEmailNotConfirmedError,
@@ -1244,6 +1252,7 @@ export function Dashboard({
   accountEmail,
   accountName,
   onLogout,
+  onAccountNameChange = () => {},
   isAdmin = false,
 }: {
   section: string;
@@ -1253,6 +1262,7 @@ export function Dashboard({
   accountEmail: string;
   accountName: string;
   onLogout: () => void;
+  onAccountNameChange?: (name: string) => void;
   isAdmin?: boolean;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
@@ -1369,7 +1379,7 @@ export function Dashboard({
         ) : ["All Requests", "Requests Sent", "Requests Received", "Rental Bookings", "Purchases", "Exchange Offers", "Donation Requests"].includes(section) ? (
           <LiveRequests key={section} section={section} />
         ) : section === "Account Settings" ? (
-          <AccountSettings accountName={accountName} accountEmail={accountEmail} />
+          <AccountSettings accountName={accountName} accountEmail={accountEmail} onNameSaved={onAccountNameChange} />
         ) : (
           <section className="panel"><h2>Section unavailable</h2><p>Choose a section from the menu to view your real activity.</p><Button onClick={() => onSection("Overview")}>Back to overview</Button></section>
         )}
@@ -1381,9 +1391,27 @@ export function Dashboard({
 function AccountSettings({
   accountName,
   accountEmail,
+  onNameSaved,
 }: {
   accountName: string;
   accountEmail: string;
+  onNameSaved: (name: string) => void;
+}) {
+  return PROFILE_EDITOR_ENABLED ? (
+    <EditableAccountSettings accountName={accountName} accountEmail={accountEmail} onNameSaved={onNameSaved} />
+  ) : (
+    <LegacyAccountSettings accountName={accountName} accountEmail={accountEmail} onNameSaved={onNameSaved} />
+  );
+}
+
+function LegacyAccountSettings({
+  accountName,
+  accountEmail,
+  onNameSaved,
+}: {
+  accountName: string;
+  accountEmail: string;
+  onNameSaved: (name: string) => void;
 }) {
   const [name, setName] = useState(accountName);
   const [saving, setSaving] = useState(false);
@@ -1433,6 +1461,7 @@ function AccountSettings({
         return;
       }
 
+      onNameSaved(nextName);
       setMessage("Name saved.");
     } catch {
       setMessage("Could not save your name. Please try again.");
@@ -1460,6 +1489,283 @@ function AccountSettings({
         {message && <p role="status">{message}</p>}
         <Button type="submit" disabled={saving}>
           {saving ? "Saving..." : "Save name"}
+        </Button>
+      </form>
+    </div>
+  );
+}
+
+function EditableAccountSettings({
+  accountName,
+  accountEmail,
+  onNameSaved,
+}: {
+  accountName: string;
+  accountEmail: string;
+  onNameSaved: (name: string) => void;
+}) {
+  const [profile, setProfile] = useState<EditableProfile>(() => ({
+    fullName: accountName,
+    phoneNumber: "",
+    birthYear: "",
+    facultyName: "",
+    cinecIdNumber: "",
+    avatarPath: null,
+  }));
+  const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
+  const [photoFile, setPhotoFile] = useState<File | null>(null);
+  const [clearPhoto, setClearPhoto] = useState(false);
+  const [photoPreview, setPhotoPreview] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<EditableProfileErrors>({});
+  const [photoError, setPhotoError] = useState("");
+  const [message, setMessage] = useState("");
+  const [profileLoading, setProfileLoading] = useState(true);
+  const [profileLoadError, setProfileLoadError] = useState(false);
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  const [saving, setSaving] = useState(false);
+  const saveLock = useRef(false);
+  const photoInput = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    setProfileLoading(true);
+    setProfileLoadError(false);
+    setMessage("");
+
+    void fetchEditableProfile(supabase).then((result) => {
+      if (!active) return;
+      if (result.error) {
+        setProfileLoadError(true);
+        setMessage(result.error.message);
+      } else {
+        setProfile(result.data.profile);
+        setAvatarUrl(result.data.avatarUrl);
+        setMessage(result.data.photoWarning ?? "");
+      }
+      setProfileLoading(false);
+    });
+
+    return () => { active = false; };
+  }, [loadAttempt]);
+
+  useEffect(() => {
+    if (!photoFile) {
+      setPhotoPreview(null);
+      return;
+    }
+    const preview = URL.createObjectURL(photoFile);
+    setPhotoPreview(preview);
+    return () => URL.revokeObjectURL(preview);
+  }, [photoFile]);
+
+  const setField = (field: keyof Omit<EditableProfile, "avatarPath">, value: string) => {
+    setProfile((current) => ({ ...current, [field]: value }));
+    setFieldErrors((current) => ({ ...current, [field]: undefined }));
+  };
+
+  const onPhotoSelected = (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.currentTarget.files?.[0];
+    if (!file) return;
+    setPhotoFile(file);
+    setClearPhoto(false);
+    setPhotoError("");
+    setMessage("");
+  };
+
+  const saveProfile = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (saveLock.current || profileLoading || profileLoadError) return;
+    const draft = {
+      fullName: profile.fullName,
+      phoneNumber: profile.phoneNumber,
+      birthYear: profile.birthYear,
+      facultyName: profile.facultyName,
+      cinecIdNumber: profile.cinecIdNumber,
+    };
+    const errors = validateEditableProfile(draft);
+    setFieldErrors(errors);
+    if (Object.keys(errors).length > 0) {
+      setMessage("Check the highlighted profile details.");
+      return;
+    }
+
+    saveLock.current = true;
+    setSaving(true);
+    setMessage("");
+    setPhotoError("");
+
+    try {
+      const result = await saveEditableProfile(supabase, draft, {
+        currentAvatarPath: profile.avatarPath,
+        photoFile,
+        clearPhoto,
+      });
+      if (result.error) {
+        setMessage(result.error.message);
+        if (result.error.fields) setFieldErrors(result.error.fields as EditableProfileErrors);
+        if (result.error.code === "invalid_photo") setPhotoError(result.error.message);
+        return;
+      }
+
+      let warning = result.data.warning;
+      if (result.data.avatarPath !== profile.avatarPath) {
+        if (!result.data.avatarPath) {
+          setAvatarUrl(null);
+        } else {
+          setAvatarUrl(null);
+          try {
+            const { data: signedPhoto, error: signedPhotoError } = await supabase.storage
+              .from(PROFILE_PHOTO_BUCKET)
+              .createSignedUrl(result.data.avatarPath, PROFILE_PHOTO_URL_TTL_SECONDS);
+            if (signedPhotoError || !signedPhoto?.signedUrl) {
+              warning ??= "Your profile was saved, but the new photo preview could not be refreshed.";
+            } else {
+              setAvatarUrl(signedPhoto.signedUrl);
+            }
+          } catch {
+            warning ??= "Your profile was saved, but the new photo preview could not be refreshed.";
+          }
+        }
+      }
+
+      setProfile((current) => ({
+        ...current,
+        fullName: draft.fullName.trim(),
+        avatarPath: result.data.avatarPath,
+      }));
+      setPhotoFile(null);
+      setClearPhoto(false);
+      if (photoInput.current) photoInput.current.value = "";
+      onNameSaved(draft.fullName.trim());
+      setFieldErrors({});
+      setPhotoError("");
+      setMessage(warning ?? "Profile saved.");
+    } catch {
+      setMessage("Could not save your profile. Please try again.");
+    } finally {
+      saveLock.current = false;
+      setSaving(false);
+    }
+  };
+
+  const initials = profile.fullName.trim().split(/\s+/).filter(Boolean).slice(0, 2)
+    .map((part) => part[0].toUpperCase()).join("") || accountEmail.slice(0, 2).toUpperCase();
+  const visiblePhoto = photoPreview ?? (clearPhoto ? null : avatarUrl);
+
+  return (
+    <div className="dashboard-columns">
+      <form className="panel form-stack profile-editor" onSubmit={saveProfile}>
+        <div>
+          <span className="eyebrow">Your account</span>
+          <h2>Profile & privacy</h2>
+          <p>Keep your contact and CINEC details current. Phone and CINEC ID are required to save.</p>
+        </div>
+        {profileLoading && <p role="status">Loading your profile…</p>}
+        {profileLoadError && (
+          <button type="button" className="profile-retry" onClick={() => setLoadAttempt((attempt) => attempt + 1)}>
+            Try loading your profile again
+          </button>
+        )}
+        <fieldset className="profile-edit-fields" disabled={profileLoading || profileLoadError || saving}>
+          <div className="profile-photo-row">
+            <div className="profile-photo-preview" aria-label="Profile photo preview">
+              {visiblePhoto
+                ? <img src={visiblePhoto} alt="Profile" />
+                : <span aria-hidden="true">{initials}</span>}
+            </div>
+            <div className="profile-photo-actions">
+              <strong>Profile photo</strong>
+              <small>JPG or PNG, up to 5 MB. Your photo is private to your account.</small>
+              <label className="profile-photo-upload">
+                Choose photo
+                <input ref={photoInput} type="file" accept="image/jpeg,image/png" onChange={onPhotoSelected} />
+              </label>
+              {photoFile && (
+                <button type="button" className="profile-text-button" onClick={() => {
+                  setPhotoFile(null);
+                  setClearPhoto(false);
+                  setPhotoError("");
+                  if (photoInput.current) photoInput.current.value = "";
+                }}>Discard selected photo</button>
+              )}
+              {!photoFile && profile.avatarPath && (
+                clearPhoto
+                  ? <button type="button" className="profile-text-button" onClick={() => setClearPhoto(false)}>Keep current photo</button>
+                  : <button type="button" className="profile-text-button" onClick={() => setClearPhoto(true)}>Remove photo</button>
+              )}
+              {photoError && <small className="field-error" role="alert">{photoError}</small>}
+            </div>
+          </div>
+          <div className="profile-editor-fields">
+            <label>
+              Full name
+              <input
+                value={profile.fullName}
+                onChange={(event) => setField("fullName", event.currentTarget.value)}
+                maxLength={100}
+                autoComplete="name"
+                aria-invalid={Boolean(fieldErrors.fullName)}
+                required
+              />
+              {fieldErrors.fullName && <small className="field-error">{fieldErrors.fullName}</small>}
+            </label>
+            <label>
+              Phone number
+              <input
+                type="tel"
+                value={profile.phoneNumber}
+                onChange={(event) => setField("phoneNumber", event.currentTarget.value)}
+                placeholder="0712 345 678"
+                autoComplete="tel"
+                aria-invalid={Boolean(fieldErrors.phoneNumber)}
+                required
+              />
+              <small>Shared with the other participant only after a request is accepted.</small>
+              {fieldErrors.phoneNumber && <small className="field-error">{fieldErrors.phoneNumber}</small>}
+            </label>
+            <label>
+              CINEC ID number
+              <input
+                value={profile.cinecIdNumber}
+                onChange={(event) => setField("cinecIdNumber", event.currentTarget.value)}
+                maxLength={80}
+                aria-invalid={Boolean(fieldErrors.cinecIdNumber)}
+                required
+              />
+              <small>Private to your account and authorized administrators; separate from your registration number.</small>
+              {fieldErrors.cinecIdNumber && <small className="field-error">{fieldErrors.cinecIdNumber}</small>}
+            </label>
+            <label>
+              Birth year <span className="optional-label">Optional</span>
+              <input
+                type="number"
+                inputMode="numeric"
+                min="1900"
+                max={new Date().getFullYear()}
+                step="1"
+                value={profile.birthYear}
+                onChange={(event) => setField("birthYear", event.currentTarget.value)}
+                aria-invalid={Boolean(fieldErrors.birthYear)}
+              />
+              {fieldErrors.birthYear && <small className="field-error">{fieldErrors.birthYear}</small>}
+            </label>
+            <label>
+              Faculty <span className="optional-label">Optional</span>
+              <input
+                value={profile.facultyName}
+                onChange={(event) => setField("facultyName", event.currentTarget.value)}
+                maxLength={120}
+                aria-invalid={Boolean(fieldErrors.facultyName)}
+              />
+              {fieldErrors.facultyName && <small className="field-error">{fieldErrors.facultyName}</small>}
+            </label>
+          </div>
+        </fieldset>
+        <p><strong>Email:</strong> {accountEmail}</p>
+        <p className="profile-privacy-note">Email, account role, and registration number are managed separately. Your CINEC ID is not used as your registration number.</p>
+        {message && <p role={profileLoadError ? "alert" : "status"}>{message}</p>}
+        <Button type="submit" disabled={saving || profileLoading || profileLoadError}>
+          {saving ? "Saving…" : "Save profile"}
         </Button>
       </form>
     </div>
@@ -1525,7 +1831,7 @@ export function InfoPage({ title, goBack, navigate }: { title: string; goBack: (
     "Terms": ["Use Vikka.lk respectfully and only for genuine campus transactions.", ["Listings require admin approval.", "Users arrange payment and collection directly.", "Prohibited or misleading listings may be removed."]],
     "Prohibited items": ["Some items cannot be listed in the campus marketplace.", ["Weapons, illegal drugs, and stolen goods", "Student IDs, bank cards, and fake documents", "Prescription medicine, alcohol, tobacco, and counterfeit products"]],
     "Help centre": ["Find help with listings, requests, returns, and account access.", ["Post an item, then track its approval in Dashboard → My Listings.", "Send a request from a listing. Track it in Requests Sent or Requests Received. Contacts appear after acceptance.", "Confirm physical handover only after the exchange happens. For rentals, report return and let the owner confirm receipt.", "Save a listing from its detail page and find it in Dashboard → Wishlist.", "Use Report this listing on a listing, or report an issue from a handed-over/completed request. Reviews are available after completion.", "Use Forgot password on the login page for account recovery."]],
-    "Contact": ["Need help using Vikka?", ["Use the in-app report path for transaction issues.", "Request and listing-review updates are available in-app. Marketplace email notifications are not enabled.", "No SMS or push notifications are used."]],
+    "Contact": ["Need help using Vikka?", ["Use the in-app report path for transaction issues.", "Request-submission and cancellation confirmations go to the requester’s account email when email delivery is configured. Acceptance, decline, and listing-review updates remain in-app.", "The dashboard remains the source of truth. No SMS or push notifications are used."]],
     "Report this listing": ["Tell the moderation team what is wrong with this listing.", ["Misleading description", "Prohibited or unsafe item", "Duplicate, unavailable, or suspicious listing"]],
     "About Vikka.lk": ["An academic-demo marketplace for renting, buying, exchanging and donating items.", ["Browse approved listings and send requests.", "Users arrange payment and collection directly.", "Campus verification is not currently available."]],
   };
@@ -1534,7 +1840,7 @@ export function InfoPage({ title, goBack, navigate }: { title: string; goBack: (
 }
 
 export function Footer({ navigate, openBrowse }: { navigate: (p: Page, state?: Partial<RouteState>) => void; openBrowse: (tab?: string) => void }) {
-  return <footer><div className="section footer-grid"><div><Brand onClick={() => navigate("home")} /><p>Rent. Sell. Exchange. Share.<br />A trusted marketplace for campus life.</p></div><div><strong>Marketplace</strong>{["Browse", "Rent", "Buy", "Exchange", "Donate"].map(x => <button onClick={() => openBrowse(x === "Browse" ? "All" : x)} key={x}>{x}</button>)}</div><div><strong>Support</strong>{["How it works", "Safety", "Help centre", "Contact"].map(x => <button onClick={() => x === "How it works" ? (navigate("home"), window.setTimeout(() => document.querySelector("#how")?.scrollIntoView(), 0)) : navigate("info", { infoTitle: x === "Safety" ? "Safety on Vikka.lk" : x })} key={x}>{x}</button>)}</div><div><strong>Legal</strong>{["Terms", "Privacy", "Rental Agreement", "Prohibited items"].map(x => x === "Rental Agreement" ? <a key={x} href="/rental-agreement.html" target="_blank" rel="noopener noreferrer">{x}</a> : <button onClick={() => navigate("info", { infoTitle: x })} key={x}>{x}</button>)}</div></div><div className="footer-bottom section"><span>© 2026 Vikka.lk · Academic demo</span></div></footer>;
+  return <footer><div className="section footer-grid"><div><Brand onClick={() => navigate("home")} /><p>Rent. Sell. Exchange. Share.<br />A trusted marketplace for campus life.</p></div><div><strong>Marketplace</strong>{["Browse", "Rent", "Buy", "Exchange", "Donate"].map(x => <button onClick={() => openBrowse(x === "Browse" ? "All" : x)} key={x}>{x}</button>)}</div><div><strong>Support</strong>{["How it works", "Safety", "Help centre", "Contact"].map(x => <button onClick={() => x === "How it works" ? (navigate("home"), window.setTimeout(() => document.querySelector("#how")?.scrollIntoView(), 0)) : navigate("info", { infoTitle: x === "Safety" ? "Safety on Vikka.lk" : x })} key={x}>{x}</button>)}</div><div><strong>Legal</strong>{["Terms", "Privacy", "Rental Agreement", "Prohibited items"].map(x => x === "Rental Agreement" ? <a key={x} href="/rental-agreement.html" target="_blank" rel="noopener noreferrer">{x}</a> : <button onClick={() => navigate("info", { infoTitle: x })} key={x}>{x}</button>)}</div></div><div className="footer-bottom section"><span>© 2026 Vikka.lk</span></div></footer>;
 }
 
 
@@ -1850,6 +2156,7 @@ export default function App() {
       onPost={() => navigate("post")}
       accountEmail={accountEmail}
       accountName={accountName}
+      onAccountNameChange={setAccountName}
       isAdmin={isAdmin}
       onLogout={() => void handleLogout()}
     />
