@@ -113,7 +113,8 @@ h3 { line-height: 1.25; }
   0%,100% { transform: translateY(0); }
   50% { transform: translateY(-10px); }
 }
-.avatar { width: 38px; height: 38px; display: inline-grid; place-items: center; flex: none; border-radius: 50%; color: var(--primary); background: var(--mint); font-weight: 700; font-size: .78rem; }
+.avatar { width: 38px; height: 38px; display: inline-grid; place-items: center; flex: none; overflow: hidden; border-radius: 50%; color: var(--primary); background: var(--mint); font-weight: 700; font-size: .78rem; }
+.avatar img { width: 100%; height: 100%; display: block; object-fit: cover; }
 .avatar-sm { width: 25px; height: 25px; font-size: .62rem; }
 .avatar-lg { width: 58px; height: 58px; font-size: 1rem; }
 .reveal { animation: reveal .65s ease both; }

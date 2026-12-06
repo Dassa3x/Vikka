@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 const profileApi = vi.hoisted(() => ({
   getUser: vi.fn(),
@@ -42,6 +42,8 @@ function configureProfile(profile: Record<string, unknown>) {
     remove: profileApi.remove,
   });
 }
+
+afterEach(() => vi.unstubAllGlobals());
 
 beforeEach(() => {
   profileApi.getUser.mockReset();
@@ -118,7 +120,7 @@ it("loads and displays a signed private profile photo", async () => {
     living_address: "No. 10, Galle Road, Matara",
     avatar_path: "42f05f77-1fc1-42d8-9d7f-d25e60f6af4d/avatar-example.png",
   });
-  render(
+  const { container } = render(
     <Dashboard
       section="Account Settings"
       navigate={vi.fn()}
@@ -134,4 +136,52 @@ it("loads and displays a signed private profile photo", async () => {
   expect(screen.getByRole("textbox", { name: /Living address/ })).toHaveValue("No. 10, Galle Road, Matara");
   expect(profileApi.createSignedUrl).toHaveBeenCalled();
   expect(screen.getByRole("img", { name: "Profile" })).toHaveAttribute("src", "https://signed.example/avatar.jpg");
+  await waitFor(() => {
+    expect(container.querySelector(".portal-profile .avatar img")).toHaveAttribute("src", "https://signed.example/avatar.jpg");
+  });
+});
+
+it("updates the left sidebar avatar after saving an uploaded profile photo", async () => {
+  configureProfile({
+    full_name: "Dasun thenura",
+    contact_phone: "+94740463580",
+    birth_year: null,
+    faculty_name: null,
+    cinec_id_number: "IFLS10",
+    living_address: null,
+    avatar_path: null,
+  });
+  vi.stubGlobal("URL", {
+    createObjectURL: vi.fn(() => "blob:profile-photo-preview"),
+    revokeObjectURL: vi.fn(),
+  });
+
+  const { container } = render(
+    <Dashboard
+      section="Account Settings"
+      navigate={vi.fn()}
+      onSection={vi.fn()}
+      onPost={vi.fn()}
+      accountEmail="member@example.com"
+      accountName="Dasun thenura"
+      onLogout={vi.fn()}
+    />,
+  );
+
+  expect(await screen.findByDisplayValue("IFLS10")).toBeInTheDocument();
+  const photo = new File(
+    [new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])],
+    "avatar.png",
+    { type: "image/png" },
+  );
+  fireEvent.change(screen.getByLabelText(/Choose photo/), { target: { files: [photo] } });
+  const form = screen.getByRole("button", { name: "Save profile" }).closest("form");
+  expect(form).not.toBeNull();
+  fireEvent.submit(form!);
+
+  expect(await screen.findByText("Profile saved.")).toHaveAttribute("role", "status");
+  expect(profileApi.upload).toHaveBeenCalledTimes(1);
+  await waitFor(() => {
+    expect(container.querySelector(".portal-profile .avatar img")).toHaveAttribute("src", "https://signed.example/avatar.jpg");
+  });
 });
