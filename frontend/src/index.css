@@ -1273,11 +1273,26 @@ section.handoff {
 }
 
 .portal-side-content .portal-profile {
+  width: 100%;
   padding: 17px 10px;
   margin-bottom: 14px;
+  color: var(--ink);
   background: white;
   border: 1px solid var(--line);
   border-radius: 14px;
+  text-align: left;
+  transition: border-color .16s, background .16s;
+}
+
+.portal-side-content .portal-profile:hover,
+.portal-side-content .portal-profile.active {
+  border-color: #b5d1c7;
+  background: var(--mint-soft);
+}
+
+.portal-side-content .portal-profile:focus-visible {
+  outline: 3px solid rgba(23, 107, 91, .24);
+  outline-offset: 2px;
 }
 
 .portal-side-content nav {
