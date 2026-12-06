@@ -1519,6 +1519,7 @@ function EditableAccountSettings({
     birthYear: "",
     facultyName: "",
     cinecIdNumber: "",
+    livingAddress: "",
     avatarPath: null,
   }));
   const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
@@ -1590,6 +1591,7 @@ function EditableAccountSettings({
       birthYear: profile.birthYear,
       facultyName: profile.facultyName,
       cinecIdNumber: profile.cinecIdNumber,
+      livingAddress: profile.livingAddress,
     };
     const errors = validateEditableProfile(draft);
     setFieldErrors(errors);
@@ -1640,6 +1642,11 @@ function EditableAccountSettings({
       setProfile((current) => ({
         ...current,
         fullName: draft.fullName.trim(),
+        phoneNumber: draft.phoneNumber.trim(),
+        birthYear: draft.birthYear.trim(),
+        facultyName: draft.facultyName.trim(),
+        cinecIdNumber: draft.cinecIdNumber.trim(),
+        livingAddress: draft.livingAddress.trim(),
         avatarPath: result.data.avatarPath,
       }));
       setPhotoFile(null);
@@ -1667,7 +1674,7 @@ function EditableAccountSettings({
         <div>
           <span className="eyebrow">Your account</span>
           <h2>Profile & privacy</h2>
-          <p>Keep your contact and CINEC details current. Phone and CINEC ID are required to save.</p>
+          <p>Keep your account details current. Phone number and CINEC ID are required; your living address stays private.</p>
         </div>
         {profileLoading && <p role="status">Loading your profile…</p>}
         {profileLoadError && (
@@ -1733,6 +1740,19 @@ function EditableAccountSettings({
               {fieldErrors.phoneNumber && <small className="field-error">{fieldErrors.phoneNumber}</small>}
             </label>
             <label>
+              Living address <span className="optional-label">Optional</span>
+              <textarea
+                value={profile.livingAddress}
+                onChange={(event) => setField("livingAddress", event.currentTarget.value)}
+                maxLength={300}
+                rows={3}
+                autoComplete="street-address"
+                aria-invalid={Boolean(fieldErrors.livingAddress)}
+              />
+              <small>Private to your account; it is not shown to other marketplace members.</small>
+              {fieldErrors.livingAddress && <small className="field-error">{fieldErrors.livingAddress}</small>}
+            </label>
+            <label>
               CINEC ID number
               <input
                 value={profile.cinecIdNumber}
@@ -1771,7 +1791,7 @@ function EditableAccountSettings({
           </div>
         </fieldset>
         <p><strong>Email:</strong> {accountEmail}</p>
-        <p className="profile-privacy-note">Email, account role, and registration number are managed separately. Your CINEC ID is not used as your registration number.</p>
+        <p className="profile-privacy-note">Email, account role, and registration number are managed separately. Your CINEC ID is not used as your registration number, and your living address is private to your account.</p>
         {message && <p role={profileLoadError ? "alert" : "status"}>{message}</p>}
         <Button type="submit" disabled={saving || profileLoading || profileLoadError}>
           {saving ? "Saving…" : "Save profile"}

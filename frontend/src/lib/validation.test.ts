@@ -4,6 +4,7 @@ import {
   MAX_CINEC_ID_NUMBER_LENGTH,
   MAX_FACULTY_NAME_LENGTH,
   MAX_FULL_NAME_LENGTH,
+  MAX_LIVING_ADDRESS_LENGTH,
   MIN_BIRTH_YEAR,
   MIN_PASSWORD_LENGTH,
   friendlyAuthErrorMessage,
@@ -16,6 +17,7 @@ import {
   validateFullName,
   validatePassword,
   validatePhoneNumber,
+  validateLivingAddress,
   validatePasswordConfirmation,
   validateTerms,
 } from "./validation";
@@ -107,6 +109,17 @@ describe("validateCinecIdNumber", () => {
     expect(validateCinecIdNumber("")).toMatch(/CINEC ID/i);
     expect(validateCinecIdNumber("CINEC-123456")).toBeNull();
     expect(validateCinecIdNumber("x".repeat(MAX_CINEC_ID_NUMBER_LENGTH + 1))).toMatch(/80 characters/);
+  });
+});
+
+describe("validateLivingAddress", () => {
+  it("allows an optional blank address and accepts a normal Sri Lankan address", () => {
+    expect(validateLivingAddress("   ")).toBeNull();
+    expect(validateLivingAddress("No. 10, Galle Road, Matara")).toBeNull();
+  });
+
+  it("enforces the address length cap", () => {
+    expect(validateLivingAddress("x".repeat(MAX_LIVING_ADDRESS_LENGTH + 1))).toMatch(/300 characters/);
   });
 });
 

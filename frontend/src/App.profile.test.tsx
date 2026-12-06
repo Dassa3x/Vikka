@@ -58,6 +58,7 @@ beforeEach(() => {
     birth_year: null,
     faculty_name: null,
     cinec_id_number: null,
+    living_address: null,
     avatar_path: null,
   });
 });
@@ -81,6 +82,7 @@ it("lets an existing member fill required phone and CINEC ID before saving", asy
   expect(screen.getByRole("textbox", { name: /Phone number/ })).toBeRequired();
   expect(screen.getByRole("textbox", { name: /CINEC ID number/ })).toBeRequired();
   expect(screen.getByRole("spinbutton", { name: /Birth year/ })).not.toBeRequired();
+  expect(screen.getByRole("textbox", { name: /Living address/ })).not.toBeRequired();
 
   const form = screen.getByRole("button", { name: "Save profile" }).closest("form");
   expect(form).not.toBeNull();
@@ -99,6 +101,7 @@ it("lets an existing member fill required phone and CINEC ID before saving", asy
     p_birth_year: null,
     p_faculty_name: null,
     p_cinec_id_number: "CINEC-2026-001",
+    p_living_address: null,
     p_avatar_path: null,
   }));
   expect(await screen.findByText("Profile saved.")).toHaveAttribute("role", "status");
@@ -112,6 +115,7 @@ it("loads and displays a signed private profile photo", async () => {
     birth_year: 2001,
     faculty_name: "Faculty of Computing",
     cinec_id_number: "CINEC-2026-009",
+    living_address: "No. 10, Galle Road, Matara",
     avatar_path: "42f05f77-1fc1-42d8-9d7f-d25e60f6af4d/avatar-example.png",
   });
   render(
@@ -127,6 +131,7 @@ it("loads and displays a signed private profile photo", async () => {
   );
 
   expect(await screen.findByDisplayValue("CINEC-2026-009")).toBeInTheDocument();
+  expect(screen.getByRole("textbox", { name: /Living address/ })).toHaveValue("No. 10, Galle Road, Matara");
   expect(profileApi.createSignedUrl).toHaveBeenCalled();
   expect(screen.getByRole("img", { name: "Profile" })).toHaveAttribute("src", "https://signed.example/avatar.jpg");
 });
