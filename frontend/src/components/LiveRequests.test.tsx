@@ -7,7 +7,7 @@ vi.mock("./CommunityFeatures", () => ({ RequestAftercare: () => null }));
 import { LiveRequests } from "./LiveRequests";
 const request = { id: "r1", listingId: "l1", listingTitle: "Camera", requesterId: "buyer", ownerId: "owner", requestType: "rent", status: "pending", rentalAgreement: { version: "rental-v1", clauses: ["Return the item on time."], item: "Camera", pickup_date: "2026-12-10", return_date: "2026-12-12", guarantee: "Visual check", daily_price: 100, total: 200 }, agreedPrice: null, ownerHandoverConfirmedAt: null, requesterHandoverConfirmedAt: null, decidedAt: null } as RequestRecord;
 function service(row = request) {
-  return { fetchSentRequests: vi.fn().mockResolvedValue({ data: [row], error: null }), fetchReceivedRequests: vi.fn().mockResolvedValue({ data: [row], error: null }), fetchAllRequests: vi.fn().mockResolvedValue({ data: [row], error: null }), respondToRequest: vi.fn().mockResolvedValue({ data: { id: row.id, status: "accepted" }, error: null }), fetchContactDetails: vi.fn(), cancelRequest: vi.fn() };
+  return { fetchSentRequests: vi.fn().mockResolvedValue({ data: [row], error: null }), fetchReceivedRequests: vi.fn().mockResolvedValue({ data: [row], error: null }), fetchAllRequests: vi.fn().mockResolvedValue({ data: [row], error: null }), respondToRequest: vi.fn().mockResolvedValue({ data: { id: row.id, status: "accepted" }, error: null }), fetchContactDetails: vi.fn(), cancelRequest: vi.fn(), retryRequestEmail: vi.fn().mockResolvedValue({ data: { status: "sent" }, error: null }) };
 }
 beforeEach(() => { getUser.mockResolvedValue({ data: { user: { id: "owner" } }, error: null }); });
 describe("Live request dashboards", () => {
@@ -29,6 +29,26 @@ describe("Live request dashboards", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Dates already booked");
     expect(screen.queryByText(/Saved\./)).not.toBeInTheDocument();
   });
+  it("offers a retry when the saved cancellation email could not be sent", async () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    const api = service({ ...request, status: "accepted", decidedAt: new Date().toISOString() });
+    api.cancelRequest.mockResolvedValue({
+      data: { id: "r1", status: "cancelled", emailDelivery: { status: "failed" } },
+      error: null,
+    } as never);
+    api.retryRequestEmail.mockResolvedValue({ data: { status: "sent" }, error: null } as never);
+    render(<LiveRequests section="Requests Received" service={api as unknown as RequestsService} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Cancel request" }));
+    await waitFor(() => expect(api.cancelRequest).toHaveBeenCalledWith("r1", undefined));
+    expect(await screen.findByRole("button", { name: "Retry cancellation email" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Retry cancellation email" }));
+
+    await waitFor(() => expect(api.retryRequestEmail).toHaveBeenCalledWith("r1", "request_cancelled"));
+    expect(screen.getByRole("status")).toHaveTextContent(/confirmation email was sent/i);
+    confirm.mockRestore();
+  });
+
   it("does not offer acceptance or contact disclosure to a pending requester", async () => {
     getUser.mockResolvedValue({ data: { user: { id: "buyer" } }, error: null });
     const api = service(); render(<LiveRequests section="Requests Sent" service={api as unknown as RequestsService} />);

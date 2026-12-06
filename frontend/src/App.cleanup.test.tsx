@@ -47,7 +47,8 @@ it("footer keeps actionable guides and a separate agreement link", () => {
   fireEvent.click(screen.getByRole("button", { name: "Help centre" }));
   expect(navigate).toHaveBeenCalledWith("info", { infoTitle: "Help centre" });
   expect(screen.getByRole("link", { name: "Rental Agreement" })).toHaveAttribute("href", "/rental-agreement.html");
-  expect(screen.getByText(/Academic demo/)).toBeInTheDocument();
+  expect(screen.getByText("© 2026 Vikka.lk")).toBeInTheDocument();
+  expect(screen.queryByText(/Academic demo/)).not.toBeInTheDocument();
 });
 it("removes the redundant search shortcut from the navigation", () => {
   const openBrowse = vi.fn();

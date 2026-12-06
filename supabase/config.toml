@@ -390,6 +390,12 @@ deno_version = 2
 [functions.listing-photo-urls]
 verify_jwt = false
 
+# This function validates the user's access token itself so unauthenticated
+# browser preflights can receive CORS headers. Database delivery RPCs remain
+# service-role-only and are called only after that validation.
+[functions.marketplace-request-emails]
+verify_jwt = false
+
 [analytics]
 enabled = true
 port = 54327

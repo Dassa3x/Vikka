@@ -24,6 +24,11 @@ import type { RentalAgreement } from "../lib/rental-agreement";
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { ListingType } from "./listings";
+import {
+  sendMarketplaceRequestEmail,
+  type MarketplaceEmailDelivery,
+  type MarketplaceRequestEmailEvent,
+} from "./marketplace-emails";
 import { fail, ok, toServiceError, type ServiceResult } from "./types";
 
 export const REQUEST_STATUSES = [
@@ -131,7 +136,14 @@ export type RequestActionResult = {
    * "24h_from_acceptance_before_handover" (CANCELLATION_POLICY_24H).
    */
   cancellationPolicy: string | null;
+  /** Result of the optional customer-facing request/cancellation email. */
+  emailDelivery?: MarketplaceEmailDelivery;
 };
+
+export type RequestEmailNotifier = (
+  requestId: string,
+  eventType: MarketplaceRequestEmailEvent,
+) => Promise<MarketplaceEmailDelivery>;
 
 export type RequestContact = {
   available: boolean;
@@ -519,7 +531,24 @@ const toActionResult = (value: unknown): RequestActionResult => {
   };
 };
 
-export function createRequestsService(client: SupabaseClient) {
+export function createRequestsService(client: SupabaseClient, emailNotifier?: RequestEmailNotifier) {
+  async function sendEmailAfterAction(
+    requestId: string,
+    eventType: MarketplaceRequestEmailEvent,
+  ): Promise<MarketplaceEmailDelivery | undefined> {
+    try {
+      if (emailNotifier) return await emailNotifier(requestId, eventType);
+      // Lightweight service fakes used by callers/tests may only implement RPC.
+      // The real Supabase client always has functions.invoke.
+      if (typeof client.functions?.invoke !== "function") return undefined;
+      return await sendMarketplaceRequestEmail(client, requestId, eventType);
+    } catch {
+      // Email is supplementary; a committed request/cancellation must remain
+      // successful and visible in the dashboard even if notification fails.
+      return { status: "failed" };
+    }
+  }
+
   async function submitRequest(
     listingId: string,
     input: SubmitRequestInput = {},
@@ -544,7 +573,9 @@ export function createRequestsService(client: SupabaseClient) {
         p_agreement_details: input.agreementDetails ?? null,
       });
       if (error) return requestError(error, "The request could not be sent.");
-      return ok(toActionResult(data));
+      const action = toActionResult(data);
+      const emailDelivery = await sendEmailAfterAction(action.id, "request_submitted");
+      return ok(emailDelivery ? { ...action, emailDelivery } : action);
     } catch (error) {
       return requestError(error, "The request could not be sent. Please try again.");
     }
@@ -577,6 +608,17 @@ export function createRequestsService(client: SupabaseClient) {
    * inside the 24-hour window that starts at acceptance; after the first
    * handover confirmation the server refuses with a clear message.
    */
+  async function retryRequestEmail(
+    requestId: string,
+    eventType: MarketplaceRequestEmailEvent,
+  ): Promise<ServiceResult<MarketplaceEmailDelivery>> {
+    const emailDelivery = await sendEmailAfterAction(requestId, eventType);
+    if (!emailDelivery) {
+      return fail({ code: "unavailable", message: "Marketplace email delivery is unavailable." });
+    }
+    return ok(emailDelivery);
+  }
+
   async function cancelRequest(requestId: string, reason?: string): Promise<ServiceResult<RequestActionResult>> {
     const trimmed = (reason ?? "").trim();
     if (trimmed.length > MAX_CANCELLATION_REASON) {
@@ -592,7 +634,9 @@ export function createRequestsService(client: SupabaseClient) {
         p_reason: trimmed || null,
       });
       if (error) return requestError(error, "The request could not be cancelled.");
-      return ok(toActionResult(data));
+      const action = toActionResult(data);
+      const emailDelivery = await sendEmailAfterAction(action.id, "request_cancelled");
+      return ok(emailDelivery ? { ...action, emailDelivery } : action);
     } catch (error) {
       return requestError(error, "The request could not be cancelled. Please try again.");
     }
@@ -889,6 +933,7 @@ export function createRequestsService(client: SupabaseClient) {
     submitRequest,
     respondToRequest,
     cancelRequest,
+    retryRequestEmail,
     confirmHandover,
     confirmReturn,
     fetchContactDetails,

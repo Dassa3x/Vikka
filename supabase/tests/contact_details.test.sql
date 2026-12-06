@@ -9,7 +9,7 @@ begin;
 --   * the registration number is never part of the response;
 --   * the phone number is format-validated, normalised to +94 form, and the
 --     response never claims it was verified;
---   * a cleared number comes back as null;
+--   * the mandatory phone number cannot be cleared after signup;
 --   * cancelled and declined requests stop sharing the details, with a clear
 --     message;
 --   * only the two participants can see them;
@@ -109,40 +109,41 @@ select is(
 select throws_ok(
   $sql$select public.set_my_contact_phone('07123456789')$sql$,
   '22023',
-  'Enter a Sri Lankan phone number',
+  'Enter a Sri Lankan phone number, for example 0712 345 678 or +94 71 234 5678',
   'An eleven-digit local number is refused'
 );
 
 select throws_ok(
   $sql$select public.set_my_contact_phone('+94 71 234 567')$sql$,
   '22023',
-  'Enter a Sri Lankan phone number',
+  'Enter a Sri Lankan phone number, for example 0712 345 678 or +94 71 234 5678',
   'A number that is one digit short is refused'
 );
 
 select throws_ok(
   $sql$select public.set_my_contact_phone('not a phone')$sql$,
   '22023',
-  'Enter a Sri Lankan phone number',
+  'Enter a Sri Lankan phone number, for example 0712 345 678 or +94 71 234 5678',
   'Free text is refused'
 );
 
-select is(
-  (select public.set_my_contact_phone('')),
-  null,
-  'An empty input clears the stored number'
+select throws_ok(
+  $sql$select public.set_my_contact_phone('')$sql$,
+  '22023',
+  'Enter a Sri Lankan phone number',
+  'An empty input cannot clear the required phone number'
 );
 
 select is(
   (select contact_phone from public.profiles where id = 'c0000000-0000-4000-8000-00000000000a'),
-  null,
-  'The stored number is gone after clearing'
+  '+94712345678',
+  'A rejected empty input leaves the saved phone number unchanged'
 );
 
 select is(
   (select public.set_my_contact_phone('0712345678')),
   '+94712345678',
-  'A number can be saved again after clearing'
+  'A required phone number can still be updated to a different valid value'
 );
 
 -- The RPC is the only write path.

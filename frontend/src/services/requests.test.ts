@@ -1,5 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   CANCELLATION_WINDOW_MS,
   MAX_CANCELLATION_REASON,
@@ -8,6 +8,7 @@ import {
   canCancelRequest,
   createRequestsService,
   isWithinCancellationWindow,
+  type RequestEmailNotifier,
   overlapsBookedRange,
   rentalDayCount,
   validateRentalDates,
@@ -85,7 +86,7 @@ describe("formatPrice", () => {
 type RpcHandler = (args: Record<string, unknown>) => { data?: unknown; error?: unknown };
 
 /** Minimal Supabase stand-in that answers RPC calls from a table of handlers. */
-function fakeRpc(handlers: Record<string, RpcHandler>) {
+function fakeRpc(handlers: Record<string, RpcHandler>, emailNotifier?: RequestEmailNotifier) {
   const calls: Array<{ name: string; args: Record<string, unknown> }> = [];
   const client = {
     rpc: async (name: string, args: Record<string, unknown>) => {
@@ -95,7 +96,7 @@ function fakeRpc(handlers: Record<string, RpcHandler>) {
       return handler(args);
     },
   } as unknown as SupabaseClient;
-  return { client, calls, service: createRequestsService(client) };
+  return { client, calls, service: createRequestsService(client, emailNotifier) };
 }
 
 const row = {
@@ -160,6 +161,28 @@ describe("createRequestsService", () => {
         args: { p_listing_id: "listing-1", p_start_date: null, p_end_date: null, p_message: "Hello", p_selected_guarantee: null, p_agreement_accepted: false, p_agreement_version: null, p_agreement_details: null },
       },
     ]);
+  });
+
+  it("sends a customer request email only after the request RPC succeeds", async () => {
+    const emailNotifier = vi.fn(async () => ({ status: "sent" as const }));
+    const fake = fakeRpc({ submit_request: () => action("pending") }, emailNotifier);
+
+    const result = await fake.service.submitRequest("listing-1", { message: "Please let me know." });
+
+    expect(result.error).toBeNull();
+    expect(result.data?.emailDelivery).toEqual({ status: "sent" });
+    expect(emailNotifier).toHaveBeenCalledWith("request-1", "request_submitted");
+  });
+
+  it("sends a requester-only cancellation email after cancellation commits", async () => {
+    const emailNotifier = vi.fn(async () => ({ status: "in_progress" as const }));
+    const fake = fakeRpc({ cancel_request: () => action("cancelled") }, emailNotifier);
+
+    const result = await fake.service.cancelRequest("request-1", "Plans changed");
+
+    expect(result.error).toBeNull();
+    expect(result.data?.emailDelivery).toEqual({ status: "in_progress" });
+    expect(emailNotifier).toHaveBeenCalledWith("request-1", "request_cancelled");
   });
 
   it("refuses a message longer than the limit without calling the server", async () => {
