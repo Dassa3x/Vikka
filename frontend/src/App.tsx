@@ -203,7 +203,6 @@ export function Header({ navigate, openBrowse, loggedIn, accountName, isAdmin }:
         <button onClick={() => { navigate("home"); setOpen(false); window.setTimeout(() => document.querySelector("#how")?.scrollIntoView(), 0); }}>How It Works</button>
       </nav>
       <div className="nav-actions">
-        <Button variant="ghost" className="icon-btn header-search" onClick={() => openBrowse()}><Icon name="search" /><span className="sr-only">Search</span></Button>
         {loggedIn ? isAdmin ? <details ref={accountRef} className="account-navigation" onKeyDown={(event) => { if (event.key === "Escape") { event.currentTarget.open = false; event.currentTarget.querySelector("summary")?.focus(); } }}>
           <summary><Icon name="user" /> <span className="account-name">{displayName}</span> <span className="nav-chevron" aria-hidden="true"><Icon name="chevron" size={16} /></span></summary>
           <div className="account-navigation-links">

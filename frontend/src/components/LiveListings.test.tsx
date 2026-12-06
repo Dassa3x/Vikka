@@ -5,11 +5,12 @@ const mocks = vi.hoisted(() => ({ create: vi.fn(), update: vi.fn(), upload: vi.f
 vi.mock("../lib/supabase", () => ({ supabase: {} }));
 vi.mock("../services/listings", async importOriginal => ({ ...await importOriginal<object>(), createListingsService: () => ({ createDraftListing: mocks.create, updateOwnListing: mocks.update, uploadListingPhotos: mocks.upload, submitListingForReview: mocks.submit, fetchOwnListings: mocks.own, fetchOwnListing: mocks.fetchOwnListing, fetchOwnListingPhotos: mocks.fetchOwnListingPhotos, removeListingPhoto: mocks.removePhoto }) }));
 vi.mock("../services/marketplace", async importOriginal => ({ ...await importOriginal<object>(), createMarketplaceService: () => ({ fetchCategories: mocks.categories, fetchApprovedListings: mocks.browse, fetchListingById: mocks.detail }) }));
-import { MarketplaceCard, ListingThumbnail, LiveListingForm, LiveDetail, LiveOwnListings } from "./LiveListings";
+import { MarketplaceCard, ListingThumbnail, LiveListingForm, LiveDetail, LiveOwnListings, LiveBrowse } from "./LiveListings";
 const row = { id: "test-listing", title: "Camera", status: "pending", description: "Working camera with battery", location: "Malabe", listing_type: "sell" };
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.categories.mockResolvedValue({ data: [{ id: 6, name: "Cameras" }], error: null });
+  mocks.browse.mockResolvedValue({ data: { listings: [], categories: [], total: 0, page: 1, pageSize: 12, photoError: null }, error: null });
   mocks.create.mockResolvedValue({ data: row, error: null });
   mocks.update.mockResolvedValue({ data: row, error: null });
   mocks.upload.mockResolvedValue({ data: [], error: null });
@@ -163,4 +164,40 @@ it("shows real item context and opens the correct listing", () => {
   expect(screen.getByText("View details")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "View Canon camera" }));
   expect(openItem).toHaveBeenCalledWith("camera-1");
+});
+
+it("opens an accessible filter drawer, applies filters, resets them, and restores focus", async () => {
+  const view = render(<LiveBrowse openItem={vi.fn()} />);
+  const filterButton = await screen.findByRole("button", { name: /Filters/ });
+  filterButton.focus();
+  fireEvent.click(filterButton);
+
+  expect(await screen.findByRole("dialog", { name: "Filters" })).toBeInTheDocument();
+  expect(document.body.style.overflow).toBe("hidden");
+  await screen.findByRole("option", { name: "Cameras" });
+  fireEvent.change(screen.getByLabelText("Listing type"), { target: { value: "rent" } });
+  await waitFor(() => expect(mocks.browse).toHaveBeenLastCalledWith(expect.objectContaining({ type: "rent" })));
+  fireEvent.change(screen.getByLabelText("Category"), { target: { value: "Cameras" } });
+  await waitFor(() => expect(mocks.browse).toHaveBeenLastCalledWith(expect.objectContaining({ categoryId: 6 })));
+  fireEvent.change(screen.getByLabelText("Sort by"), { target: { value: "price_asc" } });
+  await waitFor(() => expect(mocks.browse).toHaveBeenLastCalledWith(expect.objectContaining({ sort: "price_asc" })));
+
+  fireEvent.click(screen.getByRole("button", { name: "Clear all" }));
+  await waitFor(() => expect(mocks.browse).toHaveBeenLastCalledWith(expect.objectContaining({ search: "", type: "all", categoryId: undefined, sort: "newest", page: 1 })));
+  expect(screen.getByRole("button", { name: /Filters/ })).not.toHaveClass("has-active-filters");
+
+  fireEvent.keyDown(document, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Filters" })).not.toBeInTheDocument());
+  expect(document.body.style.overflow).toBe("");
+  expect(filterButton).toHaveFocus();
+  view.unmount();
+});
+
+it("closes the filter drawer when the user taps the outside backdrop", async () => {
+  render(<LiveBrowse openItem={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("button", { name: /Filters/ }));
+  expect(await screen.findByRole("dialog", { name: "Filters" })).toBeInTheDocument();
+  fireEvent.click(screen.getByTestId("browse-filter-backdrop"));
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Filters" })).not.toBeInTheDocument());
+  expect(document.body.style.overflow).toBe("");
 });
