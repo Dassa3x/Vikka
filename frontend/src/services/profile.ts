@@ -4,6 +4,7 @@ import {
   validateCinecIdNumber,
   validateFacultyName,
   validateFullName,
+  validateLivingAddress,
   validatePhoneNumber,
 } from "../lib/validation";
 import { detectImageType } from "./listings";
@@ -19,6 +20,7 @@ export type EditableProfile = {
   birthYear: string;
   facultyName: string;
   cinecIdNumber: string;
+  livingAddress: string;
   avatarPath: string | null;
 };
 
@@ -48,10 +50,12 @@ export function validateEditableProfile(draft: EditableProfileDraft): EditablePr
   const fullNameError = validateFullName(draft.fullName);
   const phoneError = validatePhoneNumber(draft.phoneNumber);
   const cinecIdError = validateCinecIdNumber(draft.cinecIdNumber);
+  const livingAddressError = validateLivingAddress(draft.livingAddress);
 
   if (fullNameError) errors.fullName = fullNameError;
   if (phoneError) errors.phoneNumber = phoneError;
   if (cinecIdError) errors.cinecIdNumber = cinecIdError;
+  if (livingAddressError) errors.livingAddress = livingAddressError;
 
   if (draft.birthYear.trim()) {
     const birthYearError = validateBirthYear(draft.birthYear);
@@ -77,7 +81,7 @@ export async function fetchEditableProfile(
 
     const { data, error } = await client
       .from("profiles")
-      .select("full_name, contact_phone, birth_year, faculty_name, cinec_id_number, avatar_path")
+      .select("full_name, contact_phone, birth_year, faculty_name, cinec_id_number, living_address, avatar_path")
       .eq("id", user.id)
       .single();
 
@@ -91,6 +95,7 @@ export async function fetchEditableProfile(
       birth_year: number | null;
       faculty_name: string | null;
       cinec_id_number: string | null;
+      living_address: string | null;
       avatar_path: string | null;
     };
     const profile: EditableProfile = {
@@ -99,6 +104,7 @@ export async function fetchEditableProfile(
       birthYear: row.birth_year === null ? "" : String(row.birth_year),
       facultyName: row.faculty_name ?? "",
       cinecIdNumber: row.cinec_id_number ?? "",
+      livingAddress: row.living_address ?? "",
       avatarPath: row.avatar_path,
     };
 
@@ -207,6 +213,7 @@ export async function saveEditableProfile(
       p_birth_year: draft.birthYear.trim() ? Number(draft.birthYear.trim()) : null,
       p_faculty_name: draft.facultyName.trim() || null,
       p_cinec_id_number: draft.cinecIdNumber.trim(),
+      p_living_address: draft.livingAddress.trim() || null,
       p_avatar_path: nextAvatarPath,
     });
 

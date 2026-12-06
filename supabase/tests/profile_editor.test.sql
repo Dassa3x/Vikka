@@ -2,7 +2,7 @@ begin;
 
 -- Self-service profile edits keep private fields behind a caller-scoped RPC;
 -- profile photos live in their own private bucket and owner-only storage path.
-select plan(31);
+select plan(33);
 
 -- ===== Fixture (as superuser) =====
 insert into auth.users (id, email, email_confirmed_at, raw_user_meta_data)
@@ -12,7 +12,7 @@ values
 
 update public.profiles set registration_no = 'TEST/PROFILE/EDIT/A'
 where id = 'e7000000-0000-4000-8000-00000000000a';
-update public.profiles set registration_no = 'TEST/PROFILE/EDIT/B'
+update public.profiles set registration_no = 'TEST/PROFILE/EDIT/B', living_address = 'Private address for B'
 where id = 'e7000000-0000-4000-8000-00000000000b';
 
 insert into storage.objects (bucket_id, name, owner)
@@ -24,12 +24,12 @@ values (
 
 -- ===== Function, grants, and private bucket =====
 select is(
-  has_function_privilege('anon', 'public.update_my_profile_details(text, text, integer, text, text, text)', 'EXECUTE'),
+  has_function_privilege('anon', 'public.update_my_profile_details(text, text, integer, text, text, text, text)', 'EXECUTE'),
   false,
   'Anonymous callers cannot update profile details'
 );
 select is(
-  has_function_privilege('authenticated', 'public.update_my_profile_details(text, text, integer, text, text, text)', 'EXECUTE'),
+  has_function_privilege('authenticated', 'public.update_my_profile_details(text, text, integer, text, text, text, text)', 'EXECUTE'),
   true,
   'Authenticated callers can use the profile update RPC'
 );
@@ -38,6 +38,7 @@ select ok(
   and not has_column_privilege('authenticated', 'public.profiles', 'birth_year', 'UPDATE')
   and not has_column_privilege('authenticated', 'public.profiles', 'faculty_name', 'UPDATE')
   and not has_column_privilege('authenticated', 'public.profiles', 'cinec_id_number', 'UPDATE')
+  and not has_column_privilege('authenticated', 'public.profiles', 'living_address', 'UPDATE')
   and not has_column_privilege('authenticated', 'public.profiles', 'avatar_path', 'UPDATE'),
   'No private profile field has a direct authenticated UPDATE grant'
 );
@@ -58,9 +59,10 @@ select is(
 );
 select is(
   (select coalesce(contact_phone, 'null') || '|' || coalesce(birth_year::text, 'null') || '|' ||
-          coalesce(faculty_name, 'null') || '|' || coalesce(cinec_id_number, 'null') || '|' || coalesce(avatar_path, 'null')
+          coalesce(faculty_name, 'null') || '|' || coalesce(cinec_id_number, 'null') || '|' ||
+          coalesce(living_address, 'null') || '|' || coalesce(avatar_path, 'null')
    from public.profiles where id = 'e7000000-0000-4000-8000-00000000000a'),
-  'null|null|null|null|null',
+  'null|null|null|null|null|null',
   'Legacy accounts remain valid with editable details and avatar path empty'
 );
 
@@ -69,14 +71,19 @@ select set_config('request.jwt.claims', '{"sub":"e7000000-0000-4000-8000-0000000
 set local role authenticated;
 
 select lives_ok(
-  $sql$select public.update_my_profile_details('Nimal Perera', '0712 345 678', 2002, 'Faculty of Computing', 'CINEC-2026-001', null)$sql$,
+  $sql$select public.update_my_profile_details('Nimal Perera', '0712 345 678', 2002, 'Faculty of Computing', 'CINEC-2026-001', 'No. 10, Galle Road, Matara', null)$sql$,
   'A member can save a valid profile with required phone and CINEC ID'
 );
 select is(
-  (select full_name || '|' || contact_phone || '|' || birth_year::text || '|' || faculty_name || '|' || cinec_id_number
+  (select full_name || '|' || contact_phone || '|' || birth_year::text || '|' || faculty_name || '|' || cinec_id_number || '|' || living_address
    from public.profiles where id = 'e7000000-0000-4000-8000-00000000000a'),
-  'Nimal Perera|+94712345678|2002|Faculty of Computing|CINEC-2026-001',
+  'Nimal Perera|+94712345678|2002|Faculty of Computing|CINEC-2026-001|No. 10, Galle Road, Matara',
   'The RPC trims values and stores the phone in normalized +94 form'
+);
+select is(
+  (select count(*)::integer from public.profiles where id = 'e7000000-0000-4000-8000-00000000000b'),
+  0,
+  'A member cannot read another account''s profile or residential address'
 );
 select is(
   (select registration_no from public.profiles where id = 'e7000000-0000-4000-8000-00000000000a'),
@@ -84,7 +91,7 @@ select is(
   'CINEC ID updates do not change the separate registration number'
 );
 select lives_ok(
-  $sql$select public.update_my_profile_details('Nimal Perera', '0712345678', null, null, 'CINEC-2026-001', null)$sql$,
+  $sql$select public.update_my_profile_details('Nimal Perera', '0712345678', null, null, 'CINEC-2026-001', null, null)$sql$,
   'Birth year and faculty may be cleared because they are optional'
 );
 select is(
@@ -94,27 +101,32 @@ select is(
   'Cleared optional fields are stored as null'
 );
 select throws_ok(
-  $sql$select public.update_my_profile_details('Nimal Perera', '', null, null, 'CINEC-2026-001', null)$sql$,
+  $sql$select public.update_my_profile_details('Nimal Perera', '', null, null, 'CINEC-2026-001', null, null)$sql$,
   '22023', 'Enter a Sri Lankan phone number',
   'A blank phone number cannot be saved'
 );
 select throws_ok(
-  $sql$select public.update_my_profile_details('Nimal Perera', 'not a phone', null, null, 'CINEC-2026-001', null)$sql$,
+  $sql$select public.update_my_profile_details('Nimal Perera', 'not a phone', null, null, 'CINEC-2026-001', null, null)$sql$,
   '22023', 'Enter a Sri Lankan phone number, for example 0712 345 678 or +94 71 234 5678',
   'An invalid phone number cannot be saved'
 );
 select throws_ok(
-  $sql$select public.update_my_profile_details('Nimal Perera', '0712345678', null, null, '   ', null)$sql$,
+  $sql$select public.update_my_profile_details('Nimal Perera', '0712345678', null, null, '   ', null, null)$sql$,
   '22023', 'CINEC ID number must be between 1 and 80 characters',
   'A blank CINEC ID cannot be saved'
 );
 select throws_ok(
-  $sql$select public.update_my_profile_details('Nimal Perera', '0712345678', (extract(year from current_date)::integer + 1), null, 'CINEC-2026-001', null)$sql$,
+  $sql$select public.update_my_profile_details('Nimal Perera', '0712345678', (extract(year from current_date)::integer + 1), null, 'CINEC-2026-001', null, null)$sql$,
   '22023', 'Birth year must be between 1900 and the current year',
   'A future birth year cannot be saved'
 );
 select throws_ok(
-  $sql$select public.update_my_profile_details('Nimal Perera', '0712345678', null, null, 'CINEC-2026-001', 'e7000000-0000-4000-8000-00000000000b/avatar-11111111-1111-4111-8111-111111111111.png')$sql$,
+  $sql$select public.update_my_profile_details('Nimal Perera', '0712345678', null, null, 'CINEC-2026-001', repeat('x', 301), null)$sql$,
+  '22023', 'Living address must be 300 characters or fewer',
+  'An overlong living address cannot be saved'
+);
+select throws_ok(
+  $sql$select public.update_my_profile_details('Nimal Perera', '0712345678', null, null, 'CINEC-2026-001', null, 'e7000000-0000-4000-8000-00000000000b/avatar-11111111-1111-4111-8111-111111111111.png')$sql$,
   '22023', 'Profile photo path is not valid for this account',
   'The RPC refuses an avatar stored in another user''s folder'
 );
@@ -173,7 +185,7 @@ select is(
   'The owner cannot read another member''s profile photo object'
 );
 select lives_ok(
-  $sql$select public.update_my_profile_details('Nimal Perera', '0712345678', null, null, 'CINEC-2026-001', 'e7000000-0000-4000-8000-00000000000a/avatar-22222222-2222-4222-8222-222222222222.jpg')$sql$,
+  $sql$select public.update_my_profile_details('Nimal Perera', '0712345678', null, null, 'CINEC-2026-001', null, 'e7000000-0000-4000-8000-00000000000a/avatar-22222222-2222-4222-8222-222222222222.jpg')$sql$,
   'The RPC accepts an existing avatar object in the caller''s own folder'
 );
 select is(

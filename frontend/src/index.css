@@ -2287,7 +2287,9 @@ input[type="checkbox"], input[type="radio"] {
 }
 .profile-editor-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
 .profile-editor-fields label { min-width: 0; display: grid; align-content: start; gap: 7px; }
-.profile-editor-fields input { width: 100%; }
+.profile-editor-fields input,
+.profile-editor-fields textarea { width: 100%; }
+.profile-editor-fields textarea { min-height: 96px; }
 .profile-editor-fields label > small { color: var(--muted); line-height: 1.5; }
 .profile-editor-fields label > small.field-error,
 .profile-photo-actions > .field-error { color: #9c342b; }

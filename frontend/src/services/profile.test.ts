@@ -17,6 +17,7 @@ function draft(overrides: Partial<{
   birthYear: string;
   facultyName: string;
   cinecIdNumber: string;
+  livingAddress: string;
 }> = {}) {
   return {
     fullName: "Nimal Perera",
@@ -24,6 +25,7 @@ function draft(overrides: Partial<{
     birthYear: "",
     facultyName: "",
     cinecIdNumber: "CINEC-2026-001",
+    livingAddress: "",
     ...overrides,
   };
 }
@@ -71,6 +73,12 @@ describe("editable profile validation", () => {
     expect(errors.cinecIdNumber).toMatch(/CINEC ID/i);
     expect(errors.birthYear).toBeUndefined();
     expect(errors.facultyName).toBeUndefined();
+    expect(errors.livingAddress).toBeUndefined();
+  });
+
+  it("keeps the living address optional but enforces its maximum length", () => {
+    const errors = validateEditableProfile(draft({ livingAddress: "x".repeat(301) }));
+    expect(errors.livingAddress).toMatch(/300 characters/i);
   });
 
   it("validates optional birth year and faculty when supplied", () => {
@@ -95,6 +103,7 @@ describe("profile loading and secure save", () => {
         birth_year: 2002,
         faculty_name: "Faculty of Computing",
         cinec_id_number: "CINEC-2026-001",
+        living_address: "No. 10, Galle Road, Matara",
         avatar_path: previousAvatarPath,
       },
       error: null,
@@ -109,11 +118,12 @@ describe("profile loading and secure save", () => {
       birthYear: "2002",
       facultyName: "Faculty of Computing",
       cinecIdNumber: "CINEC-2026-001",
+      livingAddress: "No. 10, Galle Road, Matara",
       avatarPath: previousAvatarPath,
     });
     expect(result.data.avatarUrl).toBe("https://signed.example/avatar.jpg");
     expect(api.from).toHaveBeenCalledWith("profiles");
-    expect(api.select).toHaveBeenCalledWith("full_name, contact_phone, birth_year, faculty_name, cinec_id_number, avatar_path");
+    expect(api.select).toHaveBeenCalledWith("full_name, contact_phone, birth_year, faculty_name, cinec_id_number, living_address, avatar_path");
     expect(api.storageFrom).toHaveBeenCalledWith(PROFILE_PHOTO_BUCKET);
     expect(api.createSignedUrl).toHaveBeenCalledWith(previousAvatarPath, 900);
   });
@@ -126,6 +136,7 @@ describe("profile loading and secure save", () => {
     const result = await saveEditableProfile(api.client, draft({
       birthYear: "2002",
       facultyName: "Faculty of Computing",
+      livingAddress: "No. 10, Galle Road, Matara",
     }), {
       currentAvatarPath: previousAvatarPath,
       photoFile: photo,
@@ -145,6 +156,7 @@ describe("profile loading and secure save", () => {
       p_birth_year: 2002,
       p_faculty_name: "Faculty of Computing",
       p_cinec_id_number: "CINEC-2026-001",
+      p_living_address: "No. 10, Galle Road, Matara",
       p_avatar_path: result.data.avatarPath,
     });
     expect(api.remove).toHaveBeenCalledWith([previousAvatarPath]);

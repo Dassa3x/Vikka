@@ -14,6 +14,7 @@ export const MIN_PASSWORD_LENGTH = 8;
 export const MAX_FULL_NAME_LENGTH = 100;
 export const MAX_FACULTY_NAME_LENGTH = 120;
 export const MAX_CINEC_ID_NUMBER_LENGTH = 80;
+export const MAX_LIVING_ADDRESS_LENGTH = 300;
 export const MIN_BIRTH_YEAR = 1900;
 
 // Practical email shape check: local@domain.tld. Deliberately does not
@@ -75,6 +76,14 @@ export function validateCinecIdNumber(rawId: string): string | null {
   if (!id) return "Enter your CINEC ID number.";
   if (id.length > MAX_CINEC_ID_NUMBER_LENGTH) {
     return `CINEC ID number must be ${MAX_CINEC_ID_NUMBER_LENGTH} characters or fewer.`;
+  }
+  return null;
+}
+
+export function validateLivingAddress(rawAddress: string): string | null {
+  const address = rawAddress.trim();
+  if (address.length > MAX_LIVING_ADDRESS_LENGTH) {
+    return `Living address must be ${MAX_LIVING_ADDRESS_LENGTH} characters or fewer.`;
   }
   return null;
 }
