@@ -4,8 +4,9 @@ import { DEFAULT_RENTAL_GUARANTEES, MAX_CUSTOM_GUARANTEE_OPTIONS, effectiveRenta
 import { ListingCommunity } from "./CommunityFeatures";
 import { RequestEntry } from "./LiveRequests";
 import { useCallback, useEffect, useState, useRef } from "react";
+import { useDialogInteraction } from "../lib/use-dialog-interaction";
 import { supabase } from "../lib/supabase";
-import { createListingsService, DEFAULT_LISTING_INPUT_LIMITS, LISTING_STATUS_LABELS, LISTING_TYPES, LISTING_CONDITIONS, LISTING_LOCATIONS, parsePrice, validateListingDraft, type ListingDraftInput, type ListingInputLimits, type ListingRecord, type ListingImageRecord } from "../services/listings";
+import { createListingsService, DEFAULT_LISTING_INPUT_LIMITS, LISTING_STATUS_LABELS, LISTING_TYPES, LISTING_TYPE_LABELS, LISTING_CONDITIONS, LISTING_LOCATIONS, parsePrice, validateListingDraft, type ListingDraftInput, type ListingInputLimits, type ListingRecord, type ListingImageRecord } from "../services/listings";
 import { createAdminService } from "../services/admin";
 import { createMarketplaceService, formatPrice, type BrowseResult, type ListingSummary, type CategoryRecord, type BrowseSort } from "../services/marketplace";
 import { createModerationService } from "../services/moderation";
@@ -247,6 +248,75 @@ export function LiveOwnListings() {
   return <section className="panel"><div className="panel-title"><h2>Your listings</h2><button className="btn btn-secondary" disabled={loading || busy} onClick={() => setVersion(v => v + 1)}>Refresh</button></div>{error && <ErrorBlock message={error} />}{loading ? <LoadingBlock /> : !error && rows.length === 0 ? <p>No listings yet. Post an item to get started.</p> : rows.map(row => <article className="panel" key={row.id}><h3>{row.title}</h3><p>{row.description}</p><p>{row.location} · {row.listing_type}</p><strong>{LISTING_STATUS_LABELS[row.status]}</strong>{row.rejection_reason && <p>Review feedback: {row.rejection_reason}</p>}{["draft", "rejected", "approved"].includes(row.status) && <button className="btn btn-secondary" disabled={busy} onClick={() => setEditing(row)}>Edit details & resubmit</button>}{row.status === "draft" && <button className="btn btn-primary" disabled={busy} onClick={() => void submit(row.id)}>Submit for approval</button>}</article>)}</section>;
 }
 
+function BrowseFilterDrawer({
+  type,
+  category,
+  sort,
+  categories,
+  resultCount,
+  isLoading,
+  hasChanges,
+  onType,
+  onCategory,
+  onSort,
+  onReset,
+  onClose,
+}: {
+  type: string;
+  category: string;
+  sort: BrowseSort;
+  categories: CategoryRecord[] | null;
+  resultCount: number;
+  isLoading: boolean;
+  hasChanges: boolean;
+  onType: (value: string) => void;
+  onCategory: (value: string) => void;
+  onSort: (value: BrowseSort) => void;
+  onReset: () => void;
+  onClose: () => void;
+}) {
+  const dialogRef = useDialogInteraction(onClose, false);
+  return <div className="browse-filter-backdrop" data-testid="browse-filter-backdrop" onClick={event => { if (event.target === event.currentTarget) onClose(); }}>
+    <aside ref={dialogRef} tabIndex={-1} id="browse-filter-drawer" className="browse-filter-drawer" role="dialog" aria-modal="true" aria-labelledby="browse-filters-title" aria-describedby="browse-filters-description">
+      <header className="browse-filter-header">
+        <div>
+          <p className="eyebrow">Refine your search</p>
+          <h2 id="browse-filters-title">Filters</h2>
+        </div>
+        <button type="button" className="browse-filter-close" onClick={onClose} aria-label="Close filters"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg></button>
+      </header>
+      <p id="browse-filters-description" className="browse-filter-description">Choose a listing type, category, or sort order.</p>
+      <div className="browse-filter-fields">
+        <label>Listing type
+          <select value={type} onChange={event => onType(event.target.value)}>
+            <option value="all">All types</option>
+            {LISTING_TYPES.map(listingType => <option key={listingType} value={listingType}>{LISTING_TYPE_LABELS[listingType]}</option>)}
+          </select>
+        </label>
+        <label>Category
+          <select value={category} onChange={event => onCategory(event.target.value)}>
+            <option>All categories</option>
+            {categories?.map(item => <option key={item.id}>{item.name}</option>)}
+          </select>
+        </label>
+        <label>Sort by
+          <select value={sort} onChange={event => onSort(event.target.value as BrowseSort)}>
+            <option value="newest">Newest first</option>
+            <option value="price_asc">Price: low to high</option>
+            <option value="price_desc">Price: high to low</option>
+          </select>
+        </label>
+      </div>
+      <footer className="browse-filter-footer">
+        <button type="button" className="btn btn-secondary" onClick={onReset} disabled={!hasChanges}>Clear all</button>
+        <button type="button" className="btn btn-primary" onClick={onClose}>
+          {isLoading ? "Updating results…" : `Show ${resultCount} ${resultCount === 1 ? "result" : "results"}`}
+        </button>
+      </footer>
+    </aside>
+  </div>;
+}
+
 export function LiveBrowse({ openItem, initialType = "All", initialCategory = "All categories", initialSearch = "", compact = false }: { openItem: (id: string) => void; initialType?: string; initialCategory?: string; initialSearch?: string; compact?: boolean }) {
   const [search, setSearch] = useState(initialSearch);
   const [type, setType] = useState(initialType === "Buy" ? "sell" : initialType.toLowerCase());
@@ -258,11 +328,62 @@ export function LiveBrowse({ openItem, initialType = "All", initialCategory = "A
   const [loading, setLoading] = useState(true);
   const [version, setVersion] = useState(0);
   const [categories, setCategories] = useState<CategoryRecord[] | null>(null);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const activeFilterCount = Number(Boolean(search.trim())) + Number(type !== "all") + Number(category !== "All categories");
+  const hasBrowseChanges = activeFilterCount > 0 || sort !== "newest";
+  const resetFilters = () => {
+    setSearch("");
+    setType("all");
+    setCategory("All categories");
+    setSort("newest");
+    setPage(1);
+  };
   useEffect(() => { let active = true; void safeServiceCall(() => marketplace.fetchCategories()).then(r => { if (active) { if (r.error) { setError(r.error.message); setLoading(false); } else setCategories(r.data); } }); return () => { active = false; }; }, [version]);
   useEffect(() => { if (!categories) return; let active = true; setLoading(true); const timer = window.setTimeout(() => { void safeServiceCall(() => marketplace.fetchApprovedListings({ search, type: type as "all" | ListingDraftInput["listingType"], categoryId: categories.find(c => c.name === category)?.id, sort, page, pageSize: compact ? 4 : 12 })).then(r => { if (!active) return; setResult(r.data); setError(r.error?.message ?? ""); setLoading(false); }); }, 200); return () => { active = false; window.clearTimeout(timer); }; }, [search, type, category, sort, page, compact, version, categories]);
-  return <section className={compact ? "" : "section"}>{!compact && <><h1>Browse the marketplace</h1><div className="split-fields"><label>Search listings<input value={search} onChange={e => { setSearch(e.target.value); setPage(1); }} /></label><label>Type<select value={type} onChange={e => { setType(e.target.value); setPage(1); }}><option value="all">All</option>{LISTING_TYPES.map(t => <option key={t}>{t}</option>)}</select></label><label>Category<select value={category} onChange={e => { setCategory(e.target.value); setPage(1); }}><option>All categories</option>{categories?.map(c => <option key={c.id}>{c.name}</option>)}</select></label><label>Sort<select value={sort} onChange={e => { setSort(e.target.value as BrowseSort); setPage(1); }}><option value="newest">Newest first</option><option value="price_asc">Price: low to high</option><option value="price_desc">Price: high to low</option></select></label></div></>}
-    {error && <ErrorBlock message={error} onRetry={() => setVersion(v => v + 1)} />}{loading ? <LoadingBlock /> : result && <>{result.photoError && <ErrorBlock message={result.photoError.message} onRetry={() => setVersion(v => v + 1)} />}{!result.listings.length && <p>No approved listings match your search.</p>}<div className="listing-grid">{result.listings.map(item => <MarketplaceCard key={item.id} item={item} openItem={openItem} />)}</div>{!compact && <div className="wizard-actions"><button className="btn btn-secondary" disabled={page === 1} onClick={() => setPage(p => p - 1)}>Previous</button><span>Page {page} · {result.total} results</span><button className="btn btn-secondary" disabled={page * result.pageSize >= result.total} onClick={() => setPage(p => p + 1)}>Next</button></div>}</>}
-  </section>;
+  return <>
+    <section className={compact ? "" : "section browse-page"}>
+      {!compact && <>
+        <div className="browse-page-heading">
+          <p className="eyebrow">Discover what your campus community has to offer</p>
+          <h1>Browse the marketplace</h1>
+        </div>
+        <div className="browse-toolbar">
+          <label className="browse-search-control">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8" /><path d="m16 16 4.5 4.5" /></svg>
+            <span className="sr-only">Search listings</span>
+            <input type="search" value={search} onChange={event => { setSearch(event.target.value); setPage(1); }} placeholder="Search listings" autoComplete="off" />
+          </label>
+          <button type="button" className={`browse-filter-trigger${activeFilterCount ? " has-active-filters" : ""}`} onClick={() => setFiltersOpen(true)} aria-haspopup="dialog" aria-expanded={filtersOpen} aria-controls="browse-filter-drawer">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16l-6.2 7.1v5.4l-3.6 1.8v-7.2L4 5Z" /></svg>
+            <span>Filters</span>
+            {activeFilterCount > 0 && <span className="browse-filter-count" aria-label={`${activeFilterCount} active`}>{activeFilterCount}</span>}
+          </button>
+        </div>
+      </>}
+      {error && <ErrorBlock message={error} onRetry={() => setVersion(v => v + 1)} />}
+      {loading ? <LoadingBlock /> : result && <>
+        {result.photoError && <ErrorBlock message={result.photoError.message} onRetry={() => setVersion(v => v + 1)} />}
+        {!compact && <div className="browse-results-bar"><span>{result.total} {result.total === 1 ? "listing" : "listings"}</span>{activeFilterCount > 0 && <button type="button" onClick={resetFilters}>Clear search &amp; filters</button>}</div>}
+        {!result.listings.length && <div className="browse-empty-state"><p>No approved listings match your search.</p>{!compact && activeFilterCount > 0 && <button type="button" className="text-link" onClick={resetFilters}>Clear search &amp; filters</button>}</div>}
+        <div className="listing-grid">{result.listings.map(item => <MarketplaceCard key={item.id} item={item} openItem={openItem} />)}</div>
+        {!compact && <div className="wizard-actions"><button className="btn btn-secondary" disabled={page === 1} onClick={() => setPage(p => p - 1)}>Previous</button><span>Page {page} · {result.total} results</span><button className="btn btn-secondary" disabled={page * result.pageSize >= result.total} onClick={() => setPage(p => p + 1)}>Next</button></div>}
+      </>}
+    </section>
+    {!compact && filtersOpen && <BrowseFilterDrawer
+      type={type}
+      category={category}
+      sort={sort}
+      categories={categories}
+      resultCount={result?.total ?? 0}
+      isLoading={loading}
+      hasChanges={hasBrowseChanges}
+      onType={value => { setType(value); setPage(1); }}
+      onCategory={value => { setCategory(value); setPage(1); }}
+      onSort={value => { setSort(value); setPage(1); }}
+      onReset={resetFilters}
+      onClose={() => setFiltersOpen(false)}
+    />}
+  </>;
 }
 
 export function LiveDetail({ id, back, onLogin = back }: { id: string; back: () => void; onLogin?: () => void }) {

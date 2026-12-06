@@ -49,6 +49,12 @@ it("footer keeps actionable guides and a separate agreement link", () => {
   expect(screen.getByRole("link", { name: "Rental Agreement" })).toHaveAttribute("href", "/rental-agreement.html");
   expect(screen.getByText(/Academic demo/)).toBeInTheDocument();
 });
+it("removes the redundant search shortcut from the navigation", () => {
+  const openBrowse = vi.fn();
+  render(<Header navigate={vi.fn()} openBrowse={openBrowse} loggedIn={false} accountName="" isAdmin={false} />);
+  expect(screen.queryByRole("button", { name: "Search" })).not.toBeInTheDocument();
+  expect(openBrowse).not.toHaveBeenCalled();
+});
 it("keeps an explicitly styled guest login action available for narrow navigation", () => {
   const navigate = vi.fn();
   render(<Header navigate={navigate} openBrowse={vi.fn()} loggedIn={false} accountName="" isAdmin={false} />);
