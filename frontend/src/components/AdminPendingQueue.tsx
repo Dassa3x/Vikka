@@ -130,11 +130,17 @@ export function AdminPendingQueue({
   if (selected) {
     return (
       <section className="admin-review-grid" aria-label="Listing review">
-        <div>
-          <button type="button" className="back-link" onClick={() => setSelectedId(null)}>
-            ← Back to approval queue
-          </button>
-          <h1>{selected.title}</h1>
+        <div className="admin-review-main">
+          <header className="admin-review-heading">
+            <button type="button" className="back-link" onClick={() => setSelectedId(null)}>
+              ← Back to approval queue
+            </button>
+            <h1>{selected.title}</h1>
+            <p className="review-submitted-by">
+              <span>Submitted by</span>
+              <strong>{selected.sellerName || "Unknown seller"}</strong>
+            </p>
+          </header>
 
           {selected.photos.length > 0 ? (
             <div className="review-images">
@@ -151,8 +157,8 @@ export function AdminPendingQueue({
             <p className="error-text">This listing was submitted without photos.</p>
           )}
 
-          <div className="panel">
-            <h2>Listing details</h2>
+          <section className="panel admin-review-section" aria-labelledby="review-details-heading">
+            <h2 id="review-details-heading">Listing details</h2>
             <Rows
               rows={[
                 ["Listing type", selected.typeLabel],
@@ -163,12 +169,20 @@ export function AdminPendingQueue({
                 ["Submitted", relativeTime(selected.createdAt)],
               ]}
             />
-            <h3>Description</h3>
-            <p>{selected.description || "No description."}</p>
-          </div>
+          </section>
 
-          <div className="panel">
-            <h2>Guarantee options</h2>
+          <section className="panel admin-review-section review-description" aria-labelledby="review-description-heading">
+            <div className="review-description-intro">
+              <h2 id="review-description-heading">Description</h2>
+              <p className="helper">Details provided by the seller about this item.</p>
+            </div>
+            <p className="review-description-copy">
+              {selected.description || "The seller did not provide a description."}
+            </p>
+          </section>
+
+          <section className="panel admin-review-section" aria-labelledby="review-guarantee-heading">
+            <h2 id="review-guarantee-heading">Guarantee options</h2>
             {selected.guaranteeOptions.length === 0 ? (
               <p className="helper">The seller did not offer any guarantee option.</p>
             ) : (
@@ -179,11 +193,11 @@ export function AdminPendingQueue({
                 </div>
               ))
             )}
-          </div>
+          </section>
         </div>
 
-        <aside>
-          <div className="panel sticky">
+        <aside className="admin-review-aside" aria-label="Review decision">
+          <div className="panel sticky admin-review-decision">
             <h2>Decision</h2>
 
             {isOwnListing && (

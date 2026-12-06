@@ -5,6 +5,7 @@ import path from 'node:path'
 
 import siteConfiguration from './.figma/make/site.json'
 import { isProfileDetailsEnabledForBuild } from './src/lib/profile-details-rollout.ts'
+import { isPendingListingSellerNamesEnabledForBuild } from './src/lib/pending-seller-names-rollout.ts'
 
 
 // Vite config — https://vitejs.dev/config/
@@ -17,10 +18,17 @@ export default defineConfig(({ mode }) => {
     VITE_PROFILE_DETAILS_ENABLED: process.env.VITE_PROFILE_DETAILS_ENABLED,
     VITE_SUPABASE_URL: process.env.VITE_SUPABASE_URL,
   })
+  const pendingSellerNamesEnabled = isPendingListingSellerNamesEnabledForBuild({
+    CF_PAGES: process.env.CF_PAGES,
+    CF_PAGES_BRANCH: process.env.CF_PAGES_BRANCH,
+    VITE_PENDING_LISTING_SELLER_NAMES_ENABLED: process.env.VITE_PENDING_LISTING_SELLER_NAMES_ENABLED,
+    VITE_SUPABASE_URL: process.env.VITE_SUPABASE_URL,
+  })
 
   return {
     define: {
       __VIKKA_PROFILE_DETAILS_ENABLED__: JSON.stringify(profileDetailsEnabled),
+      __VIKKA_PENDING_LISTING_SELLER_NAMES_ENABLED__: JSON.stringify(pendingSellerNamesEnabled),
     },
     base: process.env.FIGMA_PUBLIC_URL ? `${process.env.FIGMA_PUBLIC_URL}/` : '/',
     build: {

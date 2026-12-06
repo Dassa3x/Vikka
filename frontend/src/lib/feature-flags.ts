@@ -6,3 +6,12 @@ export const PROFILE_DETAILS_ENABLED =
   typeof __VIKKA_PROFILE_DETAILS_ENABLED__ === "undefined"
     ? true
     : __VIKKA_PROFILE_DETAILS_ENABLED__;
+
+// Pending-review submitter names require a restricted database RPC that is
+// intentionally staged before any migration is authorized for production.
+declare const __VIKKA_PENDING_LISTING_SELLER_NAMES_ENABLED__: boolean;
+
+export const PENDING_LISTING_SELLER_NAMES_ENABLED =
+  typeof __VIKKA_PENDING_LISTING_SELLER_NAMES_ENABLED__ === "undefined"
+    ? true
+    : __VIKKA_PENDING_LISTING_SELLER_NAMES_ENABLED__;
