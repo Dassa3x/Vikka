@@ -26,6 +26,7 @@ import { supabase } from "./lib/supabase";
 import { PROFILE_DETAILS_ENABLED, PROFILE_EDITOR_ENABLED } from "./lib/feature-flags";
 import {
   fetchEditableProfile,
+  fetchEditableProfileAvatarUrl,
   saveEditableProfile,
   validateEditableProfile,
   type EditableProfile,
@@ -1266,10 +1267,40 @@ export function Dashboard({
   isAdmin?: boolean;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
+  const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
+  const avatarUpdateGeneration = useRef(0);
+  const onAvatarUrlChange = useCallback((url: string | null) => {
+    avatarUpdateGeneration.current += 1;
+    setAvatarUrl(url);
+  }, []);
   const initials =
     accountName.trim().split(/\s+/).filter(Boolean).slice(0, 2)
       .map((part) => part[0].toUpperCase()).join("") ||
     accountEmail.slice(0, 2).toUpperCase();
+
+  useEffect(() => {
+    if (!PROFILE_EDITOR_ENABLED) return;
+    let active = true;
+    const startGeneration = avatarUpdateGeneration.current;
+    void fetchEditableProfileAvatarUrl(supabase).then((url) => {
+      if (active && avatarUpdateGeneration.current === startGeneration) setAvatarUrl(url);
+    });
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    if (!PROFILE_EDITOR_ENABLED || !avatarUrl) return;
+    let active = true;
+    const timer = window.setInterval(() => {
+      void fetchEditableProfileAvatarUrl(supabase).then((url) => {
+        if (active && url) onAvatarUrlChange(url);
+      });
+    }, PROFILE_PHOTO_URL_TTL_SECONDS * 800);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [avatarUrl, onAvatarUrlChange]);
 
   return (
     <main className="portal">
@@ -1311,7 +1342,9 @@ export function Dashboard({
               setMenuOpen(false);
             }}
           >
-            <span className="avatar" aria-hidden="true">{initials}</span>
+            <span className="avatar" aria-hidden="true">
+              {avatarUrl ? <img src={avatarUrl} alt="" /> : initials}
+            </span>
             <div>
               <strong>{accountName || "Your account"}</strong>
               <small>Account</small>
@@ -1388,7 +1421,12 @@ export function Dashboard({
         ) : ["All Requests", "Requests Sent", "Requests Received", "Rental Bookings", "Purchases", "Exchange Offers", "Donation Requests"].includes(section) ? (
           <LiveRequests key={section} section={section} />
         ) : section === "Account Settings" ? (
-          <AccountSettings accountName={accountName} accountEmail={accountEmail} onNameSaved={onAccountNameChange} />
+          <AccountSettings
+            accountName={accountName}
+            accountEmail={accountEmail}
+            onNameSaved={onAccountNameChange}
+            onAvatarUrlChange={onAvatarUrlChange}
+          />
         ) : (
           <section className="panel"><h2>Section unavailable</h2><p>Choose a section from the menu to view your real activity.</p><Button onClick={() => onSection("Overview")}>Back to overview</Button></section>
         )}
@@ -1401,13 +1439,20 @@ function AccountSettings({
   accountName,
   accountEmail,
   onNameSaved,
+  onAvatarUrlChange,
 }: {
   accountName: string;
   accountEmail: string;
   onNameSaved: (name: string) => void;
+  onAvatarUrlChange: (url: string | null) => void;
 }) {
   return PROFILE_EDITOR_ENABLED ? (
-    <EditableAccountSettings accountName={accountName} accountEmail={accountEmail} onNameSaved={onNameSaved} />
+    <EditableAccountSettings
+      accountName={accountName}
+      accountEmail={accountEmail}
+      onNameSaved={onNameSaved}
+      onAvatarUrlChange={onAvatarUrlChange}
+    />
   ) : (
     <LegacyAccountSettings accountName={accountName} accountEmail={accountEmail} onNameSaved={onNameSaved} />
   );
@@ -1508,10 +1553,12 @@ function EditableAccountSettings({
   accountName,
   accountEmail,
   onNameSaved,
+  onAvatarUrlChange,
 }: {
   accountName: string;
   accountEmail: string;
   onNameSaved: (name: string) => void;
+  onAvatarUrlChange: (url: string | null) => void;
 }) {
   const [profile, setProfile] = useState<EditableProfile>(() => ({
     fullName: accountName,
@@ -1550,13 +1597,14 @@ function EditableAccountSettings({
       } else {
         setProfile(result.data.profile);
         setAvatarUrl(result.data.avatarUrl);
+        onAvatarUrlChange(result.data.avatarUrl);
         setMessage(result.data.photoWarning ?? "");
       }
       setProfileLoading(false);
     });
 
     return () => { active = false; };
-  }, [loadAttempt]);
+  }, [loadAttempt, onAvatarUrlChange]);
 
   useEffect(() => {
     if (!photoFile) {
@@ -1622,8 +1670,10 @@ function EditableAccountSettings({
       if (result.data.avatarPath !== profile.avatarPath) {
         if (!result.data.avatarPath) {
           setAvatarUrl(null);
+          onAvatarUrlChange(null);
         } else {
           setAvatarUrl(null);
+          onAvatarUrlChange(null);
           try {
             const { data: signedPhoto, error: signedPhotoError } = await supabase.storage
               .from(PROFILE_PHOTO_BUCKET)
@@ -1632,6 +1682,7 @@ function EditableAccountSettings({
               warning ??= "Your profile was saved, but the new photo preview could not be refreshed.";
             } else {
               setAvatarUrl(signedPhoto.signedUrl);
+              onAvatarUrlChange(signedPhoto.signedUrl);
             }
           } catch {
             warning ??= "Your profile was saved, but the new photo preview could not be refreshed.";

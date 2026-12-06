@@ -2,6 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   fetchEditableProfile,
+  fetchEditableProfileAvatarUrl,
   MAX_PROFILE_PHOTO_BYTES,
   PROFILE_PHOTO_BUCKET,
   saveEditableProfile,
@@ -93,6 +94,15 @@ describe("profile loading and secure save", () => {
 
   beforeEach(() => {
     api = fakeClient();
+  });
+
+  it("loads a short-lived URL for the caller's private profile photo", async () => {
+    api.single.mockResolvedValue({ data: { avatar_path: previousAvatarPath }, error: null });
+
+    await expect(fetchEditableProfileAvatarUrl(api.client)).resolves.toBe("https://signed.example/avatar.jpg");
+    expect(api.from).toHaveBeenCalledWith("profiles");
+    expect(api.select).toHaveBeenCalledWith("avatar_path");
+    expect(api.createSignedUrl).toHaveBeenCalledWith(previousAvatarPath, 900);
   });
 
   it("loads private profile details and signs only the owner's avatar", async () => {

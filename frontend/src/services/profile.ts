@@ -69,6 +69,32 @@ export function validateEditableProfile(draft: EditableProfileDraft): EditablePr
   return errors;
 }
 
+/** Fetches only the caller's private avatar path and returns a short-lived URL for the sidebar. */
+export async function fetchEditableProfileAvatarUrl(client: SupabaseClient): Promise<string | null> {
+  try {
+    const { data: { user }, error: userError } = await client.auth.getUser();
+    if (userError || !user) return null;
+
+    const { data, error } = await client
+      .from("profiles")
+      .select("avatar_path")
+      .eq("id", user.id)
+      .single();
+    if (error || !data) return null;
+
+    const avatarPath = (data as { avatar_path: string | null }).avatar_path;
+    if (!avatarPath) return null;
+
+    const { data: signedPhoto, error: signedPhotoError } = await client.storage
+      .from(PROFILE_PHOTO_BUCKET)
+      .createSignedUrl(avatarPath, PROFILE_PHOTO_URL_TTL_SECONDS);
+    if (signedPhotoError || !signedPhoto?.signedUrl) return null;
+    return signedPhoto.signedUrl;
+  } catch {
+    return null;
+  }
+}
+
 /** Fetches only the caller's private profile and signs its private avatar. */
 export async function fetchEditableProfile(
   client: SupabaseClient,
