@@ -8,6 +8,7 @@
  */
 
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { PENDING_LISTING_SELLER_NAMES_ENABLED } from "../lib/feature-flags";
 import { effectiveRentalGuarantees } from "../lib/guarantees";
 import { LISTING_TYPE_LABELS, type ListingRecord, type ListingType } from "./listings";
 import { fetchSignedPhotos, type ListingPhoto } from "./photos";
@@ -18,6 +19,7 @@ export type ModerationDecision = "approved" | "rejected";
 export type PendingListing = {
   id: string;
   sellerId: string;
+  sellerName: string;
   title: string;
   description: string;
   type: ListingType;
@@ -58,6 +60,23 @@ export const MAX_REJECTION_REASON = 1000;
 
 const LISTING_COLUMNS =
   "id, seller_id, title, description, category_id, listing_type, price, price_period, location, condition, status, rejection_reason, guarantee_options, guarantee_options_explicit, created_at, updated_at";
+
+type PendingListingRecord = Pick<
+  ListingRecord,
+  | "id"
+  | "seller_id"
+  | "title"
+  | "description"
+  | "category_id"
+  | "listing_type"
+  | "price"
+  | "price_period"
+  | "location"
+  | "condition"
+  | "guarantee_options"
+  | "guarantee_options_explicit"
+  | "created_at"
+> & { seller_name?: string | null };
 
 /** Messages written by the moderation functions are safe to show as they are. */
 function decisionError(error: unknown, fallback: string): ServiceResult<never> {
@@ -103,11 +122,23 @@ export function createModerationService(client: SupabaseClient) {
       const access = await requireAdmin();
       if (access.error) return fail(access.error);
 
-      const { data, error } = await client
-        .from("listings")
-        .select(LISTING_COLUMNS)
-        .eq("status", "pending")
-        .order("created_at", { ascending: true });
+      let data: unknown;
+      let error: unknown;
+      if (PENDING_LISTING_SELLER_NAMES_ENABLED) {
+        const response = await client.rpc("admin_list_pending_listings");
+        data = response.data;
+        error = response.error;
+      } else {
+        // Older production databases do not yet have the admin-only name RPC.
+        // Keep their existing review queue usable without exposing seller IDs.
+        const response = await client
+          .from("listings")
+          .select(LISTING_COLUMNS)
+          .eq("status", "pending")
+          .order("created_at", { ascending: true });
+        data = response.data;
+        error = response.error;
+      }
 
       if (error) {
         return fail(
@@ -119,7 +150,7 @@ export function createModerationService(client: SupabaseClient) {
         );
       }
 
-      const rows = (data ?? []) as ListingRecord[];
+      const rows = (data ?? []) as PendingListingRecord[];
       if (rows.length === 0) return ok({ listings: [], photoError: null });
 
       const { data: categories } = await client.from("categories").select("id, name");
@@ -136,6 +167,7 @@ export function createModerationService(client: SupabaseClient) {
         listings: rows.map((row) => ({
           id: row.id,
           sellerId: row.seller_id,
+          sellerName: row.seller_name?.trim() || (PENDING_LISTING_SELLER_NAMES_ENABLED ? "Unknown seller" : "Seller name unavailable"),
           title: row.title,
           description: row.description ?? "",
           type: row.listing_type,

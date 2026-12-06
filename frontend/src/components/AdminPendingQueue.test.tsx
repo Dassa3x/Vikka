@@ -8,6 +8,7 @@ import { fail, ok } from "../services/types";
 const listing: PendingListing = {
   id: "listing-1",
   sellerId: "seller-1",
+  sellerName: "Mira Fernando",
   title: "Scientific calculator",
   description: "Used for one semester.",
   type: "sell",
@@ -52,6 +53,11 @@ describe("AdminPendingQueue", () => {
     await user.click(screen.getByRole("button", { name: /Scientific calculator/ }));
 
     expect(screen.getByRole("heading", { name: "Scientific calculator" })).toBeInTheDocument();
+    expect(screen.getByText("Submitted by")).toBeInTheDocument();
+    expect(screen.getByText("Mira Fernando")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Description" })).toBeInTheDocument();
+    expect(screen.getByText("Details provided by the seller about this item.")).toBeInTheDocument();
+    expect(screen.getByText("Used for one semester.")).toBeInTheDocument();
     expect(screen.getByText("Return in same condition")).toBeInTheDocument();
     expect(screen.getByAltText("Submitted photo of Scientific calculator")).toBeInTheDocument();
   });
