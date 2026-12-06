@@ -1301,13 +1301,22 @@ export function Dashboard({
             Back to marketplace
           </button>
 
-          <div className="portal-profile">
-            <span className="avatar">{initials}</span>
+          <button
+            type="button"
+            className={`portal-profile ${section === "Account Settings" ? "active" : ""}`}
+            aria-label="Edit your profile"
+            aria-current={section === "Account Settings" ? "page" : undefined}
+            onClick={() => {
+              onSection("Account Settings");
+              setMenuOpen(false);
+            }}
+          >
+            <span className="avatar" aria-hidden="true">{initials}</span>
             <div>
               <strong>{accountName || "Your account"}</strong>
               <small>Account</small>
             </div>
-          </div>
+          </button>
 
           <nav aria-label="Dashboard navigation">
             {dashboardNav.map((group) => (

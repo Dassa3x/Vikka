@@ -28,6 +28,12 @@ it("routes category choices using current catalogue names", () => {
   expect(browse).toHaveBeenCalledWith("All", "Cameras & Accessories");
   expect(screen.queryByRole("menuitem", { name: "Furniture" })).not.toBeInTheDocument();
 });
+it("opens profile settings when the account card is clicked", () => {
+  const section = vi.fn();
+  render(<Dashboard section="Unknown" navigate={vi.fn()} onSection={section} onPost={vi.fn()} accountEmail="test@example.com" accountName="Test" onLogout={vi.fn()} />);
+  fireEvent.click(screen.getByRole("button", { name: "Edit your profile" }));
+  expect(section).toHaveBeenCalledWith("Account Settings");
+});
 it("unknown dashboard sections never show sample requests or fake actions", () => {
   const section = vi.fn();
   render(<Dashboard section="Unknown" navigate={vi.fn()} onSection={section} onPost={vi.fn()} accountEmail="test@example.com" accountName="Test" onLogout={vi.fn()} />);
