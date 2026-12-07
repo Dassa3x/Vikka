@@ -684,6 +684,15 @@ legend { margin-bottom: 10px; font-weight: 700; }
 .admin-listing-card .request-actions { flex-wrap:wrap; align-items:center; }
 .admin-search-row { display:grid; grid-template-columns:auto minmax(160px,1fr) auto; gap:10px; align-items:center; margin:14px 0; }
 .admin-search-row label { color:var(--muted); font-size:.87rem; font-weight:650; }
+.admin-user-header-actions { display:flex; align-items:center; gap:10px; }
+.admin-user-total { min-width:180px; display:grid; gap:2px; padding:8px 13px; border:1px solid var(--line); border-radius:12px; background:var(--paper); }
+.admin-user-total span { color:var(--muted); font-size:.76rem; font-weight:650; }
+.admin-user-total strong { font:700 1.55rem/1.1 "Outfit"; }
+.admin-user-results-summary { display:flex; align-items:center; justify-content:space-between; gap:12px; margin:10px 0; }
+.admin-user-results-summary p { margin:0; }
+.admin-user-pagination { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-top:10px; padding-top:14px; border-top:1px solid var(--line); color:var(--muted); font-size:.85rem; }
+.admin-user-pagination>div { display:flex; gap:8px; }
+.admin-user-pagination .btn { min-height:38px; }
 .admin-user-result { width:100%; display:grid; grid-template-columns:1.2fr 1fr auto; align-items:center; gap:12px; padding:14px 8px; border:0; border-top:1px solid var(--line); color:var(--ink); background:transparent; text-align:left; }
 .admin-user-result:hover,.admin-user-result.active { background:var(--mint-soft); }
 .admin-user-result>span:first-child { display:grid; gap:3px; overflow-wrap:anywhere; }
@@ -2140,6 +2149,11 @@ input[type="checkbox"], input[type="radio"] {
 @media (max-width: 760px) {
   .admin-metric-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
   .admin-search-row { grid-template-columns:1fr; align-items:stretch; }
+  .admin-user-header-actions { width:100%; justify-content:space-between; }
+  .admin-user-total { flex:1; }
+  .admin-user-results-summary,.admin-user-pagination { align-items:flex-start; flex-direction:column; }
+  .admin-user-pagination>div { width:100%; }
+  .admin-user-pagination .btn { flex:1; }
   .admin-user-result { grid-template-columns:1fr; align-items:start; gap:5px; }
   .admin-profile-grid { grid-template-columns:1fr; }
   .admin-activity-heading { grid-template-columns:1fr; gap:9px; }

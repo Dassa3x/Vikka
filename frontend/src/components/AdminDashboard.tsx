@@ -15,6 +15,7 @@ const admin = createAdminService(supabase);
 const moderation = createModerationService(supabase);
 const reports = createReportsService(supabase);
 const requests = createRequestsService(supabase);
+const ADMIN_USER_PAGE_SIZE = 25;
 
 const dateTime = (value: string | null | undefined): string => value
   ? new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "Asia/Colombo" }).format(new Date(value))
@@ -158,7 +159,9 @@ function UsersManager() {
   const [query, setQuery] = useState("");
   const [searched, setSearched] = useState("");
   const [users, setUsers] = useState<AdminUser[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [totalUsers, setTotalUsers] = useState<number | null>(null);
+  const [pageOffset, setPageOffset] = useState(0);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [selected, setSelected] = useState<AdminUser | null>(null);
   const [details, setDetails] = useState<AdminUserDetails | null>(null);
@@ -169,16 +172,49 @@ function UsersManager() {
   const [busy, setBusy] = useState(false);
   const actionLock = useRef(false);
   const detailRequestId = useRef(0);
-  async function search(event?: FormEvent) {
-    event?.preventDefault();
-    if (query.trim().length < 2) { setError("Enter at least 2 characters to search by name or email."); return; }
+  const directoryRequestId = useRef(0);
+
+  const loadUsersPage = useCallback(async (offset = 0) => {
+    const requestId = ++directoryRequestId.current;
     detailRequestId.current += 1;
-    setLoading(true); setError(""); setSelected(null); setDetails(null); setDetailsLoading(false); setHistory([]); setSearched(query.trim());
-    const result = await safeServiceCall(() => admin.searchUsers(query));
+    setLoading(true); setError(""); setSelected(null); setDetails(null); setDetailsLoading(false); setHistory([]); setSearched("");
+    const result = await safeServiceCall(() => admin.fetchUsersPage(ADMIN_USER_PAGE_SIZE, offset));
+    if (requestId !== directoryRequestId.current) return;
+    setLoading(false);
+    if (result.error) { setUsers([]); setError(result.error.message); }
+    else { setUsers(result.data.users); setTotalUsers(result.data.totalUsers); setPageOffset(offset); }
+  }, []);
+
+  const runUserSearch = useCallback(async (searchTerm: string) => {
+    const trimmed = searchTerm.trim();
+    if (trimmed.length < 2) { setError("Enter at least 2 characters to search by name or email."); return; }
+    const requestId = ++directoryRequestId.current;
+    detailRequestId.current += 1;
+    setLoading(true); setError(""); setSelected(null); setDetails(null); setDetailsLoading(false); setHistory([]); setSearched(trimmed);
+    const result = await safeServiceCall(() => admin.searchUsers(trimmed));
+    if (requestId !== directoryRequestId.current) return;
     setLoading(false);
     if (result.error) { setUsers([]); setError(result.error.message); }
     else setUsers(result.data);
+  }, []);
+
+  useEffect(() => { void loadUsersPage(0); }, [loadUsersPage]);
+
+  async function search(event?: FormEvent) {
+    event?.preventDefault();
+    await runUserSearch(query);
   }
+
+  async function refreshUsers() {
+    if (searched) await runUserSearch(searched);
+    else await loadUsersPage(pageOffset);
+  }
+
+  async function showAllUsers() {
+    setQuery("");
+    await loadUsersPage(0);
+  }
+
   async function chooseUser(user: AdminUser) {
     const requestId = ++detailRequestId.current;
     setSelected(user); setDetails(null); setDetailsLoading(PROFILE_DETAILS_ENABLED); setHistory([]);
@@ -195,6 +231,7 @@ function UsersManager() {
     if (!historyResult.error) setHistory(historyResult.data);
     setError([detailsResult?.error?.message, historyResult.error?.message].filter(Boolean).join(" "));
   }
+
   async function saveModeration(event: FormEvent) {
     event.preventDefault();
     if (!selected || actionLock.current) return;
@@ -203,7 +240,7 @@ function UsersManager() {
     const result = await safeServiceCall(() => admin.moderateUser(target.userId, action, reason));
     if (result.error) { setError(result.error.message); actionLock.current = false; setBusy(false); return; }
     setReason("");
-    await search();
+    await refreshUsers();
     const requestId = ++detailRequestId.current;
     setSelected({ ...target, suspended: result.data.suspended, suspensionReason: result.data.suspended ? target.suspensionReason : null });
     setAction(result.data.suspended ? "restored" : "warning");
@@ -223,16 +260,26 @@ function UsersManager() {
     actionLock.current = false; setBusy(false);
   }
   const selectedFromResults = selected ? users.find(user => user.userId === selected.userId) ?? selected : null;
-  return <section className="panel">
-    <div className="panel-title"><div><h2>Users</h2><p className="helper">Search by name or account email. Warnings, suspensions, and restores are recorded with the admin and reason.</p></div></div>
-    <form className="admin-search-row" onSubmit={event => void search(event)}><label htmlFor="admin-user-search">Name or email</label><input id="admin-user-search" value={query} onChange={event => setQuery(event.target.value)} minLength={2} maxLength={160} placeholder="Search users" /><button className="btn btn-primary" disabled={loading || query.trim().length < 2}>{loading ? "Searching…" : "Search"}</button></form>
+  return <section className="panel admin-users-panel">
+    <div className="panel-title admin-users-title">
+      <div><h2>Users</h2><p className="helper">Latest registered accounts appear first. Search by name or email; unconfirmed accounts are included. Warnings, suspensions, and restores are recorded with the admin and reason.</p></div>
+      <div className="admin-user-header-actions">
+        <div className="admin-user-total" aria-live="polite"><span>Total registered users</span><strong>{totalUsers === null ? "—" : new Intl.NumberFormat("en-LK").format(totalUsers)}</strong></div>
+        <button type="button" className="btn btn-secondary" disabled={loading} onClick={() => void refreshUsers()}>Refresh</button>
+      </div>
+    </div>
+    <form className="admin-search-row" onSubmit={event => void search(event)}><label htmlFor="admin-user-search">Name or email</label><input id="admin-user-search" value={query} onChange={event => setQuery(event.target.value)} minLength={2} maxLength={160} placeholder="Search users" /><button className="btn btn-primary" disabled={loading || query.trim().length < 2}>{loading ? searched ? "Searching…" : "Loading…" : "Search"}</button></form>
     {error && <ErrorBlock message={error} />}
-    {searched && !loading && !error && <p className="helper">Results for “{searched}” ({users.length})</p>}
-    {users.map(user => <button type="button" className={`admin-user-result ${selected?.userId === user.userId ? "active" : ""}`} key={user.userId} onClick={() => void chooseUser(user)}>
+    {searched && !loading && !error && <div className="admin-user-results-summary"><p className="helper">Results for “{searched}” ({users.length} shown; search returns up to 50 matches).</p><button type="button" className="btn btn-secondary" onClick={() => void showAllUsers()}>Show all users</button></div>}
+    {loading ? <LoadingBlock label={searched ? "Searching user accounts…" : "Loading user accounts…"} /> : !error && users.length === 0 ? <p className="request-filter-empty">{searched ? `No user accounts match “${searched}”.` : "No user accounts have been registered yet."}</p> : !error && users.map(user => <button type="button" className={`admin-user-result ${selected?.userId === user.userId ? "active" : ""}`} key={user.userId} onClick={() => void chooseUser(user)}>
       <span><strong>{user.fullName}</strong><small>{user.email}</small></span>
       <span>{user.role} · {user.emailConfirmed ? "Email confirmed" : "Unconfirmed"}</span>
       <span className={user.suspended ? "status-suspended" : "status-active"}>{user.suspended ? "Suspended" : "Active"} · {user.warningCount} warning{user.warningCount === 1 ? "" : "s"}</span>
     </button>)}
+    {!searched && !loading && !error && totalUsers !== null && totalUsers > ADMIN_USER_PAGE_SIZE && <nav className="admin-user-pagination" aria-label="User list pages">
+      <span>Showing {users.length === 0 ? 0 : pageOffset + 1}–{Math.min(pageOffset + users.length, totalUsers)} of {new Intl.NumberFormat("en-LK").format(totalUsers)} registered users</span>
+      <div><button type="button" className="btn btn-secondary" disabled={pageOffset === 0} onClick={() => void loadUsersPage(Math.max(0, pageOffset - ADMIN_USER_PAGE_SIZE))}>Previous page</button><button type="button" className="btn btn-secondary" disabled={pageOffset + ADMIN_USER_PAGE_SIZE >= totalUsers} onClick={() => void loadUsersPage(pageOffset + ADMIN_USER_PAGE_SIZE)}>Next page</button></div>
+    </nav>}
     {selectedFromResults && <article className="panel admin-user-detail">
       <h3>{details?.profile.fullName ?? selectedFromResults.fullName}</h3>
       <p>{details?.profile.email ?? selectedFromResults.email} · {details?.profile.role ?? selectedFromResults.role}</p>

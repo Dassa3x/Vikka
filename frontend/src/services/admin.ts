@@ -43,6 +43,11 @@ export type AdminUser = {
   warningCount: number;
 };
 
+export type AdminUserPage = {
+  users: AdminUser[];
+  totalUsers: number;
+};
+
 export type AdminUserProfile = AdminUser & {
   phoneNumber: string | null;
   birthYear: number | null;
@@ -189,6 +194,21 @@ const nullableNumeric = (value: unknown): number | null => {
 const nullableString = (value: unknown): string | null =>
   value === null || value === undefined ? null : String(value);
 
+function mapAdminUserRow(row: Record<string, unknown>): AdminUser {
+  return {
+    userId: String(row.user_id),
+    fullName: String(row.full_name ?? "Unknown"),
+    email: String(row.email ?? ""),
+    role: String(row.role ?? "buyer"),
+    emailConfirmed: row.email_confirmed === true,
+    createdAt: String(row.account_created_at ?? ""),
+    lastSignInAt: row.last_sign_in_at == null ? null : String(row.last_sign_in_at),
+    suspended: row.suspended === true,
+    suspensionReason: row.suspension_reason == null ? null : String(row.suspension_reason),
+    warningCount: numeric(row.warning_count),
+  };
+}
+
 function mapSettings(value: unknown): MarketplaceSettings {
   const row = value as {
     marketplace_rules?: string;
@@ -300,24 +320,34 @@ export function createAdminService(client: SupabaseClient) {
     }
   }
 
+  async function fetchUsersPage(pageSize = 25, offset = 0): Promise<ServiceResult<AdminUserPage>> {
+    if (!Number.isInteger(pageSize) || pageSize < 1 || pageSize > 50) {
+      return fail({ code: "validation", message: "Choose a user-list page size from 1 to 50." });
+    }
+    if (!Number.isInteger(offset) || offset < 0) {
+      return fail({ code: "validation", message: "The user-list offset must be a non-negative whole number." });
+    }
+    try {
+      const { data, error } = await client.rpc("admin_list_users", { p_limit: pageSize, p_offset: offset });
+      if (error) return adminError(error, "The user list could not be loaded.");
+      const response = data as { total_users?: unknown; users?: unknown } | null;
+      if (!response || !Array.isArray(response.users)) throw new Error("Unconfirmed user list response");
+      return ok({
+        totalUsers: numeric(response.total_users),
+        users: response.users.map(row => mapAdminUserRow(row as Record<string, unknown>)),
+      });
+    } catch (error) {
+      return adminError(error, "The user list could not be loaded. Please try again.");
+    }
+  }
+
   async function searchUsers(query: string): Promise<ServiceResult<AdminUser[]>> {
     const trimmed = query.trim();
     if (trimmed.length < 2 || trimmed.length > 160) return fail({ code: "validation", message: "Enter at least 2 characters to search users." });
     try {
       const { data, error } = await client.rpc("admin_search_users", { p_query: trimmed });
       if (error) return adminError(error, "Users could not be searched.");
-      return ok(((data ?? []) as Array<Record<string, unknown>>).map(row => ({
-        userId: String(row.user_id),
-        fullName: String(row.full_name ?? "Unknown"),
-        email: String(row.email ?? ""),
-        role: String(row.role ?? "buyer"),
-        emailConfirmed: row.email_confirmed === true,
-        createdAt: String(row.account_created_at ?? ""),
-        lastSignInAt: row.last_sign_in_at == null ? null : String(row.last_sign_in_at),
-        suspended: row.suspended === true,
-        suspensionReason: row.suspension_reason == null ? null : String(row.suspension_reason),
-        warningCount: numeric(row.warning_count),
-      })));
+      return ok(((data ?? []) as Array<Record<string, unknown>>).map(mapAdminUserRow));
     } catch (error) {
       return adminError(error, "Users could not be searched. Please try again.");
     }
@@ -543,6 +573,7 @@ export function createAdminService(client: SupabaseClient) {
     fetchHiddenListings,
     hideListing,
     restoreHiddenListing,
+    fetchUsersPage,
     searchUsers,
     fetchUserDetails,
     moderateUser,
