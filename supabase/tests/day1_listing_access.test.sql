@@ -2,7 +2,7 @@ begin;
 
 -- Day 1 - Malsha + Dulakmi: who can read, create and change listings and photos.
 
-select plan(28);
+select plan(29);
 
 -- ===== Fixture (as superuser) =====
 -- The two sellers are confirmed students with a registration number, so the
@@ -27,6 +27,13 @@ values
   ('b3000000-0000-4000-8000-000000000001', 'a3000000-0000-4000-8000-00000000000a', 'A draft', (select id from public.categories where slug = 'electronics'), 'sell', 1000, null, 'Malabe', 'Good', 'draft'),
   ('b3000000-0000-4000-8000-000000000002', 'a3000000-0000-4000-8000-00000000000a', 'A pending', (select id from public.categories where slug = 'electronics'), 'rent', 750, 'day', 'Malabe', 'Good', 'pending'),
   ('b3000000-0000-4000-8000-000000000003', 'a3000000-0000-4000-8000-00000000000a', 'A approved', (select id from public.categories where slug = 'electronics'), 'donate', 0, null, 'Malabe', 'Good', 'pending');
+
+update public.listings
+set listing_fee_status = case when listing_type = 'donate' then 'donation' else 'legacy_exempt' end,
+    listing_fee_policy_version = case when listing_type = 'donate' then 1 else 0 end
+where id in ('b3000000-0000-4000-8000-000000000002', 'b3000000-0000-4000-8000-000000000003');
+insert into public.listing_fee_accounts (seller_id, reserved_listing_id, reserved_at)
+values ('a3000000-0000-4000-8000-00000000000a', 'b3000000-0000-4000-8000-000000000002', now());
 
 insert into public.listing_images (listing_id, storage_path, sort_order)
 values
@@ -199,10 +206,17 @@ select throws_ok(
   'An owner cannot approve their own listing'
 );
 
-select lives_ok(
+select throws_ok(
   $sql$update public.listings set status = 'pending'
        where id = 'b3000000-0000-4000-8000-000000000001'$sql$,
-  'An owner can move their own draft to pending'
+  '42501',
+  'Confirm the current listing fee before submitting for admin review',
+  'An owner cannot bypass fee confirmation with a direct status update'
+);
+
+select lives_ok(
+  $sql$select test_support.submit_listing_for_review('b3000000-0000-4000-8000-000000000001')$sql$,
+  'An owner can submit their own draft through the fee-confirmation RPC'
 );
 
 select throws_ok(

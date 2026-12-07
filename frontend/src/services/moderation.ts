@@ -26,6 +26,11 @@ export type PendingListing = {
   typeLabel: string;
   price: number;
   pricePeriod: string | null;
+  estimatedItemValue: number | null;
+  listingFeeAmount: number;
+  listingFeeBasis: number | null;
+  listingFeeCurrency: "LKR";
+  listingFeeStatus: string;
   location: string;
   condition: string;
   categoryId: number | null;
@@ -59,7 +64,7 @@ export type ModerationLogEntry = {
 export const MAX_REJECTION_REASON = 1000;
 
 const LISTING_COLUMNS =
-  "id, seller_id, title, description, category_id, listing_type, price, price_period, location, condition, status, rejection_reason, guarantee_options, guarantee_options_explicit, created_at, updated_at";
+  "id, seller_id, title, description, category_id, listing_type, price, price_period, estimated_item_value, listing_fee_amount, listing_fee_basis, listing_fee_currency, listing_fee_status, location, condition, status, rejection_reason, guarantee_options, guarantee_options_explicit, created_at, updated_at";
 
 type PendingListingRecord = Pick<
   ListingRecord,
@@ -71,6 +76,11 @@ type PendingListingRecord = Pick<
   | "listing_type"
   | "price"
   | "price_period"
+  | "estimated_item_value"
+  | "listing_fee_amount"
+  | "listing_fee_basis"
+  | "listing_fee_currency"
+  | "listing_fee_status"
   | "location"
   | "condition"
   | "guarantee_options"
@@ -125,7 +135,7 @@ export function createModerationService(client: SupabaseClient) {
       let data: unknown;
       let error: unknown;
       if (PENDING_LISTING_SELLER_NAMES_ENABLED) {
-        const response = await client.rpc("admin_list_pending_listings");
+        const response = await client.rpc("admin_list_pending_listings_with_fee");
         data = response.data;
         error = response.error;
       } else {
@@ -174,6 +184,11 @@ export function createModerationService(client: SupabaseClient) {
           typeLabel: LISTING_TYPE_LABELS[row.listing_type] ?? row.listing_type,
           price: Number(row.price ?? 0),
           pricePeriod: row.price_period,
+          estimatedItemValue: row.estimated_item_value == null ? null : Number(row.estimated_item_value),
+          listingFeeAmount: Number(row.listing_fee_amount ?? 0),
+          listingFeeBasis: row.listing_fee_basis == null ? null : Number(row.listing_fee_basis),
+          listingFeeCurrency: "LKR",
+          listingFeeStatus: String(row.listing_fee_status ?? "legacy_exempt"),
           location: row.location,
           condition: row.condition ?? "",
           categoryId: row.category_id,

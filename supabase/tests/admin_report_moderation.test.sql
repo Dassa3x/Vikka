@@ -23,6 +23,9 @@ insert into public.listings (id, seller_id, title, description, category_id, lis
 values
   ('bf000000-0000-4000-8000-000000000001', 'af000000-0000-4000-8000-00000000000a', 'Digital Multimeter', 'Digital multimeter in working order.', (select id from public.categories where slug = 'electronics'), 'sell', 2500, 'Malabe', 'Good', 'approved'),
   ('bf000000-0000-4000-8000-000000000002', 'af000000-0000-4000-8000-00000000000a', 'Projector with request history', 'Projector used for presentations.', (select id from public.categories where slug = 'electronics'), 'sell', 8000, 'Malabe', 'Good', 'approved');
+update public.listings
+set listing_fee_status = 'legacy_exempt', listing_fee_policy_version = 0
+where id in ('bf000000-0000-4000-8000-000000000001', 'bf000000-0000-4000-8000-000000000002');
 
 insert into public.listing_reports (id, listing_id, reporter_id, reason, details)
 values
@@ -158,8 +161,8 @@ select lives_ok(
   'The seller can edit a returned listing'
 );
 select lives_ok(
-  $sql$update public.listings set status = 'pending' where id = 'bf000000-0000-4000-8000-000000000001'$sql$,
-  'The seller can resubmit the corrected listing for approval'
+  $sql$select test_support.submit_listing_for_review('bf000000-0000-4000-8000-000000000001')$sql$,
+  'The seller confirms the fee and resubmits the corrected listing for approval'
 );
 reset role;
 select is(

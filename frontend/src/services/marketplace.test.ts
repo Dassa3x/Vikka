@@ -30,6 +30,9 @@ describe("Public marketplace queries", () => {
     const listing = {
       id: "rental-1", seller_id: "seller-1", title: "Tripod", description: "",
       category_id: 1, listing_type: "rent" as const, price: 100, price_period: "day",
+      estimated_item_value: null, listing_fee_amount: 0, listing_fee_basis: null, listing_fee_currency: "LKR" as const,
+      listing_fee_status: "legacy_exempt" as const, listing_fee_policy_version: 0, listing_fee_revision: 0,
+      listing_fee_confirmed_at: null, listing_fee_paid_at: null,
       location: "Malabe", condition: "Good", status: "approved" as const,
       rejection_reason: null, deactivated_at: null, guarantee_options: [],
       pickup_location: null, created_at: "2026-12-05T00:00:00Z", updated_at: "2026-12-05T00:00:00Z",

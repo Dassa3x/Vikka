@@ -18,6 +18,8 @@ import {
 } from "../services/moderation";
 import { ErrorBlock, LoadingBlock, PhotoLoadNotice } from "./Feedback";
 
+const formatLkrAmount = (amount: number) => `Rs. ${amount.toLocaleString("en-LK", { minimumFractionDigits: 0, maximumFractionDigits: 2 })}`;
+
 function relativeTime(iso: string): string {
   const minutes = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60_000));
   if (minutes < 1) return "just now";
@@ -118,8 +120,10 @@ export function AdminPendingQueue({
     setReason("");
     setNotice(
       decision === "approved"
-        ? `"${selected.title}" is approved and now visible to everyone.`
-        : `"${selected.title}" was rejected. The seller can see the reason.`,
+        ? selected.listingFeeStatus === "fee_due" && selected.listingFeeAmount > 0
+          ? `"${selected.title}" is approved but remains private as “Approved — Awaiting Payment” until its ${formatLkrAmount(selected.listingFeeAmount)} LKR fee is verified.`
+          : `"${selected.title}" is approved and published with no listing fee due.`
+        : `"${selected.title}" was rejected. The seller can see the reason and no payment is requested.`,
     );
     onDecision?.(selected.id, decision);
   };
@@ -165,7 +169,10 @@ export function AdminPendingQueue({
                 ["Category", selected.categoryName],
                 ["Condition", selected.condition || "Not stated"],
                 ["Location", selected.location],
-                ["Price", formatPrice(selected)],
+                ["Public listing terms", formatPrice(selected)],
+                ["Estimated item value", selected.type === "exchange" && selected.estimatedItemValue !== null ? `${formatLkrAmount(selected.estimatedItemValue)} LKR (separate from cash terms)` : "Not applicable"],
+                ["Fee basis", selected.listingFeeBasis === null ? "Not charged (donation or legacy exemption)" : `${formatLkrAmount(selected.listingFeeBasis)} LKR${selected.type === "rent" ? " per day; one-time fee" : selected.type === "exchange" ? " estimated item value" : " asking price"}`],
+                ["Separate Vikka listing fee", selected.listingFeeStatus === "fee_due" ? `${formatLkrAmount(selected.listingFeeAmount)} LKR after approval; remains private until verified` : selected.listingFeeStatus === "free_reserved" ? "Rs. 0 — first-free benefit reserved; publishes if approved" : selected.listingFeeStatus === "donation" ? "Rs. 0 — donations are always free" : "Rs. 0 — grandfathered; no retroactive charge"],
                 ["Submitted", relativeTime(selected.createdAt)],
               ]}
             />

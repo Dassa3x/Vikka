@@ -5,9 +5,8 @@ import { ListingCommunity } from "./CommunityFeatures";
 import { RequestEntry } from "./LiveRequests";
 import { useCallback, useEffect, useState, useRef } from "react";
 import { useDialogInteraction } from "../lib/use-dialog-interaction";
-import { calculateDemoCommission, DEMO_COMMISSION_PERCENT, formatDemoLkr } from "../lib/demo-commission";
 import { supabase } from "../lib/supabase";
-import { createListingsService, DEFAULT_LISTING_INPUT_LIMITS, LISTING_STATUS_LABELS, LISTING_TYPES, LISTING_TYPE_LABELS, LISTING_CONDITIONS, LISTING_LOCATIONS, parsePrice, validateListingDraft, type ListingDraftInput, type ListingInputLimits, type ListingRecord, type ListingImageRecord } from "../services/listings";
+import { createListingsService, DEFAULT_LISTING_INPUT_LIMITS, LISTING_STATUS_LABELS, LISTING_TYPES, LISTING_TYPE_LABELS, LISTING_CONDITIONS, LISTING_LOCATIONS, parseEstimatedItemValue, parsePrice, validateListingDraft, type ListingDraftInput, type ListingFeeQuote, type ListingInputLimits, type ListingRecord, type ListingImageRecord } from "../services/listings";
 import { createAdminService } from "../services/admin";
 import { createMarketplaceService, formatPrice, type BrowseResult, type ListingSummary, type CategoryRecord, type BrowseSort } from "../services/marketplace";
 import { createModerationService } from "../services/moderation";
@@ -19,8 +18,9 @@ const listings = createListingsService(supabase);
 const marketplace = createMarketplaceService(supabase);
 const marketplaceSettings = createAdminService(supabase);
 const moderation = createModerationService(supabase);
-const emptyDraft: ListingDraftInput = { listingType: "rent", title: "", description: "", categoryId: null, location: "", condition: "", price: null, guaranteeOptions: [...DEFAULT_RENTAL_GUARANTEES] };
+const emptyDraft: ListingDraftInput = { listingType: "rent", title: "", description: "", categoryId: null, location: "", condition: "", price: null, estimatedItemValue: null, guaranteeOptions: [...DEFAULT_RENTAL_GUARANTEES] };
 const isSuggestedGuarantee = (option: string) => (DEFAULT_RENTAL_GUARANTEES as readonly string[]).includes(option);
+const formatLkrAmount = (amount: number) => `Rs. ${amount.toLocaleString("en-LK", { minimumFractionDigits: 0, maximumFractionDigits: 2 })}`;
 
 export function ListingThumbnail({ url, title, unavailable = false }: { url?: string; title: string; unavailable?: boolean }) {
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
@@ -44,8 +44,9 @@ export function MarketplaceCard({ item, openItem }: { item: ListingSummary; open
 }
 
 export function LiveListingForm({ close, existing }: { close: () => void; existing?: ListingRecord }) {
-  const [draft, setDraft] = useState<ListingDraftInput>(existing ? { listingType: existing.listing_type, title: existing.title, description: existing.description ?? "", categoryId: existing.category_id, location: existing.location, condition: existing.condition ?? "", price: existing.price, guaranteeOptions: effectiveRentalGuarantees(existing.guarantee_options ?? [], existing.guarantee_options_explicit === true), pickupLocation: existing.pickup_location } : emptyDraft);
+  const [draft, setDraft] = useState<ListingDraftInput>(existing ? { listingType: existing.listing_type, title: existing.title, description: existing.description ?? "", categoryId: existing.category_id, location: existing.location, condition: existing.condition ?? "", price: existing.price, estimatedItemValue: existing.estimated_item_value, guaranteeOptions: effectiveRentalGuarantees(existing.guarantee_options ?? [], existing.guarantee_options_explicit === true), pickupLocation: existing.pickup_location } : emptyDraft);
   const [price, setPrice] = useState(existing?.price == null ? "" : String(existing.price));
+  const [estimatedValue, setEstimatedValue] = useState(existing?.estimated_item_value == null ? "" : String(existing.estimated_item_value));
   const [files, setFiles] = useState<File[]>([]);
   const [savedPhotos, setSavedPhotos] = useState<Array<ListingImageRecord & { url: string | null }>>([]);
   const [photosLoading, setPhotosLoading] = useState(Boolean(existing));
@@ -54,14 +55,18 @@ export function LiveListingForm({ close, existing }: { close: () => void; existi
   const [categories, setCategories] = useState<CategoryRecord[]>([]);
   const [listingLimits, setListingLimits] = useState<ListingInputLimits>(DEFAULT_LISTING_INPUT_LIMITS);
   const [limitsWarning, setLimitsWarning] = useState("");
-  const [previousListingCount, setPreviousListingCount] = useState<number | null>(null);
-  const [listingCountLoading, setListingCountLoading] = useState(!existing);
+  const [feeQuote, setFeeQuote] = useState<ListingFeeQuote | null>(null);
+  const [feeQuoteLoading, setFeeQuoteLoading] = useState(false);
+  const [feeQuoteError, setFeeQuoteError] = useState("");
+  const [loadedFeeQuoteKey, setLoadedFeeQuoteKey] = useState("");
+  const [confirmedFeeQuoteKey, setConfirmedFeeQuoteKey] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [savedId, setSavedId] = useState<string | null>(existing?.id ?? null);
   const [uncertainCreate, setUncertainCreate] = useState(false);
   const [photosSaved, setPhotosSaved] = useState(Boolean(existing));
   const [done, setDone] = useState(false);
+  const [submittedListing, setSubmittedListing] = useState<ListingRecord | null>(null);
   const [terms, setTerms] = useState(false);
   const lock = useRef(false);
   const patch = (value: Partial<ListingDraftInput>) => setDraft(current => ({ ...current, ...value }));
@@ -72,19 +77,51 @@ export function LiveListingForm({ close, existing }: { close: () => void; existi
   const maxCustomGuarantees = Math.min(MAX_CUSTOM_GUARANTEE_OPTIONS, Math.max(0, listingLimits.maxGuaranteeOptions - selectedDefaultGuarantees));
   const selectedCategory = categories.find(category => category.id === draft.categoryId);
   const requiresCondition = selectedCategory?.requires_condition ?? true;
-  const parsedDemoPrice = parsePrice(draft.listingType, price, listingLimits.maxPrice);
-  const demoPrice = parsedDemoPrice.error ? null : parsedDemoPrice.price;
-  const demoCommission = previousListingCount === null ? null : calculateDemoCommission(demoPrice, previousListingCount);
+  const parsedPrice = parsePrice(draft.listingType, price, listingLimits.maxPrice);
+  const parsedEstimatedValue = draft.listingType === "exchange"
+    ? parseEstimatedItemValue(estimatedValue, listingLimits.maxPrice)
+    : { value: null as number | null };
+  const previousFeeBasisKey = existing
+    ? JSON.stringify([existing.listing_type, existing.listing_type === "exchange" ? existing.estimated_item_value : existing.listing_type === "donate" ? null : existing.price])
+    : "";
+  const currentFeeBasisKey = JSON.stringify([draft.listingType, draft.listingType === "exchange" ? parsedEstimatedValue.value : draft.listingType === "donate" ? null : parsedPrice.price]);
+  const feeBasisChanged = Boolean(existing && previousFeeBasisKey !== currentFeeBasisKey);
+  const hasPreviouslyPublishedFeeBenefit = Boolean(existing && ["paid", "free_published", "legacy_exempt", "donation"].includes(existing.listing_fee_status));
+  const quoteRequiresConfirmation = !hasPreviouslyPublishedFeeBenefit || feeBasisChanged;
+  const feeQuoteRequestKey = JSON.stringify([draft.listingType, parsedPrice.price, parsedEstimatedValue.value, existing?.id ?? null]);
+  const feeQuoteInputIsValid = draft.listingType === "donate"
+    || (!parsedPrice.error && (draft.listingType !== "exchange" || !parsedEstimatedValue.error));
   useEffect(() => {
-    if (existing) return;
+    setConfirmedFeeQuoteKey("");
+    if (!quoteRequiresConfirmation || !feeQuoteInputIsValid) {
+      setFeeQuote(null);
+      setLoadedFeeQuoteKey("");
+      setFeeQuoteError("");
+      setFeeQuoteLoading(false);
+      return;
+    }
     let active = true;
-    void safeServiceCall(() => listings.fetchOwnListingCount()).then(result => {
-      if (!active) return;
-      setPreviousListingCount(result.error ? null : result.data);
-      setListingCountLoading(false);
-    });
-    return () => { active = false; };
-  }, [existing?.id]);
+    setFeeQuote(null);
+    setLoadedFeeQuoteKey("");
+    setFeeQuoteError("");
+    setFeeQuoteLoading(true);
+    const timer = window.setTimeout(() => {
+      void safeServiceCall(() => listings.fetchListingFeeQuote({
+        listingType: draft.listingType,
+        price: parsedPrice.price,
+        estimatedItemValue: parsedEstimatedValue.value,
+      }, existing?.id)).then(result => {
+        if (!active) return;
+        setFeeQuoteLoading(false);
+        if (result.error) setFeeQuoteError(result.error.message);
+        else {
+          setFeeQuote(result.data);
+          setLoadedFeeQuoteKey(feeQuoteRequestKey);
+        }
+      });
+    }, 180);
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [draft.listingType, parsedPrice.price, parsedPrice.error, parsedEstimatedValue.value, parsedEstimatedValue.error, existing?.id, feeQuoteRequestKey, feeQuoteInputIsValid, quoteRequiresConfirmation]);
   useEffect(() => { let active = true; void safeServiceCall(() => marketplace.fetchCategories()).then(result => { if (active) { if (result.error) setError(result.error.message); else setCategories(result.data); } }); return () => { active = false; }; }, []);
   useEffect(() => { let active = true; void safeServiceCall(() => marketplaceSettings.fetchMarketplaceSettings()).then(result => { if (!active) return; if (result.error) setLimitsWarning("Current marketplace limits could not be loaded; the server will still enforce the active rules."); else { setListingLimits(result.data.limits); setLimitsWarning(""); } }); return () => { active = false; }; }, []);
   const photoLoadVersion = useRef(0);
@@ -128,9 +165,25 @@ export function LiveListingForm({ close, existing }: { close: () => void; existi
   async function save(submit: boolean) {
     if (lock.current || uncertainCreate) return;
     const parsed = parsePrice(draft.listingType, price, listingLimits.maxPrice);
-    const input = { ...draft, price: parsed.price, guaranteeOptions: draft.listingType === "rent" ? rentalGuarantees(draft.guaranteeOptions) : [] };
+    const parsedEstimate = draft.listingType === "exchange"
+      ? parseEstimatedItemValue(estimatedValue, listingLimits.maxPrice)
+      : { value: null as number | null };
+    const input = {
+      ...draft,
+      price: parsed.price,
+      estimatedItemValue: draft.listingType === "exchange" ? parsedEstimate.value : null,
+      guaranteeOptions: draft.listingType === "rent" ? rentalGuarantees(draft.guaranteeOptions) : [],
+    };
     const validation = Object.values(validateListingDraft(input, listingLimits, { requiresCondition }));
-    if (parsed.error || validation.length || (submit && !terms)) { setError(parsed.error || validation.join(" ") || "Confirm the item follows the policy."); return; }
+    const quoteIsCurrent = loadedFeeQuoteKey === feeQuoteRequestKey && feeQuote !== null;
+    if (parsed.error || parsedEstimate.error || validation.length || (submit && !terms)) {
+      setError(parsed.error || parsedEstimate.error || validation.join(" ") || "Confirm the item follows the policy.");
+      return;
+    }
+    if (submit && quoteRequiresConfirmation && (!quoteIsCurrent || confirmedFeeQuoteKey !== feeQuoteRequestKey)) {
+      setError(feeQuoteLoading ? "Checking the current listing fee…" : feeQuoteError || "Review and confirm the current listing fee before submitting.");
+      return;
+    }
     lock.current = true; setBusy(true); setError("");
     try {
       let id = savedId;
@@ -155,13 +208,40 @@ export function LiveListingForm({ close, existing }: { close: () => void; existi
         }
       }
       if (submit) {
-        const result = await safeServiceCall(() => listings.submitListingForReview(id));
-        if (result.error) { setError(result.error.message); return; }
+        const result = await safeServiceCall(() => listings.submitListingForReview(
+          id,
+          quoteRequiresConfirmation ? feeQuote ?? undefined : undefined,
+        ));
+        if (result.error) {
+          setError(result.error.message);
+          if (/listing fee changed/i.test(result.error.message)) {
+            setConfirmedFeeQuoteKey("");
+            const refreshed = await safeServiceCall(() => listings.fetchListingFeeQuote({
+              listingType: draft.listingType,
+              price: parsed.price,
+              estimatedItemValue: input.estimatedItemValue,
+            }, existing?.id));
+            if (refreshed.data) {
+              setFeeQuote(refreshed.data);
+              setLoadedFeeQuoteKey(feeQuoteRequestKey);
+              setFeeQuoteError("");
+            } else if (refreshed.error) setFeeQuoteError(refreshed.error.message);
+          }
+          return;
+        }
+        setSubmittedListing(result.data);
         setDone(true);
       } else close();
     } catch { setError("The listing update could not be confirmed. Check My Listings before retrying."); } finally { lock.current = false; setBusy(false); }
   }
-  if (done) return <main className="section"><div className="panel"><h1>Your listing is awaiting admin approval</h1><p>It is saved, but not public yet. Check My Listings for the decision and any rejection reason.</p><button className="btn btn-primary" onClick={close}>Return to dashboard</button></div></main>;
+  if (done) {
+    const feeWillBeDueAfterApproval = submittedListing?.listing_fee_status === "fee_due" && submittedListing.listing_fee_amount > 0;
+    return <main className="section"><div className="panel"><h1>Your listing is awaiting admin approval</h1>
+      {feeWillBeDueAfterApproval
+        ? <p>No payment is collected at submission. If approved, this listing will stay private as “Approved — Awaiting Payment” until Vikka verifies payment of {formatLkrAmount(submittedListing.listing_fee_amount)} LKR for this listing.</p>
+        : <p>No payment is collected at submission. If approved, this first-free or donation listing will publish immediately. Check My Listings for the decision and any rejection reason.</p>}
+      <button className="btn btn-primary" onClick={close}>Return to dashboard</button></div></main>;
+  }
   return <main className="section live-listing-form"><button className="back-link" disabled={busy || photoBusyId !== null} onClick={close}>← Back to dashboard</button><h1>{existing ? "Edit listing details" : "Post an item"}</h1><p>Save a draft or submit for admin review. Only approved listings are public.</p>
     {limitsWarning && <p role="status" className="helper">{limitsWarning}</p>}
     <form className="panel form-stack" onSubmit={event => { event.preventDefault(); void save(true); }}>
@@ -172,20 +252,27 @@ export function LiveListingForm({ close, existing }: { close: () => void; existi
         <div className="split-fields"><label>Category<select value={draft.categoryId ?? ""} onChange={e => patch({ categoryId: Number(e.target.value) || null })} required><option value="">Select category</option>{categories.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
         <label>Condition{requiresCondition ? "" : " (optional)"}<select value={draft.condition} onChange={e => patch({ condition: e.target.value })} required={requiresCondition}><option value="">Select condition</option>{LISTING_CONDITIONS.map(c => <option key={c}>{c}</option>)}</select></label></div>
         <label>General area<select value={draft.location} onChange={e => patch({ location: e.target.value })} required><option value="">Select area</option>{LISTING_LOCATIONS.map(l => <option key={l}>{l}</option>)}</select></label>
-        <label>{draft.listingType === "rent" ? "Daily price (Rs.)" : "Price (Rs.)"}<input type="number" min="0" max={listingLimits.maxPrice} step="0.01" disabled={draft.listingType === "donate"} value={draft.listingType === "donate" ? "0" : price} onChange={e => setPrice(e.target.value)} /></label>
-        {!existing && <section className="commission-demo-preview" aria-labelledby="commission-demo-title">
-          <div className="commission-demo-heading"><span>DEMO ONLY</span><h2 id="commission-demo-title">Commission estimate</h2></div>
-          {listingCountLoading ? <p role="status">Checking your existing listings…</p> : previousListingCount === null ? <p role="status">Your listing count could not be checked, so no estimate is available.</p> : demoCommission && <>
-            <p className="commission-demo-rule">{demoCommission.isFreeListing ? "This is your first listing; the demo commission is waived." : `This is listing ${demoCommission.listingNumber}; the demo rate is ${DEMO_COMMISSION_PERCENT}%.`}</p>
-            {draft.listingType === "exchange" && demoPrice === null && !parsedDemoPrice.error ? <p>No cash amount entered, so there is no commission estimate for this exchange.</p> : demoCommission.commissionAmount === null || demoCommission.ownerAmount === null ? <p>Enter a valid price above to see the estimate.</p> : <dl className="commission-demo-values">
-              <div><dt>{draft.listingType === "rent" ? "Listed price per day" : "Listed price"}</dt><dd>{formatDemoLkr(demoPrice ?? 0)}</dd></div>
-              <div><dt>{demoCommission.isFreeListing ? "Commission (waived)" : `Estimated commission (${DEMO_COMMISSION_PERCENT}%)`}</dt><dd>{formatDemoLkr(demoCommission.commissionAmount)}</dd></div>
-              <div><dt>{draft.listingType === "rent" ? "Estimated owner amount per day" : "Estimated owner amount"}</dt><dd>{formatDemoLkr(demoCommission.ownerAmount)}</dd></div>
-            </dl>}
+        {draft.listingType === "rent" && <label>Rental rate (LKR per day)<input type="number" min="0.01" max={listingLimits.maxPrice} step="0.01" value={price} onChange={e => setPrice(e.target.value)} required /></label>}
+        {draft.listingType === "sell" && <label>Asking price (LKR)<input type="number" min="0.01" max={listingLimits.maxPrice} step="0.01" value={price} onChange={e => setPrice(e.target.value)} required /></label>}
+        {draft.listingType === "exchange" && <div className="split-fields">
+          <label>Estimated item value (LKR)<input type="number" min="0.01" max={listingLimits.maxPrice} step="0.01" value={estimatedValue} onChange={e => setEstimatedValue(e.target.value)} required /><small>Used only to calculate Vikka’s listing fee.</small></label>
+          <label>Cash amount agreed between the parties (LKR, optional)<input type="number" min="0" max={listingLimits.maxPrice} step="0.01" value={price} onChange={e => setPrice(e.target.value)} /><small>This is separate from estimated item value and the Vikka listing fee.</small></label>
+        </div>}
+        {draft.listingType === "donate" && <p className="helper">Donation price: {formatLkrAmount(0)}. Donations do not use your first-free listing.</p>}
+        {quoteRequiresConfirmation ? <section className="listing-fee-preview" aria-labelledby="listing-fee-title">
+          <div className="listing-fee-heading"><span>LISTING FEE</span><h2 id="listing-fee-title">Confirm before submission</h2></div>
+          {feeQuoteLoading && <p role="status">Checking the current listing fee…</p>}
+          {!feeQuoteInputIsValid && !feeQuoteLoading && <p className="helper">Enter a valid price or estimated item value to view the listing fee.</p>}
+          {feeQuoteError && <p className="error-text" role="alert">{feeQuoteError}</p>}
+          {feeQuote && loadedFeeQuoteKey === feeQuoteRequestKey && <>
+            <p className="listing-fee-rule">{feeQuote.benefit === "fee_due" ? `Listing fee (${feeQuote.ratePercent}%) — ${formatLkrAmount(feeQuote.feeAmount)}` : feeQuote.message}</p>
+            {feeQuote.benefit === "fee_due" && <p>{feeQuote.message}</p>}
+            {feeQuote.feeBasis !== null && <p className="helper">Fee basis: {formatLkrAmount(feeQuote.feeBasis)}{draft.listingType === "rent" ? " per day (one-time fee; booking duration does not change it)" : draft.listingType === "exchange" ? " estimated item value (separate from any cash amount)" : " asking price"}.</p>}
+            <label className="check-row"><input type="checkbox" checked={confirmedFeeQuoteKey === feeQuoteRequestKey} onChange={event => setConfirmedFeeQuoteKey(event.target.checked ? feeQuoteRequestKey : "")} />I confirm the separate Vikka listing fee shown above (or the stated free listing) before submitting for review.</label>
           </>}
-          <p className="commission-demo-note">This is only a demo estimate. Vikka does not collect or deduct this money.</p>
-        </section>}
-        {draft.listingType === "exchange" && <p>Cash amount is optional for exchanges. Describe the item you want in the description.</p>}
+          {existing && hasPreviouslyPublishedFeeBenefit && <p className="helper">This listing was already published. Editing it for review does not create another listing fee.</p>}
+        </section> : <p className="helper">This listing was already published; the original listing fee or waiver remains attached to it. No new fee is charged for an edit.</p>}
+        {draft.listingType === "exchange" && <p className="helper">Describe the item you want in the listing. The cash amount is optional and stays separate from the estimated item value and listing fee.</p>}
         {draft.listingType === "rent" && (
           <fieldset className="form-stack">
             <legend>Guarantee options</legend>
@@ -267,13 +354,74 @@ export function LiveOwnListings() {
   const [rows, setRows] = useState<ListingRecord[]>([]);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
-  const [busy, setBusy] = useState(false);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [checkoutUrl, setCheckoutUrl] = useState<string | null>(null);
   const [version, setVersion] = useState(0);
   const actionLock = useRef(false);
-  useEffect(() => { let active = true; setLoading(true); void safeServiceCall(() => listings.fetchOwnListings()).then(result => { if (!active) return; setError(result.error?.message ?? ""); setRows(result.data?.listings ?? []); setLoading(false); }); return () => { active = false; }; }, [version]);
-  async function submit(id: string) { if (actionLock.current) return; actionLock.current = true; setBusy(true); const result = await safeServiceCall(() => listings.submitListingForReview(id)); setError(result.error?.message ?? ""); actionLock.current = false; setBusy(false); if (!result.error) setVersion(v => v + 1); }
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    void safeServiceCall(() => listings.fetchOwnListings()).then(result => {
+      if (!active) return;
+      setError(result.error?.message ?? "");
+      setRows(result.data?.listings ?? []);
+      setLoading(false);
+    });
+    return () => { active = false; };
+  }, [version]);
+  async function pay(listingId: string) {
+    if (actionLock.current) return;
+    actionLock.current = true;
+    setBusyId(listingId);
+    setError("");
+    setCheckoutUrl(null);
+    const result = await safeServiceCall(() => listings.createListingFeeCheckout(listingId));
+    actionLock.current = false;
+    setBusyId(null);
+    if (result.error) {
+      setError(`${result.error.message} Your listing remains private and no payment has been collected.`);
+      return;
+    }
+    setCheckoutUrl(result.data.checkoutUrl);
+  }
+  async function withdraw(listingId: string) {
+    if (actionLock.current) return;
+    actionLock.current = true;
+    setBusyId(listingId);
+    setError("");
+    const result = await safeServiceCall(() => listings.withdrawListing(listingId));
+    actionLock.current = false;
+    setBusyId(null);
+    if (result.error) setError(result.error.message);
+    else setVersion(current => current + 1);
+  }
   if (editing) return <LiveListingForm key={editing.id} existing={editing} close={() => { setEditing(null); setVersion(v => v + 1); }} />;
-  return <section className="panel"><div className="panel-title"><h2>Your listings</h2><button className="btn btn-secondary" disabled={loading || busy} onClick={() => setVersion(v => v + 1)}>Refresh</button></div>{error && <ErrorBlock message={error} />}{loading ? <LoadingBlock /> : !error && rows.length === 0 ? <p>No listings yet. Post an item to get started.</p> : rows.map(row => <article className="panel" key={row.id}><h3>{row.title}</h3><p>{row.description}</p><p>{row.location} · {row.listing_type}</p><strong>{LISTING_STATUS_LABELS[row.status]}</strong>{row.rejection_reason && <p>Review feedback: {row.rejection_reason}</p>}{["draft", "rejected", "approved"].includes(row.status) && <button className="btn btn-secondary" disabled={busy} onClick={() => setEditing(row)}>Edit details & resubmit</button>}{row.status === "draft" && <button className="btn btn-primary" disabled={busy} onClick={() => void submit(row.id)}>Submit for approval</button>}</article>)}</section>;
+  return <section className="panel">
+    <div className="panel-title"><h2>Your listings</h2><button className="btn btn-secondary" disabled={loading || busyId !== null} onClick={() => setVersion(v => v + 1)}>Refresh</button></div>
+    {error && <ErrorBlock message={error} />}
+    {checkoutUrl && <p role="status"><a className="btn btn-primary" href={checkoutUrl}>Continue to secure checkout</a></p>}
+    {loading ? <LoadingBlock /> : !error && rows.length === 0 ? <p>No listings yet. Post an item to get started.</p> : rows.map(row => <article className="panel own-listing-row" key={row.id}>
+      <h3>{row.title}</h3>
+      <p>{row.description}</p>
+      <p>{row.location} · {LISTING_TYPE_LABELS[row.listing_type]}</p>
+      <p>{row.listing_type === "exchange" && row.estimated_item_value != null
+        ? `Estimated item value: ${formatLkrAmount(row.estimated_item_value)} (fee basis). `
+        : ""}{row.listing_type !== "donate" && row.price != null
+          ? `${row.listing_type === "rent" ? "Rental rate" : row.listing_type === "exchange" ? "Optional agreed cash amount" : "Asking price"}: ${formatLkrAmount(row.price)}${row.listing_type === "rent" ? " / day" : ""}.` : row.listing_type === "donate" ? "Donation: free." : ""}</p>
+      <strong>{LISTING_STATUS_LABELS[row.status]}</strong>
+      {row.listing_fee_status === "fee_due" && <p className="helper">Separate Vikka listing fee: {formatLkrAmount(row.listing_fee_amount)} LKR. This does not change your public price or seller proceeds.</p>}
+      {row.listing_fee_status === "free_reserved" && <p className="helper">Your first-free eligible listing is reserved. No payment is collected at submission.</p>}
+      {row.listing_fee_status === "free_published" && <p className="helper">First eligible listing — free. Your asking price, rental rate, or exchange terms are unchanged.</p>}
+      {row.listing_fee_status === "legacy_exempt" && <p className="helper">Published before the listing-fee rollout; no retroactive fee applies.</p>}
+      {row.rejection_reason && <p className="error-text">Review feedback: {row.rejection_reason}</p>}
+      <div className="wizard-actions">
+        {["draft", "rejected", "approved"].includes(row.status) && <button className="btn btn-secondary" disabled={busyId !== null} onClick={() => setEditing(row)}>{row.status === "approved" ? "Edit listing" : "Edit details & resubmit"}</button>}
+        {row.status === "draft" && <button className="btn btn-primary" disabled={busyId !== null} onClick={() => setEditing(row)}>Review fee & submit</button>}
+        {row.status === "awaiting_payment" && row.listing_fee_status === "fee_due" && <button className="btn btn-primary" disabled={busyId !== null} onClick={() => void pay(row.id)}>{busyId === row.id ? "Starting secure checkout…" : `Pay Listing Fee · ${formatLkrAmount(row.listing_fee_amount)}`}</button>}
+        {["pending", "awaiting_payment"].includes(row.status) && <button className="btn btn-secondary" disabled={busyId !== null} onClick={() => void withdraw(row.id)}>{busyId === row.id ? "Withdrawing…" : "Withdraw before publication"}</button>}
+      </div>
+    </article>)}
+  </section>;
 }
 
 function BrowseFilterDrawer({

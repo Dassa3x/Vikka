@@ -25,13 +25,18 @@ where id = 'ac000000-0000-4000-8000-00000000000c';
 update public.user_roles set role = 'admin'
 where user_id = 'ac000000-0000-4000-8000-00000000000d';
 
-insert into public.listings (id, seller_id, title, description, category_id, listing_type, price, price_period, location, condition, status, guarantee_options)
+insert into public.listings (id, seller_id, title, description, category_id, listing_type, price, estimated_item_value, price_period, location, condition, status, guarantee_options)
 values
-  ('bc000000-0000-4000-8000-000000000001', 'ac000000-0000-4000-8000-00000000000a', 'A camera', 'Camera body with a strap.', (select id from public.categories where slug = 'cameras-accessories'), 'rent', 750, 'day', 'CINEC Campus', 'Good', 'approved', array['Show CINEC Student ID at handover']),
-  ('bc000000-0000-4000-8000-000000000002', 'ac000000-0000-4000-8000-00000000000a', 'A calculator', 'Scientific calculator.', (select id from public.categories where slug = 'calculators'), 'sell', 4500, null, 'Malabe', 'Good', 'approved', '{}'),
-  ('bc000000-0000-4000-8000-000000000003', 'ac000000-0000-4000-8000-00000000000a', 'A tripod', 'Small tripod.', (select id from public.categories where slug = 'cameras-accessories'), 'rent', 300, 'day', 'CINEC Campus', 'Like new', 'approved', '{}'),
-  ('bc000000-0000-4000-8000-000000000004', 'ac000000-0000-4000-8000-00000000000a', 'A hub', 'Four-port hub.', (select id from public.categories where slug = 'electronics'), 'exchange', null, null, 'Kaduwela', 'New', 'approved', '{}'),
-  ('bc000000-0000-4000-8000-000000000005', 'ac000000-0000-4000-8000-00000000000a', 'A notebook', 'Unused notebook.', (select id from public.categories where slug = 'stationery-supplies'), 'donate', 0, null, 'CINEC Hostel', 'New', 'approved', '{}');
+  ('bc000000-0000-4000-8000-000000000001', 'ac000000-0000-4000-8000-00000000000a', 'A camera', 'Camera body with a strap.', (select id from public.categories where slug = 'cameras-accessories'), 'rent', 750, null, 'day', 'CINEC Campus', 'Good', 'approved', array['Show CINEC Student ID at handover']),
+  ('bc000000-0000-4000-8000-000000000002', 'ac000000-0000-4000-8000-00000000000a', 'A calculator', 'Scientific calculator.', (select id from public.categories where slug = 'calculators'), 'sell', 4500, null, null, 'Malabe', 'Good', 'approved', '{}'),
+  ('bc000000-0000-4000-8000-000000000003', 'ac000000-0000-4000-8000-00000000000a', 'A tripod', 'Small tripod.', (select id from public.categories where slug = 'cameras-accessories'), 'rent', 300, null, 'day', 'CINEC Campus', 'Like new', 'approved', '{}'),
+  ('bc000000-0000-4000-8000-000000000004', 'ac000000-0000-4000-8000-00000000000a', 'A hub', 'Four-port hub.', (select id from public.categories where slug = 'electronics'), 'exchange', null, 2500, null, 'Kaduwela', 'New', 'approved', '{}'),
+  ('bc000000-0000-4000-8000-000000000005', 'ac000000-0000-4000-8000-00000000000a', 'A notebook', 'Unused notebook.', (select id from public.categories where slug = 'stationery-supplies'), 'donate', 0, null, null, 'CINEC Hostel', 'New', 'approved', '{}');
+
+update public.listings
+set listing_fee_status = case when listing_type = 'donate' then 'donation' else 'legacy_exempt' end,
+    listing_fee_policy_version = case when listing_type = 'donate' then 1 else 0 end
+where seller_id = 'ac000000-0000-4000-8000-00000000000a';
 
 -- ===== Grants =====
 select ok(

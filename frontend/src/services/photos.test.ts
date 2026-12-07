@@ -135,6 +135,29 @@ describe("admin moderation photo access", () => {
     expect(createSignedUrls).toHaveBeenCalledWith([`${SELLER}/${LISTING}/front.jpg`], expect.any(Number));
   });
 
+  it("does not sign an approved-awaiting-payment listing photo for a buyer", async () => {
+    const createSignedUrls = vi.fn();
+    const handler = createListingPhotoUrlsHandler({
+      resolveCaller: async () => ({ id: "buyer-user" }),
+      getListings: async ids => ids.map(id => ({ id, seller_id: SELLER, status: "awaiting_payment" })),
+      getRole: async () => "buyer",
+      getImages: async () => [{
+        id: "photo-1", listing_id: LISTING, storage_path: `${SELLER}/${LISTING}/front.jpg`, sort_order: 0,
+      }],
+      createSignedUrls,
+    });
+
+    const response = await handler(new Request("https://supabase.test/functions/v1/listing-photo-urls", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ listingIds: [LISTING] }),
+    }));
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ photos: {}, expiresIn: expect.any(Number) });
+    expect(createSignedUrls).not.toHaveBeenCalled();
+  });
+
   it("does not expose a rejected listing photo to a non-admin", async () => {
     const createSignedUrls = vi.fn();
     const handler = createListingPhotoUrlsHandler({

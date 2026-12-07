@@ -13,6 +13,11 @@ const pendingRows = [
     listing_type: "sell",
     price: 4500,
     price_period: null,
+    estimated_item_value: null,
+    listing_fee_amount: 225,
+    listing_fee_basis: 4500,
+    listing_fee_currency: "LKR",
+    listing_fee_status: "fee_due",
     location: "Malabe",
     condition: "Good",
     guarantee_options: ["Return in same condition"],
@@ -29,6 +34,11 @@ const pendingRows = [
     listing_type: "donate",
     price: 0,
     price_period: null,
+    estimated_item_value: null,
+    listing_fee_amount: 0,
+    listing_fee_basis: null,
+    listing_fee_currency: "LKR",
+    listing_fee_status: "donation",
     location: "CINEC Campus",
     condition: null,
     guarantee_options: [],
@@ -50,7 +60,7 @@ function queryChain(result: unknown) {
 
 function makeClient() {
   const rpc = vi.fn(async (name: string) => {
-    if (name !== "admin_list_pending_listings") throw new Error(`Unexpected RPC: ${name}`);
+    if (name !== "admin_list_pending_listings_with_fee") throw new Error(`Unexpected RPC: ${name}`);
     return { data: pendingRows, error: null };
   });
   const roleQuery = queryChain({ data: { role: "admin" }, error: null });
@@ -75,7 +85,7 @@ describe("moderation service pending seller names", () => {
     const fake = makeClient();
     const result = await fake.service.fetchPendingListings();
 
-    expect(fake.rpc).toHaveBeenCalledWith("admin_list_pending_listings");
+    expect(fake.rpc).toHaveBeenCalledWith("admin_list_pending_listings_with_fee");
     expect(fake.from).not.toHaveBeenCalledWith("profiles");
     if (result.error !== null) throw result.error;
     expect(result.data.listings).toMatchObject([
@@ -84,6 +94,9 @@ describe("moderation service pending seller names", () => {
         sellerId: "seller-1",
         sellerName: "Mira Fernando",
         categoryName: "Calculators",
+        listingFeeAmount: 225,
+        listingFeeBasis: 4500,
+        listingFeeStatus: "fee_due",
       },
       {
         id: "listing-2",

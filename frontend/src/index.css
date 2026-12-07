@@ -1859,17 +1859,12 @@ section.handoff {
 /* Live listing lifecycle */
 .live-listing-form { max-width: 860px; padding-top: 32px; padding-bottom: 48px; }
 .live-listing-form fieldset { border: 0; padding: 0; min-width: 0; }
-.commission-demo-preview { display:grid; gap:10px; padding:17px 18px; border:1px solid #c8ddd5; border-radius:14px; background:var(--mint-soft); }
-.commission-demo-heading { display:grid; gap:3px; }
-.commission-demo-heading>span { color:var(--primary); font-size:.67rem; font-weight:800; letter-spacing:.11em; }
-.commission-demo-heading h2 { margin:0; font-size:1.12rem; }
-.commission-demo-preview p { margin:0; font-size:.85rem; line-height:1.5; }
-.commission-demo-rule { color:var(--ink); font-weight:700; }
-.commission-demo-values { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:8px 16px; margin:0; padding-top:10px; border-top:1px solid rgba(38,89,72,.16); }
-.commission-demo-values>div { display:contents; }
-.commission-demo-values dt { color:var(--muted); font-size:.84rem; }
-.commission-demo-values dd { margin:0; text-align:right; font-size:.87rem; font-weight:700; }
-.commission-demo-note { color:var(--muted); font-size:.74rem!important; }
+.listing-fee-preview { display:grid; gap:10px; padding:17px 18px; border:1px solid #c8ddd5; border-radius:14px; background:var(--mint-soft); }
+.listing-fee-heading { display:grid; gap:3px; }
+.listing-fee-heading>span { color:var(--primary); font-size:.67rem; font-weight:800; letter-spacing:.11em; }
+.listing-fee-heading h2 { margin:0; font-size:1.12rem; }
+.listing-fee-preview p { margin:0; font-size:.85rem; line-height:1.5; }
+.listing-fee-rule { color:var(--ink); font-weight:700; }
 .live-card-link { display: block; width: 100%; text-align: left; }
 .live-card-link>img { width: 100%; height: 220px; object-fit: cover; }
 .live-card-link .card-content { padding: 18px; }

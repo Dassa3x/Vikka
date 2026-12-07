@@ -143,7 +143,11 @@ begin
       || E'\n#   got errcode: ' || got_code
       || E'\n#      message: ' || got_message
       || E'\n# wanted errcode: ' || errcode;
-  elsif wanted_message is not null and got_message !~ wanted_message then
+  elsif wanted_message is not null
+        and (
+          (position('.*' in wanted_message) > 0 and got_message !~ wanted_message)
+          or (position('.*' in wanted_message) = 0 and position(wanted_message in got_message) = 0)
+        ) then
     return next 'not ok ' || n || ' - ' || wanted_description
       || E'\n#      message: ' || got_message
       || E'\n# wanted message: ' || wanted_message;
@@ -197,3 +201,4 @@ as $$
 $$;
 
 grant usage on schema pgtap_local to postgres, anon, authenticated, service_role;
+grant usage, select on sequence pgtap_local.test_seq to postgres, anon, authenticated, service_role;

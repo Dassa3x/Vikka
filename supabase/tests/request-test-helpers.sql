@@ -2,6 +2,32 @@
 -- Not a production RPC; no permissions or triggers are bypassed.
 create schema if not exists test_support;
 grant usage on schema test_support to anon,authenticated;
+create function test_support.submit_listing_for_review(p_listing_id uuid)
+returns jsonb
+language plpgsql
+security invoker
+set search_path=''
+as $$
+declare
+  v_listing public.listings%rowtype;
+  v_quote jsonb;
+begin
+  select * into v_listing from public.listings where id = p_listing_id;
+  if not found then raise exception 'Listing not found'; end if;
+  v_quote := public.get_listing_fee_quote(
+    v_listing.listing_type,
+    v_listing.price,
+    v_listing.estimated_item_value,
+    p_listing_id
+  );
+  return public.submit_listing_for_review(
+    p_listing_id,
+    (v_quote->>'fee_amount')::numeric,
+    (v_quote->>'fee_basis')::numeric
+  );
+end;
+$$;
+grant execute on function test_support.submit_listing_for_review(uuid) to anon,authenticated;
 create function test_support.submit_request(p_listing_id uuid,p_start_date date default null,p_end_date date default null,p_message text default null) returns jsonb language plpgsql security invoker set search_path='' as $$
 declare l public.listings%rowtype; g text; details jsonb;
 begin

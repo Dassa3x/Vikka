@@ -9,6 +9,7 @@ import {
   checkPhotoSelection,
   createListingsService,
   detectImageType,
+  parseEstimatedItemValue,
   parsePrice,
   validateListingDraft,
 } from "./listings";
@@ -77,6 +78,18 @@ describe("parsePrice", () => {
   });
 });
 
+describe("parseEstimatedItemValue", () => {
+  it("requires a positive LKR estimate with at most two decimals", () => {
+    expect(parseEstimatedItemValue("100")).toEqual({ value: 100 });
+    expect(parseEstimatedItemValue("100.25")).toEqual({ value: 100.25 });
+    expect(parseEstimatedItemValue("").error).toMatch(/estimated item value/i);
+    expect(parseEstimatedItemValue("0").error).toMatch(/greater than zero/i);
+    expect(parseEstimatedItemValue("-1").error).toMatch(/two decimals/i);
+    expect(parseEstimatedItemValue("10.999").error).toMatch(/two decimals/i);
+    expect(parseEstimatedItemValue("101", 100).error).toMatch(/at or below/i);
+  });
+});
+
 describe("validateListingDraft", () => {
   it("accepts a complete draft", () => {
     expect(validateListingDraft(validDraft)).toEqual({});
@@ -114,10 +127,11 @@ describe("validateListingDraft", () => {
     );
   });
 
-  it("keeps rent and sell prices above zero but allows an empty exchange", () => {
+  it("keeps rent and sell prices above zero while separating exchange cash and estimated value", () => {
     expect(validateListingDraft({ ...validDraft, listingType: "rent", price: 0 }).price).toBeTruthy();
-    expect(validateListingDraft({ ...validDraft, listingType: "exchange", price: null })).toEqual({});
-    expect(validateListingDraft({ ...validDraft, listingType: "exchange", price: -1 }).price).toBeTruthy();
+    expect(validateListingDraft({ ...validDraft, listingType: "exchange", price: null, estimatedItemValue: 100 })).toEqual({});
+    expect(validateListingDraft({ ...validDraft, listingType: "exchange", price: null })).toMatchObject({ estimatedItemValue: expect.any(String) });
+    expect(validateListingDraft({ ...validDraft, listingType: "exchange", price: -1, estimatedItemValue: 100 }).price).toBeTruthy();
     expect(validateListingDraft({ ...validDraft, listingType: "donate", price: 10 }).price).toBeTruthy();
   });
 
@@ -263,32 +277,6 @@ function fakeClient(options: { uploadFails?: number[]; insertFails?: number[] } 
 
 const realPng = (name: string) => new File([PNG_BYTES], name, { type: "image/png" });
 
-describe("fetchOwnListingCount", () => {
-  it("returns the current user's listing count using a count-only query", async () => {
-    const client = {
-      auth: { getUser: async () => ({ data: { user: { id: "seller-1" } }, error: null }) },
-      from: (table: string) => {
-        expect(table).toBe("listings");
-        return {
-          select: (columns: string, options: { count: string; head: boolean }) => {
-            expect(columns).toBe("id");
-            expect(options).toEqual({ count: "exact", head: true });
-            return {
-              eq: async (column: string, value: string) => {
-                expect(column).toBe("seller_id");
-                expect(value).toBe("seller-1");
-                return { count: 3, error: null };
-              },
-            };
-          },
-        };
-      },
-    } as unknown as SupabaseClient;
-
-    expect(await createListingsService(client).fetchOwnListingCount()).toEqual({ data: 3, error: null });
-  });
-});
-
 describe("uploadListingPhotos", () => {
   it("returns the saved image rows when every upload succeeds", async () => {
     const fake = fakeClient();
@@ -417,14 +405,14 @@ describe("listing management", () => {
     const fake = managementClient({
       listings: () => ({
         data: null,
-        error: { code: "42501", message: "A listing cannot move from approved to draft" },
+        error: { code: "42501", message: "The listing could not be deactivated by its owner" },
       }),
     });
-    const result = await createListingsService(fake.client).setListingStatus("listing-1", "pending");
+    const result = await createListingsService(fake.client).setListingStatus("listing-1", "deactivated");
 
     expect(result.data).toBeNull();
     expect(result.error!.code).toBe("permission_denied");
-    expect(result.error!.message).toBe("A listing cannot move from approved to draft");
+    expect(result.error!.message).toBe("The listing could not be deactivated by its owner");
   });
 
   it("never shows a raw row-level security message", async () => {
@@ -434,7 +422,7 @@ describe("listing management", () => {
         error: { code: "42501", message: 'new row violates row-level security policy for table "listings"' },
       }),
     });
-    const result = await createListingsService(fake.client).setListingStatus("listing-1", "pending");
+    const result = await createListingsService(fake.client).setListingStatus("listing-1", "deactivated");
 
     expect(result.error!.message).not.toMatch(/row-level security/i);
   });

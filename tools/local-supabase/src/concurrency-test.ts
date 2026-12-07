@@ -85,6 +85,7 @@ try {
   for (const file of migrations) {
     await query(await readFile(path.join(migrationsDir, file), "utf8"));
   }
+  await query(await readFile(path.join(repoRoot, "supabase/tests/request-test-helpers.sql"), "utf8"));
   console.log(`# real PostgreSQL on port ${port}; applied ${migrations.length} migrations`);
 
   // ===== Fixture =====
@@ -132,7 +133,7 @@ try {
     for (let index = 0; index < CONTENDERS; index += 1) {
       const client = await openAs(requester(index));
       const result = await client.query<{ id: string }>(
-        "select (public.submit_request($1, $2::date, $3::date, $4) ->> 'id') as id",
+        "select (test_support.submit_request($1, $2::date, $3::date, $4) ->> 'id') as id",
         [listingId, start, end, `Request ${index}`],
       );
       ids.push(result.rows[0].id);
@@ -192,7 +193,7 @@ try {
   };
 
   const protectedAccept = (client: pg.Client, id: string) =>
-    client.query("select public.respond_to_request($1, 'accepted', null)", [id]);
+    client.query("select test_support.respond_to_request($1, 'accepted', null)", [id]);
 
   // ===== Rentals: overlapping dates =====
   console.log(`\n# ${ROUNDS} rounds, ${CONTENDERS} independent connections per round, same listing and dates`);
@@ -254,6 +255,7 @@ try {
       update public.requests
          set status = 'accepted',
              decided_at = now(),
+             owner_agreed_at = coalesce(owner_agreed_at, now()),
              agreed_terms = jsonb_build_object('title', v_listing.title),
              agreed_price = v_price,
              rental_days = v_days
