@@ -1,9 +1,9 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { DEFAULT_RENTAL_GUARANTEES } from "../lib/guarantees";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-const mocks = vi.hoisted(() => ({ create: vi.fn(), update: vi.fn(), upload: vi.fn(), submit: vi.fn(), categories: vi.fn(), browse: vi.fn(), detail: vi.fn(), own: vi.fn(), fetchOwnListing: vi.fn(), fetchOwnListingPhotos: vi.fn(), removePhoto: vi.fn() }));
+const mocks = vi.hoisted(() => ({ create: vi.fn(), update: vi.fn(), upload: vi.fn(), submit: vi.fn(), categories: vi.fn(), browse: vi.fn(), detail: vi.fn(), own: vi.fn(), ownCount: vi.fn(), fetchOwnListing: vi.fn(), fetchOwnListingPhotos: vi.fn(), removePhoto: vi.fn() }));
 vi.mock("../lib/supabase", () => ({ supabase: {} }));
-vi.mock("../services/listings", async importOriginal => ({ ...await importOriginal<object>(), createListingsService: () => ({ createDraftListing: mocks.create, updateOwnListing: mocks.update, uploadListingPhotos: mocks.upload, submitListingForReview: mocks.submit, fetchOwnListings: mocks.own, fetchOwnListing: mocks.fetchOwnListing, fetchOwnListingPhotos: mocks.fetchOwnListingPhotos, removeListingPhoto: mocks.removePhoto }) }));
+vi.mock("../services/listings", async importOriginal => ({ ...await importOriginal<object>(), createListingsService: () => ({ createDraftListing: mocks.create, updateOwnListing: mocks.update, uploadListingPhotos: mocks.upload, submitListingForReview: mocks.submit, fetchOwnListings: mocks.own, fetchOwnListingCount: mocks.ownCount, fetchOwnListing: mocks.fetchOwnListing, fetchOwnListingPhotos: mocks.fetchOwnListingPhotos, removeListingPhoto: mocks.removePhoto }) }));
 vi.mock("../services/marketplace", async importOriginal => ({ ...await importOriginal<object>(), createMarketplaceService: () => ({ fetchCategories: mocks.categories, fetchApprovedListings: mocks.browse, fetchListingById: mocks.detail }) }));
 import { MarketplaceCard, ListingThumbnail, LiveListingForm, LiveDetail, LiveOwnListings, LiveBrowse } from "./LiveListings";
 const row = { id: "test-listing", title: "Camera", status: "pending", description: "Working camera with battery", location: "Malabe", listing_type: "sell" };
@@ -15,6 +15,7 @@ beforeEach(() => {
   mocks.update.mockResolvedValue({ data: row, error: null });
   mocks.upload.mockResolvedValue({ data: [], error: null });
   mocks.submit.mockResolvedValue({ data: row, error: null });
+  mocks.ownCount.mockResolvedValue({ data: 0, error: null });
   mocks.fetchOwnListing.mockResolvedValue({ data: { listing: row, images: [] }, error: null });
   mocks.fetchOwnListingPhotos.mockResolvedValue({ data: { photos: {}, failedListingIds: [] }, error: null });
   mocks.removePhoto.mockResolvedValue({ data: { storageRemoved: true }, error: null });
@@ -31,6 +32,29 @@ async function fill() {
   fireEvent.click(screen.getByRole("checkbox", { name: /I confirm this item follows/ }));
 }
 describe("Live listing submission", () => {
+  it("waives the demo commission for the first listing without collecting money", async () => {
+    await fill();
+    expect(await screen.findByText("This is your first listing; the demo commission is waived.")).toBeInTheDocument();
+    expect(screen.getByText("Commission (waived)")).toBeInTheDocument();
+    expect(screen.getByText("Rs. 0")).toBeInTheDocument();
+    expect(screen.getAllByText("Rs. 100")).toHaveLength(2);
+    expect(screen.getByText("This is only a demo estimate. Vikka does not collect or deduct this money.")).toBeInTheDocument();
+  });
+  it("shows a 5% demo commission for the seller's second listing", async () => {
+    mocks.ownCount.mockResolvedValue({ data: 1, error: null });
+    await fill();
+    expect(await screen.findByText("This is listing 2; the demo rate is 5%.")).toBeInTheDocument();
+    expect(screen.getByText("Estimated commission (5%)")).toBeInTheDocument();
+    expect(screen.getByText("Rs. 5")).toBeInTheDocument();
+    expect(screen.getByText("Estimated owner amount per day")).toBeInTheDocument();
+    expect(screen.getByText("Rs. 95")).toBeInTheDocument();
+  });
+  it("does not invent a commission estimate when the owner's listing count fails", async () => {
+    mocks.ownCount.mockResolvedValue({ data: null, error: { message: "Count unavailable" } });
+    await fill();
+    expect(await screen.findByText("Your listing count could not be checked, so no estimate is available.")).toBeInTheDocument();
+    expect(screen.queryByText(/Estimated commission \(5%\)/)).not.toBeInTheDocument();
+  });
   it("confirms success only after save, upload and submission", async () => {
     await fill(); fireEvent.click(screen.getByRole("button", { name: "Submit for approval" }));
     await screen.findByRole("heading", { name: "Your listing is awaiting admin approval" });

@@ -47,6 +47,16 @@ it("unknown member pages do not invent ratings or production-ready claims", () =
   expect(screen.getByText("This information page is not available.")).toBeInTheDocument();
   expect(screen.queryByText(/4.9 from 12 reviews/)).not.toBeInTheDocument();
 });
+it("shows Vikka support email and phone as actionable Contact links", () => {
+  render(<InfoPage title="Contact" goBack={vi.fn()} navigate={vi.fn()} />);
+  const emailLink = screen.getByRole("link", { name: "Email Vikka.lk support at vikkalk@gmail.com" });
+  const phoneLink = screen.getByRole("link", { name: "Call Vikka.lk support at +94 74 046 3580" });
+  expect(emailLink).toHaveAttribute("href", "mailto:vikkalk@gmail.com");
+  expect(emailLink).toHaveTextContent("vikkalk@gmail.com");
+  expect(phoneLink).toHaveAttribute("href", "tel:+94740463580");
+  expect(phoneLink).toHaveTextContent("+94 74 046 3580");
+  expect(screen.getByText(/Use the in-app report path for transaction issues/)).toBeInTheDocument();
+});
 it("footer keeps actionable guides and a separate agreement link", () => {
   const navigate = vi.fn();
   render(<Footer navigate={navigate} openBrowse={vi.fn()} />);

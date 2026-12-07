@@ -5,6 +5,7 @@ import { ListingCommunity } from "./CommunityFeatures";
 import { RequestEntry } from "./LiveRequests";
 import { useCallback, useEffect, useState, useRef } from "react";
 import { useDialogInteraction } from "../lib/use-dialog-interaction";
+import { calculateDemoCommission, DEMO_COMMISSION_PERCENT, formatDemoLkr } from "../lib/demo-commission";
 import { supabase } from "../lib/supabase";
 import { createListingsService, DEFAULT_LISTING_INPUT_LIMITS, LISTING_STATUS_LABELS, LISTING_TYPES, LISTING_TYPE_LABELS, LISTING_CONDITIONS, LISTING_LOCATIONS, parsePrice, validateListingDraft, type ListingDraftInput, type ListingInputLimits, type ListingRecord, type ListingImageRecord } from "../services/listings";
 import { createAdminService } from "../services/admin";
@@ -53,6 +54,8 @@ export function LiveListingForm({ close, existing }: { close: () => void; existi
   const [categories, setCategories] = useState<CategoryRecord[]>([]);
   const [listingLimits, setListingLimits] = useState<ListingInputLimits>(DEFAULT_LISTING_INPUT_LIMITS);
   const [limitsWarning, setLimitsWarning] = useState("");
+  const [previousListingCount, setPreviousListingCount] = useState<number | null>(null);
+  const [listingCountLoading, setListingCountLoading] = useState(!existing);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [savedId, setSavedId] = useState<string | null>(existing?.id ?? null);
@@ -69,6 +72,19 @@ export function LiveListingForm({ close, existing }: { close: () => void; existi
   const maxCustomGuarantees = Math.min(MAX_CUSTOM_GUARANTEE_OPTIONS, Math.max(0, listingLimits.maxGuaranteeOptions - selectedDefaultGuarantees));
   const selectedCategory = categories.find(category => category.id === draft.categoryId);
   const requiresCondition = selectedCategory?.requires_condition ?? true;
+  const parsedDemoPrice = parsePrice(draft.listingType, price, listingLimits.maxPrice);
+  const demoPrice = parsedDemoPrice.error ? null : parsedDemoPrice.price;
+  const demoCommission = previousListingCount === null ? null : calculateDemoCommission(demoPrice, previousListingCount);
+  useEffect(() => {
+    if (existing) return;
+    let active = true;
+    void safeServiceCall(() => listings.fetchOwnListingCount()).then(result => {
+      if (!active) return;
+      setPreviousListingCount(result.error ? null : result.data);
+      setListingCountLoading(false);
+    });
+    return () => { active = false; };
+  }, [existing?.id]);
   useEffect(() => { let active = true; void safeServiceCall(() => marketplace.fetchCategories()).then(result => { if (active) { if (result.error) setError(result.error.message); else setCategories(result.data); } }); return () => { active = false; }; }, []);
   useEffect(() => { let active = true; void safeServiceCall(() => marketplaceSettings.fetchMarketplaceSettings()).then(result => { if (!active) return; if (result.error) setLimitsWarning("Current marketplace limits could not be loaded; the server will still enforce the active rules."); else { setListingLimits(result.data.limits); setLimitsWarning(""); } }); return () => { active = false; }; }, []);
   const photoLoadVersion = useRef(0);
@@ -157,6 +173,18 @@ export function LiveListingForm({ close, existing }: { close: () => void; existi
         <label>Condition{requiresCondition ? "" : " (optional)"}<select value={draft.condition} onChange={e => patch({ condition: e.target.value })} required={requiresCondition}><option value="">Select condition</option>{LISTING_CONDITIONS.map(c => <option key={c}>{c}</option>)}</select></label></div>
         <label>General area<select value={draft.location} onChange={e => patch({ location: e.target.value })} required><option value="">Select area</option>{LISTING_LOCATIONS.map(l => <option key={l}>{l}</option>)}</select></label>
         <label>{draft.listingType === "rent" ? "Daily price (Rs.)" : "Price (Rs.)"}<input type="number" min="0" max={listingLimits.maxPrice} step="0.01" disabled={draft.listingType === "donate"} value={draft.listingType === "donate" ? "0" : price} onChange={e => setPrice(e.target.value)} /></label>
+        {!existing && <section className="commission-demo-preview" aria-labelledby="commission-demo-title">
+          <div className="commission-demo-heading"><span>DEMO ONLY</span><h2 id="commission-demo-title">Commission estimate</h2></div>
+          {listingCountLoading ? <p role="status">Checking your existing listings…</p> : previousListingCount === null ? <p role="status">Your listing count could not be checked, so no estimate is available.</p> : demoCommission && <>
+            <p className="commission-demo-rule">{demoCommission.isFreeListing ? "This is your first listing; the demo commission is waived." : `This is listing ${demoCommission.listingNumber}; the demo rate is ${DEMO_COMMISSION_PERCENT}%.`}</p>
+            {draft.listingType === "exchange" && demoPrice === null && !parsedDemoPrice.error ? <p>No cash amount entered, so there is no commission estimate for this exchange.</p> : demoCommission.commissionAmount === null || demoCommission.ownerAmount === null ? <p>Enter a valid price above to see the estimate.</p> : <dl className="commission-demo-values">
+              <div><dt>{draft.listingType === "rent" ? "Listed price per day" : "Listed price"}</dt><dd>{formatDemoLkr(demoPrice ?? 0)}</dd></div>
+              <div><dt>{demoCommission.isFreeListing ? "Commission (waived)" : `Estimated commission (${DEMO_COMMISSION_PERCENT}%)`}</dt><dd>{formatDemoLkr(demoCommission.commissionAmount)}</dd></div>
+              <div><dt>{draft.listingType === "rent" ? "Estimated owner amount per day" : "Estimated owner amount"}</dt><dd>{formatDemoLkr(demoCommission.ownerAmount)}</dd></div>
+            </dl>}
+          </>}
+          <p className="commission-demo-note">This is only a demo estimate. Vikka does not collect or deduct this money.</p>
+        </section>}
         {draft.listingType === "exchange" && <p>Cash amount is optional for exchanges. Describe the item you want in the description.</p>}
         {draft.listingType === "rent" && (
           <fieldset className="form-stack">

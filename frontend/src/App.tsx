@@ -63,6 +63,9 @@ type RouteState = {
 };
 
 const defaultBrowse: BrowseState = { tab: "All", query: "", empty: false, category: "All categories" };
+const VIKKA_SUPPORT_EMAIL = "vikkalk@gmail.com";
+const VIKKA_SUPPORT_PHONE = "+94 74 046 3580";
+const VIKKA_SUPPORT_PHONE_TEL = "+94740463580";
 
 export function routeFromHash(hash: string): RouteState {
   const match = /^#\/(home|browse|detail|auth|dashboard|post|admin|info)(?:\/([a-zA-Z0-9-]+))?$/.exec(hash);
@@ -1911,12 +1914,36 @@ export function InfoPage({ title, goBack, navigate }: { title: string; goBack: (
     "Terms": ["Use Vikka.lk respectfully and only for genuine campus transactions.", ["Listings require admin approval.", "Users arrange payment and collection directly.", "Prohibited or misleading listings may be removed."]],
     "Prohibited items": ["Some items cannot be listed in the campus marketplace.", ["Weapons, illegal drugs, and stolen goods", "Student IDs, bank cards, and fake documents", "Prescription medicine, alcohol, tobacco, and counterfeit products"]],
     "Help centre": ["Find help with listings, requests, returns, and account access.", ["Post an item, then track its approval in Dashboard → My Listings.", "Send a request from a listing. Track it in Requests Sent or Requests Received. Contacts appear after acceptance.", "Confirm physical handover only after the exchange happens. For rentals, report return and let the owner confirm receipt.", "Save a listing from its detail page and find it in Dashboard → Wishlist.", "Use Report this listing on a listing, or report an issue from a handed-over/completed request. Reviews are available after completion.", "Use Forgot password on the login page for account recovery."]],
-    "Contact": ["Need help using Vikka?", ["Use the in-app report path for transaction issues.", "Request-submission and cancellation confirmations go to the requester’s account email when email delivery is configured. Acceptance, decline, and listing-review updates remain in-app.", "The dashboard remains the source of truth. No SMS or push notifications are used."]],
+    "Contact": ["Need help using Vikka? Email or call us using the contact details below.", ["Use the in-app report path for transaction issues.", "Request-submission and cancellation confirmations go to the requester’s account email when email delivery is configured. Acceptance, decline, and listing-review updates remain in-app.", "The dashboard remains the source of truth. No SMS or push notifications are used."]],
     "Report this listing": ["Tell the moderation team what is wrong with this listing.", ["Misleading description", "Prohibited or unsafe item", "Duplicate, unavailable, or suspicious listing"]],
     "About Vikka.lk": ["An academic-demo marketplace for renting, buying, exchanging and donating items.", ["Browse approved listings and send requests.", "Users arrange payment and collection directly.", "Campus verification is not currently available."]],
   };
   const [intro, bullets] = content[title] ?? ["This information page is not available.", ["Use the marketplace navigation to find an available page."]];
-  return <main className="info-page section"><button className="back-link" onClick={goBack}>← Back</button><Badge tone="verified">Vikka.lk guide</Badge><h1>{title}</h1><p className="info-lead">{intro}</p>{title === "Terms" ? <MarketplaceRulesPanel section="rules" /> : title === "Prohibited items" ? <MarketplaceRulesPanel section="prohibited" /> : <section className="panel info-panel">{bullets.map((item) => <div key={item}><Icon name="check" /><span>{item}</span></div>)}</section>}{title === "Report this listing" && <p>Open the actual listing and choose Report this listing to send a report to the admin team.</p>}<Button variant="secondary" onClick={() => navigate("home")}>Return home</Button></main>;
+  return (
+    <main className="info-page section">
+      <button className="back-link" onClick={goBack}>← Back</button>
+      <Badge tone="verified">Vikka.lk guide</Badge>
+      <h1>{title}</h1>
+      <p className="info-lead">{intro}</p>
+      {title === "Terms" ? <MarketplaceRulesPanel section="rules" /> : title === "Prohibited items" ? <MarketplaceRulesPanel section="prohibited" /> : <>
+        {title === "Contact" && <section className="panel contact-details-panel" aria-label="Contact details">
+          <a className="contact-detail-card" href={`mailto:${VIKKA_SUPPORT_EMAIL}`} aria-label={`Email Vikka.lk support at ${VIKKA_SUPPORT_EMAIL}`}>
+            <span>Email</span>
+            <strong>{VIKKA_SUPPORT_EMAIL}</strong>
+            <small>Email Vikka.lk support</small>
+          </a>
+          <a className="contact-detail-card" href={`tel:${VIKKA_SUPPORT_PHONE_TEL}`} aria-label={`Call Vikka.lk support at ${VIKKA_SUPPORT_PHONE}`}>
+            <span>Phone</span>
+            <strong>{VIKKA_SUPPORT_PHONE}</strong>
+            <small>Call Vikka.lk support</small>
+          </a>
+        </section>}
+        <section className="panel info-panel">{bullets.map((item) => <div key={item}><Icon name="check" /><span>{item}</span></div>)}</section>
+      </>}
+      {title === "Report this listing" && <p>Open the actual listing and choose Report this listing to send a report to the admin team.</p>}
+      <Button variant="secondary" onClick={() => navigate("home")}>Return home</Button>
+    </main>
+  );
 }
 
 export function Footer({ navigate, openBrowse }: { navigate: (p: Page, state?: Partial<RouteState>) => void; openBrowse: (tab?: string) => void }) {
