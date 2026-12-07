@@ -302,6 +302,13 @@ h3 { line-height: 1.25; }
 .info-panel>div { display: flex; align-items: center; gap: 12px; padding-bottom: 14px; border-bottom: 1px solid var(--line); }
 .info-panel>div:last-child { padding-bottom: 0; border-bottom: 0; }
 .info-panel svg { color: var(--primary); }
+.contact-details-panel { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; margin:24px 0 14px; padding:16px; }
+.contact-detail-card { min-width:0; display:grid; align-content:start; gap:5px; padding:15px; border:1px solid var(--line); border-radius:12px; color:var(--ink); background:var(--paper); text-decoration:none; transition:border-color .16s,background .16s,transform .16s; }
+.contact-detail-card:hover { transform:translateY(-1px); border-color:#a9c9bd; background:var(--mint-soft); }
+.contact-detail-card:focus-visible { outline:2px solid var(--primary); outline-offset:3px; }
+.contact-detail-card span { color:var(--muted); font-size:.74rem; font-weight:700; letter-spacing:.06em; text-transform:uppercase; }
+.contact-detail-card strong { overflow-wrap:anywhere; font-size:1.06rem; }
+.contact-detail-card small { color:var(--muted); font-size:.8rem; }
 .info-page>.btn { margin-top: 20px; }
 .global-toast { position: fixed; z-index: 150; right: 22px; bottom: 22px; max-width: 390px; display: flex; align-items: center; gap: 9px; padding: 14px 18px; border: 1px solid #b9ded0; border-radius: 13px; color: var(--success); background: white; box-shadow: var(--shadow); font-weight: 700; animation: pop .2s ease; }
 .category-section { padding-top: 45px; }
@@ -862,6 +869,7 @@ footer { margin-top: 50px; border-top: 1px solid var(--line); background: white;
   .calendar-layout>div { padding: 20px; }
   .booking-summary { border: 0; border-top: 1px solid var(--line); }
   .contact-card { grid-template-columns: 1fr; }
+  .contact-details-panel { grid-template-columns:1fr; padding:13px; }
   .auth-page { grid-template-columns: 1fr; }
   .auth-art { min-height: 340px; padding: 28px 20px; }
   .auth-art h1 { font-size: 2.7rem; }
@@ -1851,6 +1859,17 @@ section.handoff {
 /* Live listing lifecycle */
 .live-listing-form { max-width: 860px; padding-top: 32px; padding-bottom: 48px; }
 .live-listing-form fieldset { border: 0; padding: 0; min-width: 0; }
+.commission-demo-preview { display:grid; gap:10px; padding:17px 18px; border:1px solid #c8ddd5; border-radius:14px; background:var(--mint-soft); }
+.commission-demo-heading { display:grid; gap:3px; }
+.commission-demo-heading>span { color:var(--primary); font-size:.67rem; font-weight:800; letter-spacing:.11em; }
+.commission-demo-heading h2 { margin:0; font-size:1.12rem; }
+.commission-demo-preview p { margin:0; font-size:.85rem; line-height:1.5; }
+.commission-demo-rule { color:var(--ink); font-weight:700; }
+.commission-demo-values { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:8px 16px; margin:0; padding-top:10px; border-top:1px solid rgba(38,89,72,.16); }
+.commission-demo-values>div { display:contents; }
+.commission-demo-values dt { color:var(--muted); font-size:.84rem; }
+.commission-demo-values dd { margin:0; text-align:right; font-size:.87rem; font-weight:700; }
+.commission-demo-note { color:var(--muted); font-size:.74rem!important; }
 .live-card-link { display: block; width: 100%; text-align: left; }
 .live-card-link>img { width: 100%; height: 220px; object-fit: cover; }
 .live-card-link .card-content { padding: 18px; }

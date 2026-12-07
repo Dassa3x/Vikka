@@ -263,6 +263,32 @@ function fakeClient(options: { uploadFails?: number[]; insertFails?: number[] } 
 
 const realPng = (name: string) => new File([PNG_BYTES], name, { type: "image/png" });
 
+describe("fetchOwnListingCount", () => {
+  it("returns the current user's listing count using a count-only query", async () => {
+    const client = {
+      auth: { getUser: async () => ({ data: { user: { id: "seller-1" } }, error: null }) },
+      from: (table: string) => {
+        expect(table).toBe("listings");
+        return {
+          select: (columns: string, options: { count: string; head: boolean }) => {
+            expect(columns).toBe("id");
+            expect(options).toEqual({ count: "exact", head: true });
+            return {
+              eq: async (column: string, value: string) => {
+                expect(column).toBe("seller_id");
+                expect(value).toBe("seller-1");
+                return { count: 3, error: null };
+              },
+            };
+          },
+        };
+      },
+    } as unknown as SupabaseClient;
+
+    expect(await createListingsService(client).fetchOwnListingCount()).toEqual({ data: 3, error: null });
+  });
+});
+
 describe("uploadListingPhotos", () => {
   it("returns the saved image rows when every upload succeeds", async () => {
     const fake = fakeClient();

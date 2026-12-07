@@ -745,6 +745,24 @@ export function createListingsService(client: SupabaseClient) {
     }
   }
 
+  /** Count the current user's saved listings for the display-only commission preview. */
+  async function fetchOwnListingCount(): Promise<ServiceResult<number>> {
+    try {
+      const user = await currentUser();
+      if (!user) return fail({ code: "not_authenticated", message: "Please log in to see your listing estimate." });
+
+      const { count, error } = await client
+        .from("listings")
+        .select("id", { count: "exact", head: true })
+        .eq("seller_id", user.id);
+
+      if (error) return fail(toServiceError(error, "Your listing count could not be checked."));
+      return ok(count ?? 0);
+    } catch (error) {
+      return fail(toServiceError(error, "Your listing count could not be checked. Please try again."));
+    }
+  }
+
   /**
    * Short-lived signed links for the seller's own listing photos. The Edge
    * Function checks the caller and only signs what the caller may see.
@@ -783,6 +801,7 @@ export function createListingsService(client: SupabaseClient) {
     submitListingForReview,
     fetchOwnListing,
     fetchOwnListings,
+    fetchOwnListingCount,
     fetchOwnListingPhotos,
   };
 }
