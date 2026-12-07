@@ -45,6 +45,42 @@ describe("admin service RPC contracts", () => {
     expect(result.data).toEqual({ pendingListings: 3, openReports: 4, openDisputes: 2, overdueRentals: 1 });
   });
 
+  it("loads a paginated admin user directory with its site-wide account total", async () => {
+    const fake = makeClient({
+      admin_list_users: () => ({
+        data: {
+          total_users: "51",
+          users: [{
+            user_id: "user-1", full_name: "Amaya Perera", email: "amaya@example.com", role: "buyer",
+            email_confirmed: false, account_created_at: "2026-12-01T10:00:00Z", last_sign_in_at: null,
+            suspended: false, suspension_reason: null, warning_count: "2",
+          }],
+        },
+        error: null,
+      }),
+    });
+
+    const result = await fake.service.fetchUsersPage(25, 25);
+    expect(fake.calls).toEqual([{ name: "admin_list_users", args: { p_limit: 25, p_offset: 25 } }]);
+    expect(result.data).toEqual({
+      totalUsers: 51,
+      users: [{
+        userId: "user-1", fullName: "Amaya Perera", email: "amaya@example.com", role: "buyer",
+        emailConfirmed: false, createdAt: "2026-12-01T10:00:00Z", lastSignInAt: null,
+        suspended: false, suspensionReason: null, warningCount: 2,
+      }],
+    });
+  });
+
+  it("rejects invalid user-directory page arguments before making an RPC", async () => {
+    const fake = makeClient({});
+    const oversized = await fake.service.fetchUsersPage(51, 0);
+    const negativeOffset = await fake.service.fetchUsersPage(25, -1);
+    expect(oversized.error?.code).toBe("validation");
+    expect(negativeOffset.error?.code).toBe("validation");
+    expect(fake.calls).toEqual([]);
+  });
+
   it("uses the public settings RPC and maps numeric JSON limits", async () => {
     const fake = makeClient({ get_marketplace_settings: () => ({ data: settings, error: null }) });
     const result = await fake.service.fetchMarketplaceSettings();

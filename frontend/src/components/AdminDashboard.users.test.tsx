@@ -34,6 +34,17 @@ describe("Admin Users profile and activity details", () => {
   beforeEach(() => {
     rpcMock.mockReset();
     rpcMock.mockImplementation(async (name: string) => {
+      if (name === "admin_list_users") return {
+        data: {
+          total_users: 42,
+          users: [{
+            user_id: "user-1", full_name: "Amaya Perera", email: "amaya@example.com", role: "buyer",
+            email_confirmed: true, account_created_at: "2026-12-01T10:00:00Z", last_sign_in_at: null,
+            suspended: false, suspension_reason: null, warning_count: 0,
+          }],
+        },
+        error: null,
+      };
       if (name === "admin_search_users") return {
         data: [{
           user_id: "user-1", full_name: "Amaya Perera", email: "amaya@example.com", role: "buyer",
@@ -48,10 +59,23 @@ describe("Admin Users profile and activity details", () => {
     });
   });
 
+  it("shows the total registered-user count and a default user list, then paginates", async () => {
+    const user = userEvent.setup();
+    render(<AdminDashboard section="Users" onSection={vi.fn()} />);
+
+    expect(await screen.findByText("42")).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /Amaya Perera/ })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Next page" }));
+
+    await waitFor(() => expect(rpcMock).toHaveBeenCalledWith("admin_list_users", { p_limit: 25, p_offset: 25 }));
+  });
+
   it("shows private profile fields, listings, counterparty and completed exchange details after selection", async () => {
     const user = userEvent.setup();
     render(<AdminDashboard section="Users" onSection={vi.fn()} />);
 
+    expect(await screen.findByText("42")).toBeInTheDocument();
+    await screen.findByRole("button", { name: /Amaya Perera/ });
     await user.type(screen.getByLabelText("Name or email"), "Amaya");
     await user.click(screen.getByRole("button", { name: "Search" }));
     await user.click(await screen.findByRole("button", { name: /Amaya Perera/ }));
