@@ -23,8 +23,11 @@ import { fail, ok, toServiceError, type PartialResult, type ServiceError, type S
 export const LISTING_TYPES = ["rent", "sell", "exchange", "donate"] as const;
 export type ListingType = (typeof LISTING_TYPES)[number];
 
-export const LISTING_STATUSES = ["draft", "pending", "approved", "rejected", "deactivated", "transferred"] as const;
+export const LISTING_STATUSES = ["draft", "pending", "approved", "awaiting_payment", "rejected", "deactivated", "transferred"] as const;
 export type ListingStatus = (typeof LISTING_STATUSES)[number];
+
+export const LISTING_FEE_STATUSES = ["unsubmitted", "free_reserved", "free_published", "fee_due", "paid", "donation", "legacy_exempt"] as const;
+export type ListingFeeStatus = (typeof LISTING_FEE_STATUSES)[number];
 
 export const LISTING_TYPE_LABELS: Record<ListingType, string> = {
   rent: "Rent",
@@ -37,6 +40,7 @@ export const LISTING_STATUS_LABELS: Record<ListingStatus, string> = {
   draft: "Draft",
   pending: "Pending review",
   approved: "Published",
+  awaiting_payment: "Approved — Awaiting Payment",
   rejected: "Changes requested",
   deactivated: "Deactivated",
   /** Terminal: the item was sold, exchanged or donated through a completed request. */
@@ -90,6 +94,17 @@ export type ListingRecord = {
   listing_type: ListingType;
   price: number | null;
   price_period: string | null;
+  /** Owner-estimated LKR value; used only as the exchange fee basis. */
+  estimated_item_value: number | null;
+  /** Separate Vikka publication fee; never deducted from the listed price. */
+  listing_fee_amount: number;
+  listing_fee_basis: number | null;
+  listing_fee_currency: "LKR";
+  listing_fee_status: ListingFeeStatus;
+  listing_fee_policy_version: number;
+  listing_fee_revision: number;
+  listing_fee_confirmed_at: string | null;
+  listing_fee_paid_at: string | null;
   location: string;
   condition: string | null;
   status: ListingStatus;
@@ -119,8 +134,10 @@ export type ListingDraftInput = {
   categoryId: number | null;
   location: string;
   condition: string;
-  /** null only for an exchange without a cash amount. */
+  /** Asking price or daily rental rate; for exchange this is only optional party-agreed cash. */
   price: number | null;
+  /** Required positive estimate for an exchange; separate from its optional cash amount. */
+  estimatedItemValue?: number | null;
   guaranteeOptions: string[];
   /**
    * Where the owner meets the other participant to hand over the item.
@@ -130,6 +147,15 @@ export type ListingDraftInput = {
   pickupLocation?: string | null;
 };
 
+export type ListingFeeQuote = {
+  feeAmount: number;
+  feeBasis: number | null;
+  currency: "LKR";
+  ratePercent: number;
+  benefit: "first_free" | "fee_due" | "donation";
+  message: string;
+};
+
 export type ListingField =
   | "title"
   | "description"
@@ -137,6 +163,7 @@ export type ListingField =
   | "location"
   | "condition"
   | "price"
+  | "estimatedItemValue"
   | "guaranteeOptions"
   | "pickupLocation";
 
@@ -175,6 +202,24 @@ export function parsePrice(
   return { price: value };
 }
 
+/** Parses the exchange-only owner-estimated item value used for the fee basis. */
+export function parseEstimatedItemValue(
+  raw: string,
+  maxPrice = MAX_PRICE,
+): { value: number | null; error?: string } {
+  const text = raw.trim();
+  if (text === "") return { value: null, error: "Enter an estimated item value in LKR for an exchange." };
+  if (!/^\d+(\.\d{1,2})?$/.test(text)) {
+    return { value: null, error: "Enter an amount with up to two decimals." };
+  }
+  const value = Number(text);
+  if (!Number.isFinite(value) || value > maxPrice) {
+    return { value: null, error: `Enter an amount at or below Rs. ${new Intl.NumberFormat("en-LK", { maximumFractionDigits: 2 }).format(maxPrice)}.` };
+  }
+  if (value <= 0) return { value: null, error: "Enter an estimated item value greater than zero." };
+  return { value };
+}
+
 export function validateListingDraft(
   input: ListingDraftInput,
   limits: Partial<ListingInputLimits> = {},
@@ -203,7 +248,13 @@ export function validateListingDraft(
     if (price !== 0) errors.price = "Donations must be free.";
   } else if (input.listingType === "exchange") {
     if (price !== null && (!Number.isFinite(price) || price < 0 || price > currentLimits.maxPrice)) {
-      errors.price = "The optional amount must be zero or more.";
+      errors.price = "The optional cash amount must be zero or more.";
+    }
+    if (input.estimatedItemValue === null || input.estimatedItemValue === undefined
+      || !Number.isFinite(input.estimatedItemValue)
+      || input.estimatedItemValue <= 0
+      || input.estimatedItemValue > currentLimits.maxPrice) {
+      errors.estimatedItemValue = "Enter an estimated item value greater than zero for the listing-fee calculation.";
     }
   } else if (price === null || !Number.isFinite(price) || price <= 0 || price > currentLimits.maxPrice) {
     errors.price = "Enter a price greater than zero.";
@@ -327,6 +378,7 @@ function toListingRow(input: ListingDraftInput, sellerId: string) {
     listing_type: input.listingType,
     price: input.price,
     price_period: input.listingType === "rent" ? RENT_PRICE_PERIOD : null,
+    estimated_item_value: input.listingType === "exchange" ? input.estimatedItemValue ?? null : null,
     location: input.location.trim(),
     condition: input.condition.trim(),
     guarantee_options: input.guaranteeOptions.map((option) => option.trim()).filter(Boolean),
@@ -530,33 +582,101 @@ export function createListingsService(client: SupabaseClient) {
     }
   }
 
-  /** Moves a saved draft (with its photos) to the admin review queue. */
-  async function submitListingForReview(listingId: string): Promise<ServiceResult<ListingRecord>> {
+  /** Server-computed fee quote. The form displays this exact quote before submission. */
+  async function fetchListingFeeQuote(
+    input: Pick<ListingDraftInput, "listingType" | "price" | "estimatedItemValue">,
+    listingId?: string,
+  ): Promise<ServiceResult<ListingFeeQuote>> {
+    try {
+      const user = await currentUser();
+      if (!user) return fail({ code: "not_authenticated", message: "Please log in to check the listing fee." });
+      const { data, error } = await client.rpc("get_listing_fee_quote", {
+        p_listing_type: input.listingType,
+        p_price: input.price,
+        p_estimated_item_value: input.listingType === "exchange" ? input.estimatedItemValue ?? null : null,
+        p_listing_id: listingId ?? null,
+      });
+      if (error) return fail(toServiceError(error, "The listing fee could not be checked."));
+      const row = data as Record<string, unknown>;
+      const feeAmount = Number(row.fee_amount);
+      const feeBasis = row.fee_basis == null ? null : Number(row.fee_basis);
+      if (!Number.isFinite(feeAmount) || (feeBasis !== null && !Number.isFinite(feeBasis))) {
+        return fail({ code: "invalid_response", message: "The server returned an invalid listing-fee quote." });
+      }
+      return ok({
+        feeAmount,
+        feeBasis,
+        currency: "LKR",
+        ratePercent: Number(row.rate_percent ?? 0),
+        benefit: row.benefit === "donation" || row.benefit === "first_free" ? row.benefit : "fee_due",
+        message: String(row.message ?? "Review the listing fee before submitting."),
+      });
+    } catch (error) {
+      return fail(toServiceError(error, "The listing fee could not be checked. Please try again."));
+    }
+  }
+
+  /** Submits only through the RPC that verifies the owner's quoted fee and reserves the first-free benefit. */
+  async function submitListingForReview(
+    listingId: string,
+    quote?: ListingFeeQuote,
+  ): Promise<ServiceResult<ListingRecord>> {
     try {
       const user = await currentUser();
       if (!user) return fail({ code: "not_authenticated", message: "Please log in to submit a listing." });
-
-      const { data, error } = await client
+      const { data, error } = await client.rpc("submit_listing_for_review", {
+        p_listing_id: listingId,
+        p_confirmed_fee_amount: quote?.feeAmount ?? 0,
+        p_confirmed_fee_basis: quote?.feeBasis ?? null,
+      });
+      if (error) return fail(toListingError(error, "The listing could not be sent for review.", "You can only submit your own listing."));
+      const { data: own, error: ownError } = await client
         .from("listings")
-        .update({ status: "pending" })
+        .select("*")
         .eq("id", listingId)
         .eq("seller_id", user.id)
-        .select("*")
         .single();
-
-      if (error) {
-        return fail(
-          toServiceError(
-            error,
-            "The listing could not be sent for review.",
-            "You can only submit your own listing.",
-          ),
-        );
-      }
-
-      return ok(data as ListingRecord);
+      if (ownError) return fail(toServiceError(ownError, "The submitted listing could not be reloaded."));
+      return ok(own as ListingRecord);
     } catch (error) {
       return fail(toServiceError(error, "The listing could not be sent for review. Please try again."));
+    }
+  }
+
+  /** The owner may withdraw before publication; a reserved first-free benefit is released by the database. */
+  async function withdrawListing(listingId: string): Promise<ServiceResult<null>> {
+    try {
+      const { error } = await client.rpc("withdraw_listing_for_review", { p_listing_id: listingId });
+      if (error) return fail(toListingError(error, "The listing could not be withdrawn.", "You can only withdraw your own listing."));
+      return ok(null);
+    } catch (error) {
+      return fail(toServiceError(error, "The listing could not be withdrawn. Please try again."));
+    }
+  }
+
+  /** Start (or safely retry) the provider checkout. The backend refuses when no provider is configured. */
+  async function createListingFeeCheckout(listingId: string): Promise<ServiceResult<{ checkoutUrl: string }>> {
+    try {
+      const { data, error } = await client.functions.invoke<{ checkoutUrl?: string; code?: string; message?: string }>(
+        "listing-fee-checkout",
+        { body: { listingId } },
+      );
+      if (error) {
+        const response = (error as { context?: Response }).context;
+        if (response) {
+          try {
+            const body = await response.clone().json() as { code?: string; message?: string };
+            return fail({ code: body.code ?? "payment_unavailable", message: body.message ?? "Payment could not be started.", retryable: true, cause: error });
+          } catch { /* Use the generic network/service error below. */ }
+        }
+        return fail(toServiceError(error, "Payment could not be started. Your listing remains private."));
+      }
+      if (!data?.checkoutUrl) {
+        return fail({ code: data?.code ?? "payment_unavailable", message: data?.message ?? "Payment could not be started. Your listing remains private.", retryable: true });
+      }
+      return ok({ checkoutUrl: data.checkoutUrl });
+    } catch (error) {
+      return fail(toServiceError(error, "Payment could not be started. Your listing remains private. Please try again."));
     }
   }
 
@@ -566,7 +686,7 @@ export function createListingsService(client: SupabaseClient) {
    */
   async function setListingStatus(
     listingId: string,
-    status: "pending" | "deactivated",
+    status: "deactivated",
   ): Promise<ServiceResult<ListingRecord>> {
     try {
       const user = await currentUser();
@@ -745,24 +865,6 @@ export function createListingsService(client: SupabaseClient) {
     }
   }
 
-  /** Count the current user's saved listings for the display-only commission preview. */
-  async function fetchOwnListingCount(): Promise<ServiceResult<number>> {
-    try {
-      const user = await currentUser();
-      if (!user) return fail({ code: "not_authenticated", message: "Please log in to see your listing estimate." });
-
-      const { count, error } = await client
-        .from("listings")
-        .select("id", { count: "exact", head: true })
-        .eq("seller_id", user.id);
-
-      if (error) return fail(toServiceError(error, "Your listing count could not be checked."));
-      return ok(count ?? 0);
-    } catch (error) {
-      return fail(toServiceError(error, "Your listing count could not be checked. Please try again."));
-    }
-  }
-
   /**
    * Short-lived signed links for the seller's own listing photos. The Edge
    * Function checks the caller and only signs what the caller may see.
@@ -798,10 +900,12 @@ export function createListingsService(client: SupabaseClient) {
     deleteListing,
     removeListingPhoto,
     uploadListingPhotos,
+    fetchListingFeeQuote,
     submitListingForReview,
+    withdrawListing,
+    createListingFeeCheckout,
     fetchOwnListing,
     fetchOwnListings,
-    fetchOwnListingCount,
     fetchOwnListingPhotos,
   };
 }

@@ -1,12 +1,12 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { DEFAULT_RENTAL_GUARANTEES } from "../lib/guarantees";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-const mocks = vi.hoisted(() => ({ create: vi.fn(), update: vi.fn(), upload: vi.fn(), submit: vi.fn(), categories: vi.fn(), browse: vi.fn(), detail: vi.fn(), own: vi.fn(), ownCount: vi.fn(), fetchOwnListing: vi.fn(), fetchOwnListingPhotos: vi.fn(), removePhoto: vi.fn() }));
+const mocks = vi.hoisted(() => ({ create: vi.fn(), update: vi.fn(), upload: vi.fn(), quote: vi.fn(), submit: vi.fn(), pay: vi.fn(), withdraw: vi.fn(), categories: vi.fn(), browse: vi.fn(), detail: vi.fn(), own: vi.fn(), fetchOwnListing: vi.fn(), fetchOwnListingPhotos: vi.fn(), removePhoto: vi.fn() }));
 vi.mock("../lib/supabase", () => ({ supabase: {} }));
-vi.mock("../services/listings", async importOriginal => ({ ...await importOriginal<object>(), createListingsService: () => ({ createDraftListing: mocks.create, updateOwnListing: mocks.update, uploadListingPhotos: mocks.upload, submitListingForReview: mocks.submit, fetchOwnListings: mocks.own, fetchOwnListingCount: mocks.ownCount, fetchOwnListing: mocks.fetchOwnListing, fetchOwnListingPhotos: mocks.fetchOwnListingPhotos, removeListingPhoto: mocks.removePhoto }) }));
+vi.mock("../services/listings", async importOriginal => ({ ...await importOriginal<object>(), createListingsService: () => ({ createDraftListing: mocks.create, updateOwnListing: mocks.update, uploadListingPhotos: mocks.upload, fetchListingFeeQuote: mocks.quote, submitListingForReview: mocks.submit, createListingFeeCheckout: mocks.pay, withdrawListing: mocks.withdraw, fetchOwnListings: mocks.own, fetchOwnListing: mocks.fetchOwnListing, fetchOwnListingPhotos: mocks.fetchOwnListingPhotos, removeListingPhoto: mocks.removePhoto }) }));
 vi.mock("../services/marketplace", async importOriginal => ({ ...await importOriginal<object>(), createMarketplaceService: () => ({ fetchCategories: mocks.categories, fetchApprovedListings: mocks.browse, fetchListingById: mocks.detail }) }));
 import { MarketplaceCard, ListingThumbnail, LiveListingForm, LiveDetail, LiveOwnListings, LiveBrowse } from "./LiveListings";
-const row = { id: "test-listing", title: "Camera", status: "pending", description: "Working camera with battery", location: "Malabe", listing_type: "sell" };
+const row = { id: "test-listing", title: "Camera", status: "pending", description: "Working camera with battery", location: "Malabe", listing_type: "sell", price: 100, price_period: null, estimated_item_value: null, listing_fee_amount: 0, listing_fee_status: "free_reserved" };
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.categories.mockResolvedValue({ data: [{ id: 6, name: "Cameras" }], error: null });
@@ -14,8 +14,10 @@ beforeEach(() => {
   mocks.create.mockResolvedValue({ data: row, error: null });
   mocks.update.mockResolvedValue({ data: row, error: null });
   mocks.upload.mockResolvedValue({ data: [], error: null });
+  mocks.quote.mockResolvedValue({ data: { feeAmount: 0, feeBasis: 100, currency: "LKR", ratePercent: 0, benefit: "first_free", message: "First listing free — Rs. 0" }, error: null });
   mocks.submit.mockResolvedValue({ data: row, error: null });
-  mocks.ownCount.mockResolvedValue({ data: 0, error: null });
+  mocks.pay.mockResolvedValue({ data: { checkoutUrl: "https://payments.example/checkout" }, error: null });
+  mocks.withdraw.mockResolvedValue({ data: null, error: null });
   mocks.fetchOwnListing.mockResolvedValue({ data: { listing: row, images: [] }, error: null });
   mocks.fetchOwnListingPhotos.mockResolvedValue({ data: { photos: {}, failedListingIds: [] }, error: null });
   mocks.removePhoto.mockResolvedValue({ data: { storageRemoved: true }, error: null });
@@ -28,39 +30,47 @@ async function fill() {
   fireEvent.change(screen.getByLabelText("Category"), { target: { value: "6" } });
   fireEvent.change(screen.getByLabelText("Condition"), { target: { value: "Good" } });
   fireEvent.change(screen.getByLabelText("General area"), { target: { value: "Malabe" } });
-  fireEvent.change(screen.getByLabelText("Daily price (Rs.)"), { target: { value: "100" } });
+  fireEvent.change(screen.getByLabelText("Rental rate (LKR per day)"), { target: { value: "100" } });
+  await screen.findByRole("checkbox", { name: /I confirm the separate Vikka listing fee/ });
   fireEvent.click(screen.getByRole("checkbox", { name: /I confirm this item follows/ }));
+  fireEvent.click(screen.getByRole("checkbox", { name: /I confirm the separate Vikka listing fee/ }));
 }
-describe("Live listing submission", () => {
-  it("waives the demo commission for the first listing without collecting money", async () => {
+describe("Live listing submission fee", () => {
+  it("shows the first eligible listing as free without changing the Rs. 100 daily rate", async () => {
     await fill();
-    expect(await screen.findByText("This is your first listing; the demo commission is waived.")).toBeInTheDocument();
-    expect(screen.getByText("Commission (waived)")).toBeInTheDocument();
-    expect(screen.getByText("Rs. 0")).toBeInTheDocument();
-    expect(screen.getAllByText("Rs. 100")).toHaveLength(2);
-    expect(screen.getByText("This is only a demo estimate. Vikka does not collect or deduct this money.")).toBeInTheDocument();
+    expect(await screen.findByText("First listing free — Rs. 0")).toBeInTheDocument();
+    expect(screen.getByText(/Fee basis: Rs\. 100 per day \(one-time fee/)).toBeInTheDocument();
+    expect(screen.getByLabelText("Rental rate (LKR per day)")).toHaveValue(100);
+    expect(screen.getByRole("checkbox", { name: /I confirm the separate Vikka listing fee/ })).toBeChecked();
   });
-  it("shows a 5% demo commission for the seller's second listing", async () => {
-    mocks.ownCount.mockResolvedValue({ data: 1, error: null });
+  it("shows a server-quoted Rs. 5 separate fee on a Rs. 100 basis", async () => {
+    mocks.quote.mockResolvedValue({ data: { feeAmount: 5, feeBasis: 100, currency: "LKR", ratePercent: 5, benefit: "fee_due", message: "Pay after admin approval to publish." }, error: null });
     await fill();
-    expect(await screen.findByText("This is listing 2; the demo rate is 5%.")).toBeInTheDocument();
-    expect(screen.getByText("Estimated commission (5%)")).toBeInTheDocument();
-    expect(screen.getByText("Rs. 5")).toBeInTheDocument();
-    expect(screen.getByText("Estimated owner amount per day")).toBeInTheDocument();
-    expect(screen.getByText("Rs. 95")).toBeInTheDocument();
+    expect(await screen.findByText("Listing fee (5%) — Rs. 5")).toBeInTheDocument();
+    expect(screen.getByLabelText("Rental rate (LKR per day)")).toHaveValue(100);
+    expect(screen.queryByText("Rs. 95")).not.toBeInTheDocument();
   });
-  it("does not invent a commission estimate when the owner's listing count fails", async () => {
-    mocks.ownCount.mockResolvedValue({ data: null, error: { message: "Count unavailable" } });
-    await fill();
-    expect(await screen.findByText("Your listing count could not be checked, so no estimate is available.")).toBeInTheDocument();
-    expect(screen.queryByText(/Estimated commission \(5%\)/)).not.toBeInTheDocument();
+  it("requires fee confirmation before it can submit", async () => {
+    render(<LiveListingForm close={vi.fn()} />);
+    await screen.findByRole("option", { name: "Cameras" });
+    fireEvent.change(screen.getByLabelText("Listing title"), { target: { value: "Camera" } });
+    fireEvent.change(screen.getByLabelText("Description"), { target: { value: "Working camera with battery" } });
+    fireEvent.change(screen.getByLabelText("Category"), { target: { value: "6" } });
+    fireEvent.change(screen.getByLabelText("Condition"), { target: { value: "Good" } });
+    fireEvent.change(screen.getByLabelText("General area"), { target: { value: "Malabe" } });
+    fireEvent.change(screen.getByLabelText("Rental rate (LKR per day)"), { target: { value: "100" } });
+    await screen.findByText("First listing free — Rs. 0");
+    fireEvent.click(screen.getByRole("checkbox", { name: /I confirm this item follows/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Submit for approval" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/confirm the current listing fee/i);
+    expect(mocks.submit).not.toHaveBeenCalled();
   });
   it("confirms success only after save, upload and submission", async () => {
     await fill(); fireEvent.click(screen.getByRole("button", { name: "Submit for approval" }));
     await screen.findByRole("heading", { name: "Your listing is awaiting admin approval" });
     expect(mocks.create).toHaveBeenCalledTimes(1);
     expect(mocks.upload).toHaveBeenCalledWith("test-listing", [], expect.any(Object));
-    expect(mocks.submit).toHaveBeenCalledWith("test-listing");
+    expect(mocks.submit).toHaveBeenCalledWith("test-listing", expect.objectContaining({ feeAmount: 0, feeBasis: 100 }));
   });
   it("does not submit or pretend success after photo failure; retry uses the existing draft", async () => {
     mocks.upload.mockResolvedValueOnce({ data: null, error: { message: "Upload failed" } });
@@ -110,13 +120,15 @@ describe("Live listing submission", () => {
     } as unknown as import("../services/listings").ListingRecord;
     render(<LiveListingForm existing={existing} close={vi.fn()} />);
     await screen.findByText("No photos are saved on this listing yet.");
+    await screen.findByText("First listing free — Rs. 0");
+    fireEvent.click(screen.getByRole("checkbox", { name: /I confirm the separate Vikka listing fee/ }));
     const photo = new File([new Uint8Array([1, 2, 3])], "multimeter.jpg", { type: "image/jpeg" });
     fireEvent.change(screen.getByTestId("photo-input"), { target: { files: [photo] } });
     fireEvent.click(screen.getByRole("checkbox", { name: /I confirm this item follows/ }));
     fireEvent.click(screen.getByRole("button", { name: "Submit for approval" }));
     await screen.findByRole("heading", { name: "Your listing is awaiting admin approval" });
     expect(mocks.upload).toHaveBeenCalledWith("test-listing", [photo], expect.any(Object));
-    expect(mocks.submit).toHaveBeenCalledWith("test-listing");
+    expect(mocks.submit).toHaveBeenCalledWith("test-listing", expect.objectContaining({ feeAmount: 0, feeBasis: 100 }));
   });
 });
 

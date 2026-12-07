@@ -30,6 +30,16 @@ values
   ('b4000000-0000-4000-8000-000000000004', 'a4000000-0000-4000-8000-00000000000a', 'A draft', (select id from public.categories where slug = 'other'), 'sell', 100, null, 'Malabe', 'Good', 'draft'),
   ('b4000000-0000-4000-8000-000000000005', 'a4000000-0000-4000-8000-00000000000a', 'A second pending', (select id from public.categories where slug = 'other'), 'sell', 200, null, 'Malabe', 'Good', 'pending');
 
+update public.listings
+set listing_fee_status = case when listing_type = 'donate' then 'donation' else 'legacy_exempt' end,
+    listing_fee_policy_version = case when listing_type = 'donate' then 1 else 0 end
+where id in (
+  'b4000000-0000-4000-8000-000000000001',
+  'b4000000-0000-4000-8000-000000000002',
+  'b4000000-0000-4000-8000-000000000003',
+  'b4000000-0000-4000-8000-000000000005'
+);
+
 insert into public.listing_images (listing_id, storage_path, sort_order)
 values
   ('b4000000-0000-4000-8000-000000000001', 'a4000000-0000-4000-8000-00000000000a/b4000000-0000-4000-8000-000000000001/1.jpg', 0),
@@ -263,8 +273,8 @@ select is(
 );
 
 select lives_ok(
-  $sql$update public.listings set status = 'pending' where id = 'b4000000-0000-4000-8000-000000000002'$sql$,
-  'The seller can resubmit a rejected listing'
+  $sql$select test_support.submit_listing_for_review('b4000000-0000-4000-8000-000000000002')$sql$,
+  'The seller can resubmit a rejected listing through the review RPC'
 );
 
 select is(

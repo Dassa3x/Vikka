@@ -396,6 +396,11 @@ verify_jwt = false
 [functions.marketplace-request-emails]
 verify_jwt = false
 
+# Listing-fee checkout is authenticated but deliberately returns 503 until a
+# provider, credentials and signed webhook are configured and tested.
+[functions.listing-fee-checkout]
+verify_jwt = true
+
 [analytics]
 enabled = true
 port = 54327

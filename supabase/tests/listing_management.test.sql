@@ -3,7 +3,7 @@ begin;
 -- Day 2 (03 Dec 2026) - listing management: owner edits, resubmission,
 -- deactivation and delete protection (migration 20261203100000).
 
-select plan(38);
+select plan(39);
 
 -- ===== Fixture (as superuser) =====
 -- Seller A and User B are confirmed students with a registration number.
@@ -38,6 +38,21 @@ values
   ('ba000000-0000-4000-8000-000000000009', 'aa000000-0000-4000-8000-00000000000a', 'Manage already deactivated', (select id from public.categories where slug = 'electronics'), 'sell', 900, null, 'Malabe', 'Good', 'deactivated', null),
   ('ba000000-0000-4000-8000-00000000000a', 'aa000000-0000-4000-8000-00000000000c', 'Manage admin own', (select id from public.categories where slug = 'electronics'), 'sell', 1000, null, 'Malabe', 'Good', 'pending', null),
   ('ba000000-0000-4000-8000-00000000000b', 'aa000000-0000-4000-8000-00000000000d', 'Manage ineligible seller', (select id from public.categories where slug = 'electronics'), 'sell', 1100, null, 'Malabe', 'Good', 'draft', null);
+
+-- Rows seeded in a pre-fee lifecycle state model listings already present at
+-- rollout. Fee-version submissions below use the real quote-confirmation RPC.
+update public.listings
+set listing_fee_status = 'legacy_exempt', listing_fee_policy_version = 0
+where id in (
+  'ba000000-0000-4000-8000-000000000002',
+  'ba000000-0000-4000-8000-000000000003',
+  'ba000000-0000-4000-8000-000000000004',
+  'ba000000-0000-4000-8000-000000000005',
+  'ba000000-0000-4000-8000-000000000007',
+  'ba000000-0000-4000-8000-000000000008',
+  'ba000000-0000-4000-8000-000000000009',
+  'ba000000-0000-4000-8000-00000000000a'
+);
 
 -- ===== Foreign keys protect history for every writer =====
 select is(
@@ -77,8 +92,8 @@ select lives_ok(
 );
 
 select lives_ok(
-  $sql$update public.listings set status = 'pending' where id = 'ba000000-0000-4000-8000-000000000001'$sql$,
-  'The owner sends an own draft for review'
+  $sql$select test_support.submit_listing_for_review('ba000000-0000-4000-8000-000000000001')$sql$,
+  'The owner confirms the fee and sends an own draft for review'
 );
 
 select throws_ok(
@@ -113,8 +128,13 @@ select lives_ok(
 
 select is(
   (select status from public.listings where id = 'ba000000-0000-4000-8000-000000000002'),
-  'pending',
-  'The edited published listing is back in review'
+  'draft',
+  'A published fee-basis edit returns to draft for fresh fee confirmation'
+);
+
+select lives_ok(
+  $sql$select test_support.submit_listing_for_review('ba000000-0000-4000-8000-000000000002')$sql$,
+  'The owner confirms the updated fee before sending the edited listing for review'
 );
 
 -- ===== Seller A: correct and resubmit a rejected listing =====
@@ -124,8 +144,8 @@ select lives_ok(
 );
 
 select lives_ok(
-  $sql$update public.listings set status = 'pending' where id = 'ba000000-0000-4000-8000-000000000004'$sql$,
-  'The owner resubmits the corrected listing'
+  $sql$select test_support.submit_listing_for_review('ba000000-0000-4000-8000-000000000004')$sql$,
+  'The owner resubmits the corrected listing through the review RPC'
 );
 
 select is(
@@ -161,8 +181,8 @@ select throws_ok(
 );
 
 select lives_ok(
-  $sql$update public.listings set status = 'pending' where id = 'ba000000-0000-4000-8000-000000000008'$sql$,
-  'The owner reactivates the listing for review'
+  $sql$select test_support.submit_listing_for_review('ba000000-0000-4000-8000-000000000008')$sql$,
+  'The owner reactivates the listing through the review RPC'
 );
 
 select is(

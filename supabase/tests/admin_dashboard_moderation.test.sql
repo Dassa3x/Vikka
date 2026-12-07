@@ -49,6 +49,9 @@ insert into public.listings (id, seller_id, title, description, category_id, lis
 values
   ('b9000000-0000-4000-8000-000000000001', 'a9000000-0000-4000-8000-000000000001', 'Pending textbook', 'Book in good condition for review.', (select id from public.categories where slug = 'textbooks-notes'), 'sell', 500, 'Malabe', 'Good', 'pending'),
   ('b9000000-0000-4000-8000-000000000002', 'a9000000-0000-4000-8000-000000000001', 'Published calculator', 'Scientific calculator in good condition.', (select id from public.categories where slug = 'electronics'), 'sell', 2500, 'Malabe', 'Good', 'approved');
+update public.listings
+set listing_fee_status = 'legacy_exempt', listing_fee_policy_version = 0
+where id in ('b9000000-0000-4000-8000-000000000001', 'b9000000-0000-4000-8000-000000000002');
 insert into public.listing_reports (id, listing_id, reporter_id, reason, details)
 values ('c9000000-0000-4000-8000-000000000001', 'b9000000-0000-4000-8000-000000000002', 'a9000000-0000-4000-8000-000000000002', 'other', 'Please review the published listing.');
 
@@ -219,7 +222,16 @@ reset role;
 select set_config('request.jwt.claims', '{"sub":"a9000000-0000-4000-8000-000000000002","role":"authenticated"}', true);
 set local role authenticated;
 select lives_ok(
-  $sql$insert into public.listings (seller_id, title, description, category_id, listing_type, price, location, condition, status) values ('a9000000-0000-4000-8000-000000000002', 'Optional condition item', 'Category policy permits no condition.', (select id from public.categories where slug = 'dashboard-test-category'), 'sell', 100, 'Malabe', null, 'pending')$sql$,
+  $sql$do $body$
+  declare v_listing_id uuid;
+  begin
+    insert into public.listings (seller_id, title, description, category_id, listing_type, price, location, condition, status)
+    values ('a9000000-0000-4000-8000-000000000002', 'Optional condition item', 'Category policy permits no condition.',
+      (select id from public.categories where slug = 'dashboard-test-category'), 'sell', 100, 'Malabe', null, 'draft')
+    returning id into v_listing_id;
+    perform test_support.submit_listing_for_review(v_listing_id);
+  end;
+  $body$$sql$,
   'A category with optional condition accepts a pending listing without one'
 );
 reset role;

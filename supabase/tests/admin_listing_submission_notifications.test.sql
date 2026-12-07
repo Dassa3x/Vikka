@@ -18,6 +18,9 @@ insert into public.listings (id,seller_id,title,description,category_id,listing_
 values
   ('c6500000-0000-4000-8000-000000000001','b6500000-0000-4000-8000-000000000003','Notify laptop bag','A used laptop bag in good condition.',(select id from public.categories limit 1),'sell',1000,null,'Malabe','Good','draft'),
   ('c6500000-0000-4000-8000-000000000002','b6500000-0000-4000-8000-000000000003','Notify published calculator','A calculator in good condition.',(select id from public.categories limit 1),'sell',2000,null,'Malabe','Good','approved');
+update public.listings
+set listing_fee_status='legacy_exempt', listing_fee_policy_version=0
+where id='c6500000-0000-4000-8000-000000000002';
 
 -- Saving a draft does not create an admin alert.
 select set_config('request.jwt.claims','{"sub":"b6500000-0000-4000-8000-000000000001","role":"authenticated"}',true);
@@ -33,8 +36,8 @@ reset role;
 select set_config('request.jwt.claims','{"sub":"b6500000-0000-4000-8000-000000000003","role":"authenticated"}',true);
 set local role authenticated;
 select lives_ok(
-  $$update public.listings set status='pending' where id='c6500000-0000-4000-8000-000000000001'$$,
-  'The owner submits a draft for review'
+  $$select test_support.submit_listing_for_review('c6500000-0000-4000-8000-000000000001')$$,
+  'The owner confirms the fee and submits a draft for review'
 );
 reset role;
 
@@ -83,8 +86,8 @@ reset role;
 select set_config('request.jwt.claims','{"sub":"b6500000-0000-4000-8000-000000000003","role":"authenticated"}',true);
 set local role authenticated;
 select lives_ok(
-  $$update public.listings set status='pending' where id='c6500000-0000-4000-8000-000000000001'$$,
-  'The owner can keep the listing pending without changing its state'
+  $$select test_support.submit_listing_for_review('c6500000-0000-4000-8000-000000000001')$$,
+  'The owner can retry a pending submission without changing its state'
 );
 reset role;
 select set_config('request.jwt.claims','{"sub":"b6500000-0000-4000-8000-000000000001","role":"authenticated"}',true);
@@ -107,8 +110,8 @@ reset role;
 select set_config('request.jwt.claims','{"sub":"b6500000-0000-4000-8000-000000000003","role":"authenticated"}',true);
 set local role authenticated;
 select lives_ok(
-  $$update public.listings set status='pending' where id='c6500000-0000-4000-8000-000000000001'$$,
-  'The owner resubmits the corrected listing'
+  $$select test_support.submit_listing_for_review('c6500000-0000-4000-8000-000000000001')$$,
+  'The owner confirms the fee again and resubmits the corrected listing'
 );
 reset role;
 select set_config('request.jwt.claims','{"sub":"b6500000-0000-4000-8000-000000000001","role":"authenticated"}',true);

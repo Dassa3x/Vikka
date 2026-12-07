@@ -73,11 +73,18 @@ select ok(
   'Only authenticated callers can reach the details RPC, which checks admin status'
 );
 
-insert into public.listings (id, seller_id, title, description, category_id, listing_type, price, location, condition, status)
+insert into public.listings (id, seller_id, title, description, category_id, listing_type, price, price_period, location, condition, status)
 values
-  ('ac000000-0000-4000-8000-000000000001', 'ab000000-0000-4000-8000-000000000002', 'Pending purchase book', 'A book with a pending buyer request.', (select id from public.categories where slug = 'textbooks-notes'), 'sell', 1500, 'CINEC Campus', 'Good', 'approved'),
-  ('ac000000-0000-4000-8000-000000000002', 'ab000000-0000-4000-8000-000000000002', 'Completed calculator', 'A calculator with a completed sale.', (select id from public.categories where slug = 'electronics'), 'sell', 1200, 'CINEC Campus', 'Good', 'approved'),
-  ('ac000000-0000-4000-8000-000000000003', 'ab000000-0000-4000-8000-000000000001', 'Target rental listing', 'A listing owned by the selected user.', (select id from public.categories where slug = 'electronics'), 'rent', 1000, 'CINEC Campus', 'Good', 'approved');
+  ('ac000000-0000-4000-8000-000000000001', 'ab000000-0000-4000-8000-000000000002', 'Pending purchase book', 'A book with a pending buyer request.', (select id from public.categories where slug = 'textbooks-notes'), 'sell', 1500, null, 'CINEC Campus', 'Good', 'approved'),
+  ('ac000000-0000-4000-8000-000000000002', 'ab000000-0000-4000-8000-000000000002', 'Completed calculator', 'A calculator with a completed sale.', (select id from public.categories where slug = 'electronics'), 'sell', 1200, null, 'CINEC Campus', 'Good', 'approved'),
+  ('ac000000-0000-4000-8000-000000000003', 'ab000000-0000-4000-8000-000000000001', 'Target rental listing', 'A listing owned by the selected user.', (select id from public.categories where slug = 'electronics'), 'rent', 1000, 'day', 'CINEC Campus', 'Good', 'approved');
+update public.listings
+set listing_fee_status = 'legacy_exempt', listing_fee_policy_version = 0
+where id in (
+  'ac000000-0000-4000-8000-000000000001',
+  'ac000000-0000-4000-8000-000000000002',
+  'ac000000-0000-4000-8000-000000000003'
+);
 
 -- Seed one pending request from the selected user, one completed purchase, and
 -- one incoming rental request. Bypass lifecycle triggers only for these fixed
